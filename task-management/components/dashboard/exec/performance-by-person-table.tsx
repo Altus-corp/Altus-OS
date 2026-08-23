@@ -3,8 +3,15 @@
 import * as React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { Users, ArrowLeftRight } from "lucide-react";
+import {
+  Users,
+  ArrowLeftRight,
+  ChevronsUpDown,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { useReducedMotion } from "@/lib/motion-utils";
 import {
   SectionPagination,
@@ -106,8 +113,10 @@ const SORT_COLS: {
  * column cycle A-Z first purely because it is text would mean two columns
  * behaving differently under the same click. The arrow says which way it went.
  *
- * The arrow only occupies space when the column is active or hovered, so a row
- * of seven headings is not a row of seven arrows competing with the labels.
+ * Every heading carries its indicator at all times — a dim ⇅ until the column
+ * is the one being sorted. That costs a little ink across seven columns and
+ * buys the only thing that matters here: someone can tell the headings are
+ * buttons without having to hover one first.
  */
 function SortHeader({
   col,
@@ -131,19 +140,32 @@ function SortHeader({
             }.`
           : `Sort by ${col.label}, descending`
       }
-      className={`group inline-flex cursor-pointer items-center gap-1 transition-colors ${
+      className={`group/sort inline-flex cursor-pointer items-center gap-1.5 transition-colors ${
         col.center ? "w-full justify-center" : ""
       } ${active ? "font-bold text-slate-900" : "hover:text-slate-700"}`}
     >
       {col.label}
-      <span
-        aria-hidden
-        className={`text-[8px] leading-none transition-opacity ${
-          active ? "opacity-100" : "opacity-0 group-hover:opacity-40"
-        }`}
-      >
-        {dir === "asc" ? "▲" : "▼"}
-      </span>
+      {/* THE SAME THREE-STATE INDICATOR STATUS BY DOER USES — dim ⇅ when
+          inactive, a solid arrow when sorted. Lucide icons, not the 8px ▲/▼
+          text glyph this had.
+
+          The glyph was the real problem, and it was not that it was small: it
+          was `opacity-0` until hover, so seven headings looked like seven
+          labels. An affordance nobody can see before they hover is an
+          affordance nobody discovers — the sorting has worked here all along
+          and read as static text. */}
+      {dir === "asc" ? (
+        <ArrowUp size={13} strokeWidth={2.6} aria-hidden />
+      ) : dir === "desc" ? (
+        <ArrowDown size={13} strokeWidth={2.6} aria-hidden />
+      ) : (
+        <ChevronsUpDown
+          size={13}
+          strokeWidth={2.4}
+          aria-hidden
+          className="text-ink-subtle opacity-45 transition-opacity group-hover/sort:opacity-100"
+        />
+      )}
     </button>
   );
 }
@@ -267,6 +289,18 @@ export function PerformanceByPersonTable({
          there — what a reader wants is the name they typed. */
       actions={
         <>
+          {/* `rows`, not `people` — the dispatch list is what this section is
+              currently SHOWING, so "select all" means the filtered set the
+              reader is looking at rather than the whole roster. */}
+          <SectionDispatchActions
+            sectionLabel="Overdue Tasks"
+            targets={rows.map((p) => ({
+              employeeId: p.employeeId,
+              employeeName: p.employeeName,
+              count: p.late,
+            }))}
+            countLabel="late"
+          />
           <SectionSearchBox
             query={query}
             onQuery={setQuery}

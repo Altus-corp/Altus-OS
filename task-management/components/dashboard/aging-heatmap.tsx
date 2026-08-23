@@ -27,6 +27,7 @@ import {
   DASHBOARD_CARD,
 } from "@/components/dashboard/section-chrome";
 import { AgingTaskDrawer } from "@/components/dashboard/aging-task-drawer";
+import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 
 /**
  * THE AGE RAMP — one continuous risk gradient, green through burgundy.
@@ -425,6 +426,16 @@ export function AgingHeatmap({
         }
         actions={
           <>
+            <SectionDispatchActions
+              sectionLabel="Aging Tasks"
+              targets={rows.map((r) => ({
+                employeeId: r.employeeId,
+                employeeName: r.employeeName,
+                count: r.total,
+              }))}
+              countLabel="pending"
+              avatarById={avatarById}
+            />
             <CriticalToggle value={criticalOnly} onChange={setCriticalOnly} />
             {!isTransposed && <SortControl value={sortMode} onChange={setSortMode} />}
             {/* Transpose sits with the collapse control: both change the
