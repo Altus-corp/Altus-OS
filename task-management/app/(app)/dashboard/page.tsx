@@ -134,6 +134,12 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           Solid white — it must stay opaque, or the content scrolling under it
           shows through. */}
       <div
+        /* Measured by <DashboardSectionNav>, which pins directly beneath this
+           band. Its height is NOT a constant — the filter row wraps to a second
+           line when the filters do not fit — so the nav reads it at runtime
+           rather than hardcoding a `top-[64px]` that would be wrong the moment
+           a filter wraps. */
+        data-dashboard-filterbar
         className={`sticky sticky-below-topbar max-md:top-14 z-40 ${mobileToday ? "max-md:hidden" : ""}`}
         style={{
           background: "#ffffff",
@@ -160,6 +166,17 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           <WelcomeHero />
         ) : (
           <>
+            {/* Chrome first: filters (above), then where to go. Hoisted above
+                the weekly-goals block so the requested order holds even for a
+                user who has goals pinned — the bar is sticky either way, but
+                this is where it STARTS, and starting below a content block
+                reads as part of that block. Carries the same `max-md:hidden`
+                rule as the desktop stack below, so the mobile Today home is
+                unaffected. */}
+            <div className={mobileToday ? "max-md:hidden" : undefined}>
+              <DashboardSectionNav />
+            </div>
+
             {/* Pinned "This week's goals" group at the top of My Day (design
                 §10) — visible on mobile Today + desktop. Display-only. */}
             {myGoals.length > 0 && (
@@ -188,12 +205,6 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                 summary={data.wmsSummary}
                 summaryByKpi={data.wmsSummaryByKpi}
               />
-
-              {/* Section nav, directly beneath the KPI cards. Inside PageShell
-                  so it lines up with the sections it points at. */}
-              <PageShell as="div" width="full" py={false}>
-                <DashboardSectionNav />
-              </PageShell>
               {/* Fixed vertical order below the Task Summary:
                     1 Overdue Tasks by Person
                     2 Aging Heatmap
@@ -231,7 +242,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   {/* 1 — Overdue Tasks by Person. PageShell: outside the tabs box
                       these sections no longer inherit the panel's padding, so each
                       needs the page gutter itself. AgingHeatmap renders its own. */}
-                  <div id="overdue-by-person" className="scroll-mt-20">
+                  <div id="overdue-by-person" className="scroll-mt-32">
                     <WidgetBoundary label="the overdue list">
                     <PageShell as="div" width="full" py={false}>
                       <ExecOverdueSection />
@@ -242,7 +253,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   {/* 1b — Sent-back work, directly under the overdue card. Both
                       answer "who is carrying work that has gone wrong", so they
                       read as a pair. Moved here from Task Analytics. */}
-                  <div id="sent-back-work" className="scroll-mt-20">
+                  <div id="sent-back-work" className="scroll-mt-32">
                     <WidgetBoundary label="sent-back work">
                   <SentBackSection
                     /* Optional-chained: the Data Cache can serve a payload
@@ -270,7 +281,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   </div>
 
                   {/* 2 — Aging Heatmap */}
-                  <div id="aging-heatmap" className="scroll-mt-20">
+                  <div id="aging-heatmap" className="scroll-mt-32">
                     <WidgetBoundary label="the aging heatmap">
                   <AgingHeatmap
                     rows={data.agingTable}
@@ -282,7 +293,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   </div>
 
                   {/* 3 — Delivered on Time */}
-                  <div id="delivered-on-time" className="scroll-mt-20">
+                  <div id="delivered-on-time" className="scroll-mt-32">
                     <WidgetBoundary label="the on-time gauge">
                     <PageShell as="div" width="full" py={false}>
                       <ExecOnTimeSection />
@@ -297,7 +308,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                       section-nav.tsx. The id was `delivery-vs-due` and the two
                       were kept in sync by hand; they now read the same string,
                       which is the only thing stopping a silent dead pill. */}
-                  <div id="delivery-vs-due-date" className="scroll-mt-20">
+                  <div id="delivery-vs-due-date" className="scroll-mt-32">
                     <WidgetBoundary label="the delivery spread">
                     {/* Same reasoning as sentBack above — render nothing
                         rather than throw if a pre-deploy payload lacks it. */}
@@ -312,7 +323,7 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                       behind a tab, and the section nav above navigates one
                       continuous page instead. Top Performers therefore moves
                       into the flow rather than being orphaned with its tab. */}
-                  <div id="status-by-doer" className="scroll-mt-20">
+                  <div id="status-by-doer" className="scroll-mt-32">
                     <WidgetBoundary label="Status by Doer">
                     <StatusTable
                       rows={data.statusTable}
@@ -322,25 +333,46 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                     </WidgetBoundary>
                   </div>
 
-                  <div id="delegation-scorecard" className="scroll-mt-20 flex flex-col gap-6 md:gap-8">
+                  {/* PAGESHELL, the piece these three were missing.
+                      
+                      They were NOT missing their card — ExecDelegationSection,
+                      ManagerActivityTable and TopPerformersSection all render
+                      DASHBOARD_CARD_PADDED already, so they had the border, the
+                      radius, the p-6 md:p-8 and the shadow. What they had no
+                      part of was the page GUTTER: PageShell is what supplies
+                      `max-width: var(--content-full)` and
+                      `padding-inline: var(--page-gutter)`, and without it a
+                      section runs to the browser edge no matter how well its
+                      own card is styled. Status by Doer and Delivery vs Due
+                      Date look right because those two render their own
+                      PageShell internally; Overdue and Delivered on Time look
+                      right because the page wraps them here. These three did
+                      neither, which is the whole bug. */}
+                  <div id="delegation-scorecard" className="scroll-mt-32 flex flex-col gap-6 md:gap-8">
                     <WidgetBoundary label="the delegation scorecards">
-                    <ExecDelegationSection />
+                    <PageShell as="div" width="full" py={false}>
+                      <ExecDelegationSection />
+                    </PageShell>
                     {/* Sits directly under the initiation scorecards: the two
                         read the same manager hierarchy, one asking who DELEGATES
                         tasks and this one asking what each team is actually
                         CARRYING across goals, tasks and daily commitments. */}
-                    <ManagerActivityTable avatarById={avatarById} />
+                    <PageShell as="div" width="full" py={false}>
+                      <ManagerActivityTable avatarById={avatarById} />
+                    </PageShell>
                     </WidgetBoundary>
                   </div>
 
                   {/* 5 — Top Performers. The only section with no anchor of
                       its own, so its nav pill had nowhere to point and the bar
                       dropped it at mount (see DASHBOARD_SECTIONS). */}
-                  <div id="top-performers" className="scroll-mt-20">
-                    <TopPerformersSection
-                      performers={data.topPerformers}
-                      avatarById={avatarById}
-                    />
+                  <div id="top-performers" className="scroll-mt-32">
+                    <PageShell as="div" width="full" py={false}>
+                      <TopPerformersSection
+                        performers={data.topPerformers}
+                        avatarById={avatarById}
+                      />
+                    </PageShell>
                   </div>
                 </div>
               </ExecDashboard>

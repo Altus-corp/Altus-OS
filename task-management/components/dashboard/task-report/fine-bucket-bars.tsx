@@ -109,7 +109,10 @@ export function FineBucketBars({
                 {b.key}
               </span>
               <span
-                className="relative h-3.5 flex-1 overflow-hidden rounded-full"
+                /* h-4. The bars carry a nine-step colour ramp — purple-700
+                   through emerald-600 — and at 14px the darkest steps read as
+                   a hairline rather than as a band you can compare by eye. */
+                className="relative h-4 flex-1 overflow-hidden rounded-full"
                 style={{ background: "#F3F4F6" }}
               >
                 <span

@@ -60,14 +60,29 @@ export function computeTrendSeries(
 }
 
 /**
+ * The smallest previous-window volume a PERCENTAGE may be computed from.
+ *
+ * A ratio needs a baseline with some weight behind it. Going from 1 task to 12
+ * is a true +1100%, and the card duly printed "▲ 1155% vs last week" — an
+ * arithmetically correct figure that tells the reader nothing except that a
+ * quiet week happened to be followed by a normal one. Four-digit percentages
+ * read as a broken metric, and they crowd out the numbers on the card that are
+ * real.
+ *
+ * Below this floor the badge states the plain difference instead ("▲ +11"),
+ * which is both honest and the thing a reader can act on at that volume. The
+ * threshold lives HERE, beside the division it guards, so the card and its
+ * detail panel cannot disagree about when a percentage is meaningful.
+ */
+export const MIN_PCT_BASELINE = 5;
+
+/**
  * The badge on each card: current 7-day volume vs the 7 days before it.
  *
  *   changePct = (current − previous) / previous × 100
  *
- * `changePct` is null when the previous window is 0 — there is no percentage
- * change from nothing, and rendering the "+100%" that a naive guard produces
- * makes one task look like a doubling. The card falls back to the absolute
- * delta in that case.
+ * `changePct` is null when the previous window is too small to divide by — see
+ * MIN_PCT_BASELINE. The card falls back to the absolute delta in that case.
  *
  * WHY THIS REPLACED THE OLD DELTA: the card used to show
  * `kpi.current − kpi.previous`, where `current` was the task count over the
@@ -94,6 +109,8 @@ export function computeTrendWindows(
     current,
     previous,
     changePct:
-      previous > 0 ? Math.round(((current - previous) / previous) * 1000) / 10 : null,
+      previous >= MIN_PCT_BASELINE
+        ? Math.round(((current - previous) / previous) * 1000) / 10
+        : null,
   };
 }

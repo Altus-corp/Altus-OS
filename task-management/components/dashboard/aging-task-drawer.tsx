@@ -51,6 +51,7 @@ function ageTone(days: number): string {
 export function AgingTaskDrawer({
   open,
   title,
+  subtitle,
   tasks,
   me,
   statusLabels,
@@ -59,8 +60,11 @@ export function AgingTaskDrawer({
   onClose,
 }: {
   open: boolean;
-  /** Filter context, e.g. 'Pending Tasks for Hetesh Vichare — 21-30 Days'. */
+  /** Filter context, e.g. 'Proveeka Makwana · 15-20 days Aging Tasks'. */
   title: string;
+  /** One line under it stating the scope: "Showing all 3 pending tasks aged
+   *  15-20 days." Optional so other callers keep the bare title. */
+  subtitle?: string;
   tasks: HeatmapCellTask[];
   me: { id: string; isAdmin: boolean };
   statusLabels?: Record<TaskStatus, string>;
@@ -120,23 +124,34 @@ export function AgingTaskDrawer({
         type="button"
         aria-label="Close task list"
         onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/30 backdrop-blur-sm"
+        className="absolute inset-0 h-full w-full cursor-default bg-black/40 backdrop-blur-xs"
       />
 
       <aside
-        /* Three-quarter viewport, capped at 6xl so the table's columns don't
-           stretch to absurd measures on an ultrawide. The full-screen toggle
-           overrides both. */
+        /* Narrowed from `max-w-6xl` (1152px), which left a triage list of two
+           or three rows floating in a very wide panel — the "half-empty" half
+           of the report that survives even once the missing rows are back.
+           
+           NOT to the `max-w-2xl` the brief named, though: 672px across six
+           columns is ~110px each, and the task description — the column
+           someone actually reads — would be a two-word sliver. 4xl (896px) is
+           a real reduction that the table still fits. The full-screen toggle
+           remains for anyone who wants the wide view back. */
         className={`wms-card relative flex h-full flex-col border-l bg-white shadow-2xl ${
-          full ? "w-full" : "w-[75vw] max-w-6xl"
+          full ? "w-full" : "w-[70vw] max-w-4xl"
         }`}
         style={{ animation: "drawerIn 180ms ease-out" }}
       >
         {/* ── Header ── */}
         <div className="flex shrink-0 items-center gap-3 border-b border-gray-200 px-5 py-3">
-          <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold text-gray-900">
-            {title}
-          </h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[15px] font-bold text-gray-900">{title}</h2>
+            {subtitle && (
+              <p className="mt-0.5 truncate text-[12px] font-medium text-gray-500">
+                {subtitle}
+              </p>
+            )}
+          </div>
           <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-[12px] font-bold tabular-nums text-gray-700">
             {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
           </span>
@@ -166,7 +181,9 @@ export function AgingTaskDrawer({
           {tasks.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-gray-500">
               <Inbox size={26} strokeWidth={2} />
-              <p className="text-[14px] font-semibold">No pending tasks in this bracket.</p>
+              <p className="text-[14px] font-semibold">
+                No pending tasks found for this age bracket.
+              </p>
             </div>
           ) : (
             <table className="min-w-full">

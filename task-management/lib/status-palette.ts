@@ -28,22 +28,31 @@
 export const STATUS_COLORS = {
   /** Neutral baseline for totals and unclassified aggregates. Lavender. */
   total: "#CFC6D9",
-  /** Light vanilla / cream. */
-  done: "#F2E0D4",
+  /** Fresh pastel mint. Was a light vanilla cream (#F2E0D4) — a warm neutral
+   *  that sat between Not Approved's peach and Pending's terracotta and read as
+   *  a third shade of the same warm family rather than as the one card on the
+   *  strip reporting good news. Mint gives DONE the only cool hue in the set.
+   *  Still `dark` ink: it is a pastel. */
+  done: "#ACDBC9",
   /** Warm terracotta / dusty rose. */
   pending: "#D9ABA0",
   /** One step off Pending: they sit adjacent in the distribution grid, and two
    *  identical fills there read as a rendering fault, not a shared family. */
   initiated: "#1d4ed8", // blue-700
-  /** Muted slate / charcoal. NOTE: deliberately the SAME hex as `notStarted`.
-   *  They are not adjacent in the summary strip, but the two are now
-   *  indistinguishable by colour alone — the label is the only thing that
-   *  tells them apart. */
-  needInfo: "#71788B",
+  /** Charcoal, a full step darker than `notStarted`.
+   *
+   *  #4B5563 OF THE TWO OFFERED. NEED INFO and NOT STARTED were BOTH #71788B —
+   *  the same hex on two cards of the same strip, which the previous note here
+   *  admitted left them "indistinguishable by colour alone". Taking the darker
+   *  of the two charcoals for Need Info separates them while keeping both in
+   *  the slate family, so the pair still reads as related states without
+   *  reading as the same state. */
+  needInfo: "#4B5563",
   /** Soft peach / warm sand. */
   notApproved: "#F2C6A1",
   onHold: "#d97706", // amber-600
-  /** Muted slate / charcoal — see the note on `needInfo`. */
+  /** Muted slate — the lighter of the two charcoals; see the note on
+   *  `needInfo` for why they are no longer the same value. */
   notStarted: "#71788B",
   /** "Not Read". A step off notStarted for the same adjacency reason. */
   notRead: "#475569", // slate-600

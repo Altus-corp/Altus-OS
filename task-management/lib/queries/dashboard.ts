@@ -28,6 +28,7 @@ import {
   computeKpiTotals,
   computeAgingByDate,
   computeWeekOverWeekDelta,
+  bucketForAge,
   computeTrendSeries,
   computeTrendWindows,
   computeTopPerformers,
@@ -41,7 +42,7 @@ import {
   computeInitiatorScorecard,
   countWorkingDays,
 } from "@/lib/transforms";
-import { AGE_BUCKETS, PENDING_STATUSES } from "@/db/enums";
+import { PENDING_STATUSES } from "@/db/enums";
 import { effectiveDueAtSql } from "@/lib/tasks/effective-due";
 import type { TaskStatus } from "@/db/enums";
 import type { AgingHeatmapData } from "@/lib/types";
@@ -53,6 +54,11 @@ import { unstable_cache } from "next/cache";
 import { CACHE_TAGS } from "@/lib/cache-tags";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** How deep the Top Performers leaderboard runs: 3 podium cards + 7 list rows.
+ *  The view caps to the same number (components/dashboard/top-performers.tsx),
+ *  so neither side can quietly become the real limit. */
+const TOP_PERFORMER_COUNT = 10;
 
 /**
  * A real Date, or null — never a string that merely has the Date TYPE.
@@ -443,10 +449,15 @@ export async function loadDashboardDataUncached(
     filters.employeeIds.length > 0
       ? filters.employeeIds
       : departmentEmployeeIds;
+  // TEN, not six. THIS was the cap — the component slices 3 for the podium and
+  // renders whatever is left as the list, so a payload of six could only ever
+  // yield three list rows no matter what the view asked for. The filtered
+  // branch already sent 10; the two now agree, so the leaderboard is the same
+  // depth whether or not a people filter is on.
   const topPerformers =
     focusEmployeeIds.length > 0
-      ? pickPerformersForEmployees(globalRanking, focusEmployeeIds, allEmployees, 10)
-      : globalRanking.slice(0, 6);
+      ? pickPerformersForEmployees(globalRanking, focusEmployeeIds, allEmployees, TOP_PERFORMER_COUNT)
+      : globalRanking.slice(0, TOP_PERFORMER_COUNT);
 
   // Aging heatmap shows EVERY pending task (any non-terminal status),
   // sourced from the canonical enum list so Tier-3 statuses appear.
@@ -457,14 +468,37 @@ export async function loadDashboardDataUncached(
   const byCell: AgingHeatmapData["byCell"] = {};
   for (const t of periodTasks) {
     if (!PENDING_AGES.has(t.status)) continue;
+    // THE LANE COUNT AND THIS LIST MUST BE THE SAME PASS, IN EFFECT.
+    //
+    // The number on a heatmap cell comes from computeEmployeeAgingTable; the
+    // rows the drawer shows when you click that cell come from here. Two walks
+    // over the same tasks, and they bucketed differently:
+    //
+    //   • the count uses `bucketForAge`, which FALLS BACK to "60+" for an age
+    //     that matches no range;
+    //   • this loop used `AGE_BUCKETS.find(...)` and `continue`d — it DROPPED
+    //     the task.
+    //
+    // The ranges cover 0..Infinity contiguously, so the only ages that match
+    // nothing are NEGATIVE ones: a task created in the future by clock skew, a
+    // back-dated import, or a timezone artifact. Those were counted in the 60+
+    // lane and then missing from its drawer — a cell reading 3 that opens onto
+    // 2 rows, which is the "half-empty drawer" this was reported as.
+    //
+    // Reading the same helper the count reads makes that impossible by
+    // construction rather than by both sides being careful.
     const ageDays = Math.floor((now.getTime() - t.createdAt.getTime()) / MS_PER_DAY);
-    const bucket = AGE_BUCKETS.find((b) => ageDays >= b.min && ageDays <= b.max);
-    if (!bucket) continue;
+    const bucketId = bucketForAge(ageDays);
+    // The count also skips tasks whose doer is not on the roster (`if (!emp)
+    // continue`), because it has no row to put them in. Skipped here too, or
+    // the drawer gains rows the lane never counted — the same divergence in
+    // the other direction.
+    if (!nameById.has(t.doerId)) continue;
     if (!byCell[t.doerId]) byCell[t.doerId] = {};
     const empBuckets = byCell[t.doerId];
     if (!empBuckets) continue;
-    if (!empBuckets[bucket.id]) empBuckets[bucket.id] = [];
-    const bucketList = empBuckets[bucket.id];
+    if (!empBuckets[bucketId]) empBuckets[bucketId] = [];
+    const bucketList = empBuckets[bucketId];
     if (!bucketList) continue;
     bucketList.push({
       id: t.id,
@@ -646,7 +680,16 @@ export async function loadDashboardDataUncached(
       );
 
       return {
-        total: sentBackRows.length,
+        // DERIVED FROM byPerson, not counted separately. The header badge
+        // renders this number directly above a list whose rows are the
+        // `byPerson` counts, so a reader adds the rows up and expects to land
+        // on it. Two independent tallies of "the same" set is how those two
+        // stop matching — and there was already a way in: the loop above skips
+        // any row with no `doerId`, which `sentBackRows.length` still counted.
+        // (`tasks.doer_id` is NOT NULL today, so that guard is a backstop
+        // rather than a live path — but the badge should not depend on a
+        // schema constraint holding.)
+        total: byPerson.reduce((sum, p) => sum + p.count, 0),
         byPerson,
         buckets: dist.buckets,
         undated: dist.undated,

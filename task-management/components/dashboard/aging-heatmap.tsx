@@ -311,10 +311,27 @@ export function AgingHeatmap({
     const who = drill.employeeId
       ? rows.find((r) => r.employeeId === drill.employeeId)?.employeeName ?? "Unknown"
       : null;
-    if (who && label) return `Pending Tasks for ${who} — ${label}`;
-    if (who) return `All Pending Tasks for ${who}`;
-    return `All ${label} Overdue Tasks`;
+    // "Proveeka Makwana · 15-20 days Aging Tasks" — the person first, because
+    // that is what the reader clicked and what they are triaging.
+    if (who && label) return `${who} · ${label} Aging Tasks`;
+    if (who) return `${who} · All Pending Tasks`;
+    return `All ${label} Aging Tasks`;
   }, [drill, rows]);
+
+  /** One plain line under the title saying exactly what the list is — the count
+   *  and the bracket, so the drawer states its own scope instead of leaving the
+   *  reader to infer it from the cell they came from. */
+  const drillSubtitle = React.useMemo(() => {
+    if (!drill) return "";
+    const n = drillTasks.length;
+    const label = drill.bucketId
+      ? AGE_BUCKETS.find((b) => b.id === drill.bucketId)?.label ?? drill.bucketId
+      : null;
+    const noun = n === 1 ? "pending task" : "pending tasks";
+    return label
+      ? `Showing all ${n} ${noun} aged ${label}.`
+      : `Showing all ${n} ${noun}.`;
+  }, [drill, drillTasks]);
 
   // FilterBar section search — narrows the lanes to matching people. Applied
   // before enrichment so the risk ranking, the header counts and the critical
@@ -511,6 +528,7 @@ export function AgingHeatmap({
       </CollapsibleBody>
 
       <AgingTaskDrawer
+        subtitle={drillSubtitle}
         open={drill !== null}
         title={drillTitle}
         tasks={drillTasks}

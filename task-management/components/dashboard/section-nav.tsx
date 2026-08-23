@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { PageShell } from "@/components/layout/page-shell";
 
 /**
  * SECTION NAV — a single row of pills that scrolls the page to each dashboard
@@ -31,15 +32,26 @@ export const DASHBOARD_SECTIONS = [
 ] as const;
 
 /**
- * How far above the section's own top edge the scroll lands, in px.
+ * Fallbacks, used only until the bar has measured itself (and if it never can).
  *
- * Clears the sticky filter bar plus this nav. It is applied by the click
- * handler rather than left to each section's `scroll-mt-*` class, so all eight
- * land at the SAME clearance — the scroll-margin utilities are still on the
- * page for browser-driven landings (a `#section` URL, a back button), where no
- * handler of ours runs.
+ * WHY THESE ARE NOT THE REAL NUMBERS. The obvious implementation is a fixed
+ * `top-[64px]` with a matching `-120` scroll offset, and it breaks here: the
+ * chrome this bar has to clear is the FilterBar, whose own row is documented to
+ * WRAP TO A SECOND LINE when the filters do not fit. Its height is therefore a
+ * function of the viewport and of how many filters are active — never one
+ * constant. Guess low and this bar parks behind the filter bar, which owns the
+ * higher stacking context (z-40 against this one's z-30), so it simply
+ * disappears while you scroll. Guess high and it floats in a band of nothing.
+ *
+ * So the bar measures the filter bar and pins directly beneath it, and the
+ * scroll offset is derived from that same measurement rather than stated twice.
+ * One consequence worth having: this is correct on mobile too, where the app's
+ * top bar is 56px and on desktop it is 0.
  */
-const SCROLL_OFFSET = 90;
+const FALLBACK_STICKY_TOP = 64;
+/** Breathing room between the pinned bar's bottom edge and the section title
+ *  that lands under it. */
+const SCROLL_GAP = 16;
 
 /** How long to trust the click over the observer when no `scrollend` arrives.
  *  Safari has no scrollend event; without a fallback the bar would stay pinned
@@ -49,6 +61,36 @@ const SCROLL_SETTLE_MS = 1000;
 export function DashboardSectionNav() {
   const [present, setPresent] = React.useState<readonly string[]>([]);
   const [active, setActive] = React.useState<string | null>(null);
+  // Where this bar pins: the app top bar plus whatever the filter bar above it
+  // currently measures. Re-read whenever that height changes (filters wrapping
+  // to a second row, a resize, a zoom step).
+  const [stickyTop, setStickyTop] = React.useState(FALLBACK_STICKY_TOP);
+  const navRef = React.useRef<HTMLElement>(null);
+
+  React.useEffect(() => {
+    const filterBar = document.querySelector<HTMLElement>("[data-dashboard-filterbar]");
+    if (!filterBar) return;
+
+    const measure = () => {
+      // `--app-topbar-h` is 0 on desktop and 56px under `md`, which is exactly
+      // where the filter bar itself pins (`.sticky-below-topbar`). Adding its
+      // height gives the y this bar must sit at to land flush underneath.
+      const topbar =
+        parseFloat(
+          getComputedStyle(document.documentElement).getPropertyValue("--app-topbar-h"),
+        ) || 0;
+      setStickyTop(topbar + filterBar.offsetHeight);
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(filterBar);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
 
   // Set while a click-driven smooth scroll is in flight. A smooth scroll
   // crosses every section between here and the target, and the observer
@@ -64,6 +106,21 @@ export function DashboardSectionNav() {
       DASHBOARD_SECTIONS.map((s) => s.id).filter((id) => document.getElementById(id)),
     );
   }, []);
+
+  // What is pinned above the content, in px: this bar's sticky offset plus its
+  // own height. Drives BOTH the observer's detection band and the click-scroll
+  // landing, so the pill that lights up is the section a click would take you
+  // to. Falls back to the bar's own height alone before the measurement lands.
+  const [navHeight, setNavHeight] = React.useState(0);
+  React.useEffect(() => {
+    const el = navRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setNavHeight(el.offsetHeight));
+    setNavHeight(el.offsetHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [present]);
+  const detectionInset = stickyTop + navHeight;
 
   React.useEffect(() => {
     if (present.length === 0) return;
@@ -88,7 +145,13 @@ export function DashboardSectionNav() {
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
         if (visible[0]) setActive(visible[0].target.id);
       },
-      { rootMargin: "-72px 0px -55% 0px", threshold: [0, 0.3] },
+      // The top inset MUST track the pinned chrome. It was a hardcoded -72px,
+      // set when this bar was the only thing pinned; now the filter bar is
+      // above it too, so a section can be fully hidden behind ~140px of chrome
+      // while the observer still calls it visible — and lights the wrong pill.
+      // Same measurement the scroll offset uses, so the band and the landing
+      // position can never disagree.
+      { rootMargin: `-${detectionInset}px 0px -55% 0px`, threshold: [0, 0.3] },
     );
 
     for (const id of present) {
@@ -96,7 +159,7 @@ export function DashboardSectionNav() {
       if (el) observer.observe(el);
     }
     return () => observer.disconnect();
-  }, [present]);
+  }, [present, detectionInset]);
 
   const go = React.useCallback((id: string) => {
     const el = document.getElementById(id);
@@ -107,7 +170,12 @@ export function DashboardSectionNav() {
     setActive(id);
     scrollingTo.current = id;
 
-    const y = el.getBoundingClientRect().top + window.scrollY - SCROLL_OFFSET;
+    // Derived, never restated. The clearance a section needs is exactly what
+    // is pinned above it: this bar's own sticky offset plus its own height.
+    // Writing that as a second constant is how the two drift the moment the
+    // filter bar gains a row.
+    const offset = detectionInset + SCROLL_GAP;
+    const y = el.getBoundingClientRect().top + window.scrollY - offset;
     window.scrollTo({ top: y, behavior: "smooth" });
 
     // Hand the highlight back to the observer once the page stops. `scrollend`
@@ -124,21 +192,45 @@ export function DashboardSectionNav() {
     };
     const timer = window.setTimeout(release, SCROLL_SETTLE_MS);
     window.addEventListener("scrollend", release, { once: true });
-  }, []);
+  }, [detectionInset]);
 
   if (present.length === 0) return null;
 
   const tabs = DASHBOARD_SECTIONS.filter((s) => present.includes(s.id));
 
   return (
+    // A FULL-BLEED FROSTED BAND, pinned under the filter bar.
+    //
+    // This was a rounded standalone card a moment ago, and the change is
+    // deliberate: the bar has moved ABOVE the Task Summary, so it now reads as
+    // the second row of the page's chrome rather than as a widget between two
+    // sections. Chrome is full-bleed here — the filter bar directly above it is
+    // exactly this shape, frosted background and hairline included — and a
+    // rounded card floating in the chrome band would be the odd one out.
+    //
+    // Translucent + `backdrop-blur-md` for the same reason. As a card in the
+    // content flow it had to be opaque or the rows underneath ghosted through
+    // it; as a band matching the filter bar, the frosting IS the house style.
+    //
+    // `top` is inline, not a `top-[64px]` class: it is measured (see the effect
+    // above), because the filter bar it clears has no fixed height.
     <nav
+      ref={navRef}
       aria-label="Dashboard sections"
-      className="sticky top-0 z-30 -mx-1 border-b border-slate-200 bg-white/95 backdrop-blur-sm"
+      className="sticky z-30 mb-6 w-full border-b border-slate-200/80 bg-white/90 py-3 shadow-xs backdrop-blur-md transition-all"
+      style={{ top: stickyTop }}
     >
-      {/* One row, always. `overflow-x-auto` + `whitespace-nowrap` let a narrow
-          viewport scroll the pills sideways instead of wrapping them onto a
-          second line, which would shift every section below on resize. */}
-      <div className="no-scrollbar flex flex-row items-center gap-2 overflow-x-auto whitespace-nowrap px-1 py-3">
+      {/* Inner shell so the pills line up with the section titles they point
+          at. The band bleeds edge to edge; its CONTENT sits on the same gutter
+          as everything else, which is how the filter bar above does it too
+          (`mx-auto max-w-[1600px] px-6`).
+          
+          `overflow-x-auto` + `whitespace-nowrap` let a narrow viewport scroll
+          the pills sideways instead of wrapping them onto a second line —
+          which, on a bar whose whole job is to be a predictable fixed height,
+          would move every section under it on resize. */}
+      <PageShell as="div" width="full" py={false}>
+        <div className="no-scrollbar flex flex-row items-center gap-2 overflow-x-auto whitespace-nowrap">
         {tabs.map((s) => {
           const isActive = active === s.id;
           return (
@@ -170,7 +262,8 @@ export function DashboardSectionNav() {
             </button>
           );
         })}
-      </div>
+        </div>
+      </PageShell>
     </nav>
   );
 }

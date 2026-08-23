@@ -91,7 +91,19 @@ export function SentBackSection({
         }
       />
       <CollapsibleBody expanded={open}>
-        <div className={`${DASHBOARD_CARD} p-6 md:p-8`}>
+        {/* p-8 md:p-10 + a floor on the height, so this sits level with the
+            Aging Heatmap above it rather than ending short and leaving the
+            column ragged. `min-h`, not `h`: a short roster still shrinks to
+            fit rather than opening a void under the rows. */}
+        <div
+          className={`${DASHBOARD_CARD} p-8 md:p-10 ${
+            /* Only when there is something to fill it. The empty state is a
+               single centred line, and a 580px floor under it would open half a
+               screen of white below "No tasks awaiting re-work" — a section
+               looking broken precisely when the news is good. */
+            total > 0 ? "min-h-[580px]" : ""
+          }`}
+        >
           <NotApprovedPanel
             total={total}
             byPerson={byPerson}
@@ -194,9 +206,16 @@ function NotApprovedPanel({
   const maxCount = Math.max(1, ...people.map((p) => p.count ?? 0));
 
   return (
-    <div className="grid grid-cols-2 gap-6 max-lg:grid-cols-1">
+    /* 5/7 in twelfths, not a rigid 50/50. The right half carries nine bucket
+       rows whose labels run to "1 to 3 days before due date" — the longest
+       string in the section — while the left carries a name and a bar. An even
+       split starved the side with more to say. Same grid vocabulary as Top
+       Performers and Delivered on Time, so the three sections' gutters line up
+       down the page. One column below `lg`, where neither half would be
+       legible side by side. */
+    <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
       {/* LEFT — person-wise */}
-      <GlassCard>
+      <GlassCard className="lg:col-span-5">
         <p className="text-[10.5px] font-black uppercase tracking-[0.12em] text-ink-subtle">
           By person · most first
           <span className="ml-2 tabular-nums text-ink-soft">{total} total</span>
@@ -206,7 +225,12 @@ function NotApprovedPanel({
             You have no tasks awaiting re-work.
           </p>
         ) : (
-          <ul className="mt-4 flex flex-col gap-2.5">
+          /* gap-1, down from gap-2.5. The rows carry `py-2.5` of their own now,
+             and padding + gap compound — keeping both would have put 30px of
+             air between two names and made a nine-person list scroll for no
+             reason. The padding sets the rhythm; the gap only keeps the hover
+             targets from touching. */
+          <ul className="mt-4 flex flex-col gap-1">
             {people.map((p) => {
               const w = (p.count / maxCount) * 100;
               return (
@@ -224,7 +248,7 @@ function NotApprovedPanel({
                       `/tasks?emp=${encodeURIComponent(p.employeeId)}&status=not_approved&overdue=true` as Route
                     }
                     title={`Open ${p.employeeName}'s overdue sent-back tasks`}
-                    className="flex items-center gap-3 rounded-lg px-1 py-1 -mx-1 transition-colors hover:bg-slate-50"
+                    className="-mx-1 flex items-center gap-3 rounded-lg px-1 py-2.5 transition-colors hover:bg-slate-50"
                   >
                   <Avatar name={p.employeeName} avatarUrl={avatarById[p.employeeId] ?? null} size={32} />
                   <span
@@ -234,7 +258,7 @@ function NotApprovedPanel({
                     {p.employeeName}
                   </span>
                   <span
-                    className="relative h-3 flex-1 overflow-hidden rounded-full"
+                    className="relative h-4 flex-1 overflow-hidden rounded-full"
                     style={{ background: "color-mix(in srgb, var(--color-altus-red) 14%, transparent)" }}
                   >
                     <span
@@ -260,13 +284,29 @@ function NotApprovedPanel({
           `h-full flex flex-col` on the card + `flex-1` on the chart wrapper is
           what lets the nine rows absorb the height the taller left panel sets,
           instead of the card ending early and leaving a white band. */}
-      <GlassCard className="flex h-full flex-col">
+      <GlassCard className="flex h-full flex-col lg:col-span-7">
         <p className="text-[10.5px] font-black uppercase tracking-[0.12em] text-ink-subtle">
           How overdue · vs effective due date
         </p>
         <div className="mt-4 flex flex-1 flex-col">
           <FineBucketBars
             buckets={buckets ?? []}
+            /* PERCENTAGES OUT OF THE SECTION'S OWN TOTAL — the 63 in the badge
+               across the split, not the bucket sum.
+
+               Without this the denominator defaults to the chart's own total,
+               which is the DATED rows only: `distributePendingFine` cannot
+               place a task with no due date on an early/late scale, so those
+               land in `undated` and never enter a bucket. The tooltips were
+               therefore quoting a share of a number shown nowhere on screen,
+               and always overstating it. Out of 63, a 40-task bucket reads
+               63.5%; out of the dated subset it read higher.
+
+               Consequence, and the right one: the buckets now sum to under
+               100% whenever `undated > 0`, which is exactly what the "declined
+               without a due date — not placed" line below the chart accounts
+               for. */
+            percentBase={total}
             earlyLabel="not yet due"
             lateLabel="overdue"
             // Every task in THIS chart is sent-back work by construction — it is

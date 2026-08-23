@@ -21,10 +21,11 @@ export interface TrendBadge {
  * produced a "▲ 323 vs last week". Both numbers here are 7-day volumes off the
  * same series the sparkline draws.
  *
- * NO PERCENTAGE FROM ZERO. When last week was empty there is no percentage
- * change to state — every naive guard ("+100%") makes one new task look like a
- * doubling — so the badge falls back to the raw count of what arrived. Defined
- * once, here, because the card and its detail panel must never disagree.
+ * NO PERCENTAGE FROM A THIN BASELINE. Under MIN_PCT_BASELINE prior-week tasks
+ * (lib/transforms/kpi-trend.ts) a ratio is arithmetic without meaning: 1 → 12
+ * is a true +1100%, and printing it made a normal week look like a system
+ * fault. The badge states the plain difference instead. Defined once, here,
+ * because the card and its detail panel must never disagree.
  */
 export function formatTrendPct(kpi: KpiWithDelta): TrendBadge {
   // Coerced, not trusted. The dashboard payload is memoised in Next's Data
@@ -42,8 +43,19 @@ export function formatTrendPct(kpi: KpiWithDelta): TrendBadge {
   const title = `${current} in the last 7 days vs ${previous} in the 7 before`;
 
   if (changePct == null) {
-    // previous === 0. `current` is the whole story: "▲ 4 vs last week".
-    return { arrow, text: String(current), direction, title };
+    // The baseline was too thin to divide by (see MIN_PCT_BASELINE), so state
+    // the plain difference: "▲ +11 vs last week".
+    //
+    // THE DIFFERENCE, NOT `current`. This branch used to print the current
+    // window's own count, which is only the same number while the previous
+    // window is exactly 0 — at previous = 3, current = 14 it claimed a rise of
+    // 14 where the actual change was 11.
+    //
+    // The word "tasks" is deliberately not appended. These cards are 165px at
+    // their narrowest and the line already carries arrow + number + "vs last
+    // week"; the unit is unambiguous on a card whose heading is a task count.
+    const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+    return { arrow, text: `${sign}${Math.abs(delta)}`, direction, title };
   }
 
   const magnitude = Math.abs(changePct);

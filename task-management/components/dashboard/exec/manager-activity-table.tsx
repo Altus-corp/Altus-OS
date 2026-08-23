@@ -868,8 +868,17 @@ export function ManagerActivityTable({
       {!showLoading && state.kind === "ok" && state.board.rows.length > 0 && !isTransposed && (
         /* The 600px scroll box, matching the scorecard widget beside it. This
            is the section's default height now — folding it away entirely is the
-           section control's job, not this box's. */
-        <div className="max-h-[600px] overflow-y-auto">
+           section control's job, not this box's.
+           
+           `overflow-x-auto` and a rule of its own were added alongside the
+           existing vertical scroll: the table is `min-w-full` with a column per
+           activity family, so on a narrow viewport it DOES exceed its card and
+           the rows were reaching the card's own edge with nothing between them
+           and it. The border + `rounded-xl` give the grid a visible boundary
+           inside the card, and the scroll axis keeps it there instead of
+           pushing past. Kept at slate-200/70 — one step lighter than the card's
+           slate-200/80, so the inner frame stays subordinate to the outer. */
+        <div className="max-h-[600px] overflow-auto rounded-xl border border-slate-200/70">
           <table className="min-w-full border-collapse">
             <thead className="sticky top-0 z-10" style={{ background: "#f9fafb" }}>
               <tr>

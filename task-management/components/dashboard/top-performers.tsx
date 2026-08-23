@@ -100,6 +100,14 @@ function fmtDays(v: number | null | undefined): string {
   return v == null ? "N/A" : `${v}d`;
 }
 
+/** Ranks 1-3, as full podium cards down the left column. */
+const PODIUM_COUNT = 3;
+/** How deep the leaderboard runs: the 3 above plus ranks 4-10 as list rows.
+ *  Mirrors TOP_PERFORMER_COUNT in lib/queries/dashboard.ts — the query sends
+ *  this many, and this is the view refusing to render more if it ever sends
+ *  more. */
+const TOP_PERFORMER_COUNT = 10;
+
 export function TopPerformersSection({
   performers,
   avatarById = {},
@@ -123,11 +131,17 @@ export function TopPerformersSection({
     [performers, sectionQuery],
   );
 
-  const podium = visible.slice(0, 3);
-  const rest = visible.slice(3);
+  // CAPPED HERE TOO, not just server-side. The query sends
+  // TOP_PERFORMER_COUNT, but this view slices blind — `rest` was "everything
+  // after the third", so whatever the payload happened to hold became the list
+  // length. Both ends now name the same number, so neither can silently become
+  // the real limit and the right column is always ranks 4-10.
+  const ranked = visible.slice(0, TOP_PERFORMER_COUNT);
+  const podium = ranked.slice(0, PODIUM_COUNT);
+  const rest = ranked.slice(PODIUM_COUNT);
   // Bars are relative to the leaderboard's own leader, so the top row is always
   // a full bar and the rest read as a share of it.
-  const maxDone = Math.max(...visible.map((p) => p.doneCount), 1);
+  const maxDone = Math.max(1, ...ranked.map((p) => p.doneCount));
 
   return (
     <section
@@ -166,7 +180,11 @@ export function TopPerformersSection({
                podium takes the narrower half: three cards carry less content
                per row than a list of six does. One column below `lg`, where
                a side-by-side split would leave neither half legible. */
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            /* `items-stretch` is the grid default, but it is spelled out here
+               because it is load-bearing now: the left column holds 3 podium
+               cards and the right holds 7 compact rows, and the two only read
+               as one block if both stretch to the taller of them. */
+            <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
               {/* ── LEFT — the podium, stacked ──────────────────────────── */}
               <div className="flex flex-col gap-3 lg:col-span-5">
                 {podium.map((p, i) => (
@@ -327,19 +345,30 @@ function LeaderRow({
   const onTime = onTimeParts(performer);
 
   return (
-    <li className="mb-3 last:mb-0">
+    /* mb-2, down from mb-3. Seven rows now sit where three used to, and the
+       column has to finish near the same height as the three podium cards
+       beside it — 4px per gap is 24px of the difference. */
+    <li className="mb-2 last:mb-0">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`View ${performer.employeeName}'s completed tasks — rank ${performer.rank}, ${performer.doneCount} completed`}
-        className={`group flex w-full items-center justify-between gap-4 border border-slate-200 bg-white p-4 text-left ${ROW_HOVER}`}
+        /* py-2.5 px-3.5, down from a uniform p-4. The vertical is what buys
+           the height back — 16px of padding a side becomes 10px, so 12px a row
+           and 84px over seven. The horizontal comes down with it so the row
+           does not read as a wide letterbox at the shorter height. */
+        className={`group flex w-full items-center justify-between gap-3 border border-slate-200 bg-white px-3.5 py-2.5 text-left ${ROW_HOVER}`}
       >
         {/* Left — rank · avatar · name · department */}
         <span className="flex min-w-0 items-center gap-3">
-          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-bold tabular-nums text-slate-700">
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-bold tabular-nums text-slate-700">
             {performer.rank}
           </span>
-          <Avatar name={performer.employeeName} avatarUrl={avatarUrl} size={32} />
+          {/* 28px (h-7 w-7), a step down from 32. `size` is a NUMBER prop on
+              Avatar, not a class — an `h-7 w-7` written here would be ignored
+              and the avatar would stay 32px, quietly setting the row height
+              and undoing the padding saved above it. */}
+          <Avatar name={performer.employeeName} avatarUrl={avatarUrl} size={28} />
           <span className="min-w-0">
             <span
               className="block truncate text-[13.5px] font-bold text-slate-900"
@@ -358,7 +387,10 @@ function LeaderRow({
         {/* Centre — completion bar + on-time rate. Hidden on small screens,
             where the name and the count are what matter. */}
         <span className="hidden min-w-0 flex-1 items-center gap-3 md:flex">
-          <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-slate-100">
+          {/* Capped rather than free-flowing. At `flex-1` the bar ate whatever
+              the row gave it, which on a wide screen was ~300px of track for a
+              single ratio — a heavy mark for a light number. */}
+          <span className="h-1.5 min-w-0 max-w-[120px] flex-1 overflow-hidden rounded-full bg-slate-100 md:max-w-[140px]">
             <span
               className="block h-full rounded-full bg-slate-300 transition-all"
               style={{ width: `${pct}%` }}

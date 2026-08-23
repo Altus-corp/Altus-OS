@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { computeTrendSeries, computeTrendWindows } from "@/lib/transforms/kpi-trend";
+import {
+  computeTrendSeries,
+  computeTrendWindows,
+  MIN_PCT_BASELINE,
+} from "@/lib/transforms/kpi-trend";
 
 const now = new Date("2026-08-22T09:30:00Z");
 const day = (iso: string) => new Date(`${iso}T06:00:00Z`);
@@ -72,6 +76,26 @@ describe("computeTrendWindows", () => {
     // produces makes one new task look like a doubling.
     const w = computeTrendWindows(series([0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]));
     expect(w).toMatchObject({ previous: 0, current: 1, changePct: null });
+  });
+
+  it("suppresses the percentage when the baseline is under MIN_PCT_BASELINE", () => {
+    // The "▲ 1155%" case. previous = 1, current = 12 is a true +1100%, and
+    // printing it makes an ordinary week look like a broken metric.
+    const w = computeTrendWindows(series([1, 0, 0, 0, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0]));
+    expect(w).toMatchObject({ previous: 1, current: 12, changePct: null });
+  });
+
+  it("keeps the percentage the moment the baseline reaches the floor", () => {
+    // previous = 5 is the first baseline wide enough to divide by, so the
+    // guard must not swallow it. 5 → 10 is a plain +100%.
+    const w = computeTrendWindows(series([5, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0]));
+    expect(w).toMatchObject({ previous: 5, current: 10, changePct: 100 });
+    expect(MIN_PCT_BASELINE).toBe(5);
+  });
+
+  it("still suppresses at one task below the floor", () => {
+    const w = computeTrendWindows(series([4, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]));
+    expect(w).toMatchObject({ previous: 4, changePct: null });
   });
 
   it("is flat, not null, when both windows match", () => {
