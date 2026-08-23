@@ -217,7 +217,10 @@ export function DashboardSectionNav() {
     <nav
       ref={navRef}
       aria-label="Dashboard sections"
-      className="sticky z-30 mb-6 w-full border-b border-slate-200/80 bg-white/90 py-3 shadow-xs backdrop-blur-md transition-all"
+      // py-1.5, down from py-3. This bar is pinned, so its height is a tax the
+      // reader pays on every screen of the page below it — 12px of padding a
+      // side buys nothing once the pills themselves are only 28px tall.
+      className="sticky z-30 mb-6 w-full border-b border-slate-200/80 bg-white/90 py-1.5 shadow-xs backdrop-blur-md transition-all"
       style={{ top: stickyTop }}
     >
       {/* Inner shell so the pills line up with the section titles they point
@@ -246,7 +249,12 @@ export function DashboardSectionNav() {
               // for anyone whose laptop is in dark mode while the bar they sit
               // on stayed white. Same call as manager-activity-table.tsx and
               // section-chrome.tsx, for the same reason.
-              className={`shrink-0 rounded-full px-4 py-1.5 text-xs ${
+              // h-7 with fixed padding instead of `py-1.5`: a height that is
+              // stated rather than derived keeps all eight pills identical, and
+              // keeps the bar's own height stable when a label wraps its font
+              // metrics differently. rounded-lg, not -full — at 28px tall a
+              // full radius reads as a lozenge rather than a tab.
+              className={`inline-flex h-7 shrink-0 items-center rounded-lg px-2.5 text-xs ${
                 isActive
                   ? "font-semibold text-white shadow-sm transition-all duration-200"
                   : "font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"

@@ -8,6 +8,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { useReducedMotion } from "@/lib/motion-utils";
 import {
   SectionPagination,
+  SectionSearchBox,
   usePagedRows,
   CollapsibleSection,
   DASHBOARD_CARD_PADDED,
@@ -165,6 +166,10 @@ export function PerformanceByPersonTable({
   const [sort, setSort] = React.useState<SortState>(null);
   // Orientation. A rendering choice over rows already in hand — never refetches.
   const [isTransposed, setIsTransposed] = React.useState(false);
+  // This section's OWN search, filtering the people in this table and nothing
+  // else. Separate from the FilterBar's page-wide box on purpose: the answer to
+  // "is this person behind?" is one row, and paging to find it is the slow way.
+  const [query, setQuery] = React.useState("");
 
   const cycleSort = React.useCallback((key: SortKey) => {
     setSort((cur) => {
@@ -175,7 +180,14 @@ export function PerformanceByPersonTable({
   }, []);
 
   // Privacy: admins all rows; non-admin only their own (null → none).
-  const scoped = isAdmin ? people : people.filter((p) => p.employeeId === meId);
+  const allScoped = isAdmin ? people : people.filter((p) => p.employeeId === meId);
+  // Search narrows AFTER the privacy scope, never before — a non-admin must not
+  // be able to type a colleague's name and see their row.
+  const scoped = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return allScoped;
+    return allScoped.filter((p) => p.employeeName.toLowerCase().includes(q));
+  }, [allScoped, query]);
   // HEAVIEST OVERDUE BURDEN FIRST — this section is read as "who is behind",
   // so the count of late deliveries leads, not raw throughput. Ties break on the
   // worse on-time rate, then on volume, so of two people with 4 late each the
@@ -218,7 +230,9 @@ export function PerformanceByPersonTable({
   const setPage = paged.setPage;
   React.useEffect(() => {
     setPage(1);
-  }, [sort, setPage]);
+    // `query` joins `sort` here: typing shrinks the list, and a reader left on
+    // page 3 of the old list would be looking at an empty page of the new one.
+  }, [sort, query, setPage]);
 
   // Header ABOVE the card — see components/dashboard/section-header.tsx. The
   // pager rides along in the actions slot because its page state lives here,
@@ -239,25 +253,24 @@ export function PerformanceByPersonTable({
       }
       title="Overdue Tasks by Person"
       subtitle="On-time rate & late spread · heaviest overdue burden first"
-      /* Pager LEFT of the fold control — CollapsibleSection always appends the
-         collapse toggle after whatever a section passes here, so the minimize
-         button stays the rightmost thing on every section of the dashboard.
-         The people-count readout stays for the single-page case, where
-         SectionPagination renders nothing at all. */
+      /* TOOLBAR ORDER: search · transpose · pager · collapse.
+      
+         Narrow the set, then change its shape, then move through it, then put
+         it away — each control acting on the result of the one before it.
+         CollapsibleSection always appends the collapse toggle after whatever a
+         section passes here, so the minimize button stays rightmost on every
+         section of the dashboard without this needing to say so.
+      
+         BOTH COUNT READOUTS ARE GONE: the pager's "1–8 of 14" (showTotal) and
+         the "14 people" line that stood in for it on a single page. With a
+         search box in the same row the range is the least interesting number
+         there — what a reader wants is the name they typed. */
       actions={
         <>
-          {paged.pageCount <= 1 && (
-            <span className="text-[12px] font-semibold text-ink-subtle">
-              {rows.length} {rows.length === 1 ? "person" : "people"}
-            </span>
-          )}
-          <SectionPagination
-            page={paged.page}
-            pageCount={paged.pageCount}
-            onPage={paged.setPage}
-            total={paged.total}
-            pageSize={PAGE}
-            label="Overdue tasks by person"
+          <SectionSearchBox
+            query={query}
+            onQuery={setQuery}
+            placeholder="Search person..."
           />
           {rows.length > 0 && (
             <button
@@ -273,6 +286,15 @@ export function PerformanceByPersonTable({
               Transpose
             </button>
           )}
+          <SectionPagination
+            page={paged.page}
+            pageCount={paged.pageCount}
+            onPage={paged.setPage}
+            total={paged.total}
+            pageSize={PAGE}
+            showTotal={false}
+            label="Overdue tasks by person"
+          />
         </>
       }
     >

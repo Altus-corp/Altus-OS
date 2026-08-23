@@ -10,7 +10,6 @@ import { TopPerformersSection } from "@/components/dashboard/top-performers";
 import {
   ExecDashboard,
   ExecOverdueSection,
-  ExecDelegationSection,
   ExecOnTimeSection,
 } from "@/components/dashboard/exec/exec-dashboard";
 import { DashboardSectionNav } from "@/components/dashboard/section-nav";
@@ -200,11 +199,20 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   same reason `sentBack` is below: the Data Cache can serve a
                   payload shaped by the PREVIOUS deploy for the length of its
                   TTL. */}
-              <KpiStrip
-                kpis={data.kpis}
-                summary={data.wmsSummary}
-                summaryByKpi={data.wmsSummaryByKpi}
-              />
+              {/* mb-8 under the whole Task Summary block. The section stack
+                  below starts with its own `mt-6`, and adjacent margins
+                  COLLAPSE — so the gap between the KPI grid and the Overdue
+                  card was 24px, the same as the gap between two ordinary
+                  sections. The summary is a different KIND of thing from the
+                  cards under it and wants to read that way; 32px wins the
+                  collapse and gives it the separation. */}
+              <div className="mb-8">
+                <KpiStrip
+                  kpis={data.kpis}
+                  summary={data.wmsSummary}
+                  summaryByKpi={data.wmsSummaryByKpi}
+                />
+              </div>
               {/* Fixed vertical order below the Task Summary:
                     1 Overdue Tasks by Person
                     2 Aging Heatmap
@@ -333,33 +341,31 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                     </WidgetBoundary>
                   </div>
 
-                  {/* PAGESHELL, the piece these three were missing.
-                      
-                      They were NOT missing their card — ExecDelegationSection,
-                      ManagerActivityTable and TopPerformersSection all render
-                      DASHBOARD_CARD_PADDED already, so they had the border, the
-                      radius, the p-6 md:p-8 and the shadow. What they had no
-                      part of was the page GUTTER: PageShell is what supplies
+                  {/* ONE delegation scorecard, not two.
+                  
+                      There were two here, stacked, and they rendered the SAME
+                      <h2> — "Who is delegating, and how much" — twice down the
+                      page. The one removed was the initiation scorecard
+                      (<ExecDelegationSection>: % of target, direct/downline/
+                      counterpart split); what remains is the activity board,
+                      which answers the same question across WMS Goals, WMS
+                      Tasks and Daily Commitments with a grand total and a
+                      per-manager breakdown.
+                  
+                      PAGESHELL is the piece this was missing. It was NOT
+                      missing its card — ManagerActivityTable renders
+                      DASHBOARD_CARD_PADDED already, so it had the border, the
+                      radius, the p-6 md:p-8 and the shadow. What it had no part
+                      of was the page GUTTER: PageShell supplies
                       `max-width: var(--content-full)` and
                       `padding-inline: var(--page-gutter)`, and without it a
-                      section runs to the browser edge no matter how well its
-                      own card is styled. Status by Doer and Delivery vs Due
-                      Date look right because those two render their own
-                      PageShell internally; Overdue and Delivered on Time look
-                      right because the page wraps them here. These three did
-                      neither, which is the whole bug. */}
-                  <div id="delegation-scorecard" className="scroll-mt-32 flex flex-col gap-6 md:gap-8">
-                    <WidgetBoundary label="the delegation scorecards">
-                    <PageShell as="div" width="full" py={false}>
-                      <ExecDelegationSection />
-                    </PageShell>
-                    {/* Sits directly under the initiation scorecards: the two
-                        read the same manager hierarchy, one asking who DELEGATES
-                        tasks and this one asking what each team is actually
-                        CARRYING across goals, tasks and daily commitments. */}
-                    <PageShell as="div" width="full" py={false}>
-                      <ManagerActivityTable avatarById={avatarById} />
-                    </PageShell>
+                      section runs to the browser edge however well its own card
+                      is styled. */}
+                  <div id="delegation-scorecard" className="scroll-mt-32">
+                    <WidgetBoundary label="the delegation scorecard">
+                      <PageShell as="div" width="full" py={false}>
+                        <ManagerActivityTable avatarById={avatarById} />
+                      </PageShell>
                     </WidgetBoundary>
                   </div>
 

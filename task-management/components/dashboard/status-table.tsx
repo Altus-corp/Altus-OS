@@ -28,8 +28,14 @@ import { StatusCellPopover } from "./status-cell-popover";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
 import { useKpiFocus, setKpiFocus } from "@/lib/client/kpi-focus";
 import type { KpiBucketKey } from "@/lib/dashboard/kpi-buckets";
-import { DEFAULT_DEBOUNCE_MS, useDebouncedCallback } from "@/lib/client/use-debounced";
-import { SectionPagination, usePagedRows, CollapseToggle, CollapsibleBody, DASHBOARD_CARD } from "./section-chrome";
+import {
+  SectionPagination,
+  usePagedRows,
+  CollapseToggle,
+  CollapsibleBody,
+  SectionSearchBox,
+  DASHBOARD_CARD,
+} from "./section-chrome";
 import { DashboardSectionHeader } from "./section-header";
 import { CriticalBadge } from "@/components/ui/critical-badge";
 import { Avatar } from "@/components/ui/avatar";
@@ -847,81 +853,6 @@ function departmentNames(row: EmployeeStatusRow): string[] {
   if (Array.isArray(row.departments)) return row.departments;
   const legacy = (row as unknown as { department?: string | null }).department;
   return legacy ? [legacy] : [];
-}
-
-/**
- * The table's own search box. Extracted from the old FilterBar so it can sit in
- * the section header beside the pager; the debounce behaviour is unchanged.
- *
- * h-9 matches the Department trigger and the pager buttons next to it — the
- * three controls have to agree on height or the header row reads as ragged.
- */
-function SectionSearchBox({
-  query,
-  onQuery,
-}: {
-  query: string;
-  onQuery: (v: string) => void;
-}) {
-  // Live text is local; the parent (which re-filters the rows and rebuilds the
-  // TanStack row model) hears about it on a 300ms debounce. `query` is still
-  // the committed value, so it doubles as the external reset signal.
-  const [text, setText] = React.useState(query);
-  const commit = useDebouncedCallback(onQuery, DEFAULT_DEBOUNCE_MS);
-  const lastSent = React.useRef(query);
-  React.useEffect(() => {
-    if (query !== lastSent.current) {
-      lastSent.current = query;
-      commit.cancel();
-      setText(query);
-    }
-  }, [query, commit]);
-
-  function type(next: string) {
-    setText(next);
-    lastSent.current = next;
-    commit(next);
-  }
-  function clearNow() {
-    setText("");
-    lastSent.current = "";
-    commit.flush("");
-  }
-
-  return (
-    <div
-      className="relative flex h-9 w-[220px] shrink-0 items-center rounded-lg border border-hairline bg-surface-card pl-2.5 pr-1.5 transition-shadow focus-within:border-hairline-strong max-md:w-full"
-      style={{
-        boxShadow: text
-          ? "0 0 0 3px color-mix(in srgb, var(--color-altus-red) 12%, transparent), 0 1px 2px rgba(15,23,42,0.04)"
-          : "0 1px 2px rgba(15,23,42,0.04)",
-      }}
-    >
-      <Search className="size-3.5 shrink-0 text-ink-subtle" />
-      <input
-        type="text"
-        value={text}
-        onChange={(e) => type(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape" && text) clearNow();
-        }}
-        placeholder="Search employees"
-        title="Local search — filters only the list on this page"
-        aria-label="Local search — employees — this page only"
-        className="min-w-0 flex-1 border-0 bg-transparent px-2 text-[13px] text-ink outline-none placeholder:text-ink-subtle"
-      />
-      {text && (
-        <button
-          type="button"
-          onClick={clearNow}
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors hover:bg-surface-soft hover:text-ink"
-          aria-label="Clear search"
-        >
-          <X className="size-3" />
-        </button>
-      )}
-    </div>
-  );
 }
 
 /**
