@@ -34,25 +34,38 @@ export const STATUS_COLORS = {
    *  strip reporting good news. Mint gives DONE the only cool hue in the set.
    *  Still `dark` ink: it is a pastel. */
   done: "#ACDBC9",
-  /** Warm terracotta / dusty rose. */
-  pending: "#D9ABA0",
+  /** Coral / rose red. The one fill on the strip that is SATURATED rather than
+   *  pastel — Pending is the largest bucket and the one being worked, so it
+   *  carries the loudest colour.
+   *
+   *  CONTRAST WARNING, recorded here because the hex and the ink are chosen
+   *  together: white type on this fill measures 2.72:1. That is below AA (4.5)
+   *  and below even the 3:1 large-text floor, so the 32px number does not clear
+   *  it either. `pending` is set to `light` ink in STATUS_INK on the brief's
+   *  instruction; if it should read cleanly instead, either flip that entry to
+   *  "dark" (slate-900 on this exact coral is 5.39:1) or darken the fill to
+   *  #C2352F, which carries white at 5.46:1. */
+  pending: "#F27877",
   /** One step off Pending: they sit adjacent in the distribution grid, and two
    *  identical fills there read as a rendering fault, not a shared family. */
   initiated: "#1d4ed8", // blue-700
-  /** Charcoal, a full step darker than `notStarted`.
-   *
-   *  #4B5563 OF THE TWO OFFERED. NEED INFO and NOT STARTED were BOTH #71788B —
-   *  the same hex on two cards of the same strip, which the previous note here
-   *  admitted left them "indistinguishable by colour alone". Taking the darker
-   *  of the two charcoals for Need Info separates them while keeping both in
-   *  the slate family, so the pair still reads as related states without
-   *  reading as the same state. */
-  needInfo: "#4B5563",
-  /** Soft peach / warm sand. */
-  notApproved: "#F2C6A1",
+  /** Dusty rose / warm terracotta — the tone Pending used to carry, freed when
+   *  Pending took the coral. Well clear of `notStarted` now, so the collision
+   *  these two keys used to have (an identical #71788B on both) is gone for a
+   *  reason stronger than a nudge: they are no longer in the same family. */
+  needInfo: "#D9ABA0",
+  /** Steel blue. The only cool mid-tone on the strip, which is what separates
+   *  sent-back work from the two warm fills either side of it. White type at
+   *  4.51:1 — over AA, but only just, so do not lighten this hex without
+   *  re-running the check. */
+  notApproved: "#487BA6",
   onHold: "#d97706", // amber-600
-  /** Muted slate — the lighter of the two charcoals; see the note on
-   *  `needInfo` for why they are no longer the same value. */
+  /** Muted slate blue / charcoal.
+   *
+   *  CONTRAST WARNING, as for `pending`: white type here is 4.41:1, just under
+   *  the 4.5 AA floor. Kept at this hex on the brief's instruction after being
+   *  raised once. #6B7280 (4.83:1) or #64748B (4.76:1) clear it while staying
+   *  in the same slate family. */
   notStarted: "#71788B",
   /** "Not Read". A step off notStarted for the same adjacency reason. */
   notRead: "#475569", // slate-600
@@ -79,10 +92,14 @@ export type StatusInk = "dark" | "light";
 export const STATUS_INK: Record<StatusColorKey, StatusInk> = {
   total: "dark",
   done: "dark",
-  pending: "dark",
+  // Saturated coral -> white. See the contrast note beside the hex above: this
+  // pairing measures 2.72:1 and is set on instruction, not on measurement.
+  pending: "light",
   initiated: "light",
-  needInfo: "light",
-  notApproved: "dark",
+  // Dusty rose is a pastel -> slate-900.
+  needInfo: "dark",
+  // Steel blue -> white, at 4.51:1.
+  notApproved: "light",
   onHold: "light",
   notStarted: "light",
   notRead: "light",
@@ -171,8 +188,13 @@ export const STATUS_CARD_INK: Record<
   light: {
     text: "text-white",
     subtext: "text-white",
-    badge: "bg-black/15 hover:bg-black/25 text-white backdrop-blur-xs transition-colors",
-    badgeActive: "bg-black/30 hover:bg-black/40 text-white backdrop-blur-xs transition-colors",
+    // TRANSLUCENT WHITE on the saturated fills, not black. A black scrim on
+    // coral or steel blue just reads as a dirty patch — it darkens a colour
+    // that is already mid-toned, so the pill looks like a printing fault rather
+    // than a control. White lifts it the way glass would, and it is the same
+    // direction the type on these cards already goes.
+    badge: "bg-white/20 hover:bg-white/30 text-white backdrop-blur-xs transition-colors",
+    badgeActive: "bg-white/35 hover:bg-white/45 text-white backdrop-blur-xs transition-colors",
     ring: "ring-white/70",
   },
 };
