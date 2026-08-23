@@ -345,19 +345,20 @@ function LeaderRow({
   const onTime = onTimeParts(performer);
 
   return (
-    /* mb-2, down from mb-3. Seven rows now sit where three used to, and the
-       column has to finish near the same height as the three podium cards
-       beside it — 4px per gap is 24px of the difference. */
-    <li className="mb-2 last:mb-0">
+    /* mb-1.5. Seven rows have to finish level with three podium cards, and the
+       previous pass (mb-3 -> mb-2) closed the gap without shutting it. 6px a
+       gap over six gaps is another 12px off the right column. */
+    <li className="mb-1.5 last:mb-0">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`View ${performer.employeeName}'s completed tasks — rank ${performer.rank}, ${performer.doneCount} completed`}
-        /* py-2.5 px-3.5, down from a uniform p-4. The vertical is what buys
-           the height back — 16px of padding a side becomes 10px, so 12px a row
-           and 84px over seven. The horizontal comes down with it so the row
-           does not read as a wide letterbox at the shorter height. */
-        className={`group flex w-full items-center justify-between gap-3 border border-slate-200 bg-white px-3.5 py-2.5 text-left ${ROW_HOVER}`}
+        /* py-1.5 px-3 — a second pass on the same problem. p-4 -> py-2.5 took
+           12px a row; this takes another 8px, 56px more over seven rows. The
+           floor is the 28px avatar: below py-1.5 the padding stops setting the
+           row height and the avatar does, so further shrinking here buys
+           nothing and only tightens the hover target. */
+        className={`group flex w-full items-center justify-between gap-3 border border-slate-200 bg-white px-3 py-1.5 text-left ${ROW_HOVER}`}
       >
         {/* Left — rank · avatar · name · department */}
         <span className="flex min-w-0 items-center gap-3">
@@ -387,10 +388,12 @@ function LeaderRow({
         {/* Centre — completion bar + on-time rate. Hidden on small screens,
             where the name and the count are what matter. */}
         <span className="hidden min-w-0 flex-1 items-center gap-3 md:flex">
-          {/* Capped rather than free-flowing. At `flex-1` the bar ate whatever
-              the row gave it, which on a wide screen was ~300px of track for a
-              single ratio — a heavy mark for a light number. */}
-          <span className="h-1.5 min-w-0 max-w-[120px] flex-1 overflow-hidden rounded-full bg-slate-100 md:max-w-[140px]">
+          {/* Capped rather than free-flowing, and capped tighter now. At
+              `flex-1` the bar ate whatever the row gave it — ~300px of track
+              for a single ratio. At 80/100px it reads as the micro-indicator it
+              is, and the width it gives back goes to the name and the on-time
+              figure, which are what the row is actually for. */}
+          <span className="h-1.5 min-w-0 max-w-[80px] flex-1 overflow-hidden rounded-full bg-slate-100 md:max-w-[100px]">
             <span
               className="block h-full rounded-full bg-slate-300 transition-all"
               style={{ width: `${pct}%` }}

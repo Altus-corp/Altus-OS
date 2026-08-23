@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { ChevronUp, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronUp, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { DEFAULT_DEBOUNCE_MS, useDebouncedCallback } from "@/lib/client/use-debounced";
 import {
   DashboardSectionHeader,
   type DashboardSectionHeaderProps,
@@ -186,6 +187,7 @@ export function SectionPagination({
   pageCount,
   onPage,
   total,
+  showTotal = true,
   pageSize,
   label,
 }: {
@@ -194,6 +196,10 @@ export function SectionPagination({
   pageCount: number;
   onPage: (next: number) => void;
   total: number;
+  /** The "1–8 of 14" readout. Off where the section header already says how
+   *  many rows there are, or where a search box beside the pager makes the
+   *  range the least interesting number in the toolbar. */
+  showTotal?: boolean;
   pageSize: number;
   /** Section name for the nav's accessible label. */
   label: string;
@@ -206,9 +212,11 @@ export function SectionPagination({
 
   return (
     <nav className="flex items-center gap-1.5 shrink-0" aria-label={`${label} pages`}>
-      <span className="mr-1 text-[11.5px] font-semibold tabular-nums text-ink-subtle max-md:hidden">
-        {first}–{last} of {total}
-      </span>
+      {showTotal && (
+        <span className="mr-1 text-[11.5px] font-semibold tabular-nums text-ink-subtle max-md:hidden">
+          {first}–{last} of {total}
+        </span>
+      )}
       <button
         type="button"
         onClick={() => onPage(page - 1)}
@@ -295,8 +303,23 @@ export function usePagedRows<T>(rows: T[], pageSize: number) {
  * them stayed dark — unreadable, not dark mode. Dark mode is worth doing, but
  * as its own pass across the token layer, not one card at a time.
  */
+/**
+ * ONE token, so "universal" is structural rather than a convention everyone has
+ * to remember. Every dashboard section container reads this, which is why a
+ * single edit here reframes Top Performers, Overdue by Person, Sent-back Work,
+ * the Aging Heatmap, Status by Doer and the Delegation scorecards together —
+ * and why none of them can drift out of the set later.
+ *
+ * The slate hairline is now a brand-red one at 20%, with a soft red ambient
+ * glow. `border` supplies the width and style; `.dashboard-card-edge`
+ * (app/globals.css) supplies the colour and the shadow, and carries the note on
+ * why those two live in CSS rather than in Tailwind arbitrary values.
+ *
+ * `shadow-xs` is gone — it was a neutral drop shadow, and stacking it under the
+ * red glow would have muddied the colour it exists to suggest.
+ */
 export const DASHBOARD_CARD =
-  "bg-white border border-slate-200/80 rounded-2xl shadow-xs";
+  "bg-white border rounded-2xl dashboard-card-edge";
 
 /** The card with its standard internal padding. Tables that need to bleed to
  *  the scroll edge use DASHBOARD_CARD and pad their own wrapper instead. */
@@ -304,3 +327,84 @@ export const DASHBOARD_CARD_PADDED = `${DASHBOARD_CARD} p-6 md:p-8`;
 
 /** Gap between a section's title bar and its content grid. */
 export const SECTION_HEADER_GAP = "mb-6";
+
+/* MOVED HERE FROM status-table.tsx, where it was private. Overdue-by-person
+   needs the same control, and a second copy is how two search boxes on one
+   page end up with different widths, debounces and clear behaviour. */
+/**
+ * The table's own search box. Extracted from the old FilterBar so it can sit in
+ * the section header beside the pager; the debounce behaviour is unchanged.
+ *
+ * h-9 matches the Department trigger and the pager buttons next to it — the
+ * three controls have to agree on height or the header row reads as ragged.
+ */
+export function SectionSearchBox({
+  query,
+  onQuery,
+  placeholder = "Search employees",
+}: {
+  query: string;
+  onQuery: (v: string) => void;
+  /** Overridable so each section names what it actually filters. */
+  placeholder?: string;
+}) {
+  // Live text is local; the parent (which re-filters the rows and rebuilds the
+  // TanStack row model) hears about it on a 300ms debounce. `query` is still
+  // the committed value, so it doubles as the external reset signal.
+  const [text, setText] = React.useState(query);
+  const commit = useDebouncedCallback(onQuery, DEFAULT_DEBOUNCE_MS);
+  const lastSent = React.useRef(query);
+  React.useEffect(() => {
+    if (query !== lastSent.current) {
+      lastSent.current = query;
+      commit.cancel();
+      setText(query);
+    }
+  }, [query, commit]);
+
+  function type(next: string) {
+    setText(next);
+    lastSent.current = next;
+    commit(next);
+  }
+  function clearNow() {
+    setText("");
+    lastSent.current = "";
+    commit.flush("");
+  }
+
+  return (
+    <div
+      className="relative flex h-9 w-[220px] shrink-0 items-center rounded-lg border border-hairline bg-surface-card pl-2.5 pr-1.5 transition-shadow focus-within:border-hairline-strong max-md:w-full"
+      style={{
+        boxShadow: text
+          ? "0 0 0 3px color-mix(in srgb, var(--color-altus-red) 12%, transparent), 0 1px 2px rgba(15,23,42,0.04)"
+          : "0 1px 2px rgba(15,23,42,0.04)",
+      }}
+    >
+      <Search className="size-3.5 shrink-0 text-ink-subtle" />
+      <input
+        type="text"
+        value={text}
+        onChange={(e) => type(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && text) clearNow();
+        }}
+        placeholder={placeholder}
+        title="Local search — filters only the list on this page"
+        aria-label={`${placeholder} — filters only this section`}
+        className="min-w-0 flex-1 border-0 bg-transparent px-2 text-[13px] text-ink outline-none placeholder:text-ink-subtle"
+      />
+      {text && (
+        <button
+          type="button"
+          onClick={clearNow}
+          className="inline-flex size-5 shrink-0 items-center justify-center rounded-full text-ink-subtle transition-colors hover:bg-surface-soft hover:text-ink"
+          aria-label="Clear search"
+        >
+          <X className="size-3" />
+        </button>
+      )}
+    </div>
+  );
+}

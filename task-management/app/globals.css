@@ -2480,6 +2480,30 @@ select.nt-input {
 /* Hide scrollbars while keeping scrollability — used by the header nav so it
    can scroll within its slot under heavy zoom instead of overlapping the
    logo / action cluster (sir's changes #13). */
+/* ── The dashboard card's edge ────────────────────────────────────────────
+   The border colour and ambient glow shared by every dashboard section
+   container (see DASHBOARD_CARD in components/dashboard/section-chrome.tsx).
+
+   WHY CSS AND NOT TAILWIND ARBITRARY VALUES. The border alone would be fine as
+   `border-[color:color-mix(...)]` — that pattern is already used elsewhere in
+   this app. The SHADOW is the problem: a colour function nested inside a
+   `shadow-[...]` arbitrary value is the kind of thing that either compiles or
+   silently does not, and a glow that quietly fails to render is invisible in
+   review precisely because it is meant to be barely visible. Here it is plain
+   CSS that can be read and confirmed.
+
+   Both values derive from --color-altus-red rather than Tailwind's red-500
+   (#EF4444). At 20% and 6% opacity the two are indistinguishable, so this
+   costs nothing visually and keeps one red in the system — the app's own.
+
+   The glow is deliberately weaker than the specified 5% of red-500 would
+   suggest at first glance: it sits on a pure-white dashboard, where a warm
+   shadow reads considerably stronger than it does on a tinted page. */
+.dashboard-card-edge {
+  border-color: color-mix(in srgb, var(--color-altus-red) 20%, transparent);
+  box-shadow: 0 2px 10px -3px color-mix(in srgb, var(--color-altus-red) 6%, transparent);
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
