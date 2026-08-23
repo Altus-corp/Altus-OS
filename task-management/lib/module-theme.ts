@@ -10,6 +10,7 @@ import {
   ReceiptIndianRupee,
   type LucideIcon,
   Gauge,
+  Users2,
 } from "lucide-react";
 import type { Route } from "next";
 import type { WorkspaceId } from "@/lib/workspaces";
@@ -168,6 +169,18 @@ export const MODULE_THEME: Record<WorkspaceId, ModuleTheme> = {
     accentDeep: "#7e22ce",
     image: null,
   },
+  // Hand-holding — who is staffed on which client. Orange, its own identity:
+  // it left Billing and should not read as a purple annex of it.
+  "people-allocation": {
+    id: "people-allocation",
+    label: "HandHolding",
+    tagline: "Who is staffed on which client, product and team.",
+    href: "/people-allocation" as Route,
+    Icon: Users2,
+    accent: "#ea580c",
+    accentDeep: "#c2410c",
+    image: null,
+  },
 };
 
 /** Hub display order. */
@@ -186,6 +199,8 @@ export const MODULE_ORDER: WorkspaceId[] = [
   "training",     // 8
   "employees",    // 9
   "events",       // 0  — "Monthly Events Master"
+  // Past the tenth there is no digit left, so this one renders unnumbered.
+  "people-allocation", // 11 — "HandHolding"
 ];
 
 /**
