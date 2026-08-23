@@ -11,7 +11,9 @@ import {
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
+import { SectionSearchBox } from "@/components/dashboard/section-chrome";
 import { getManagerActivityBoard } from "@/app/(app)/dashboard/manager-activity-actions";
 // From the CONTRACT module, not the query module. The query module is
 // `server-only`, and `ACTIVITY_TARGETS` is a value — importing it from there
@@ -669,10 +671,25 @@ export function ManagerActivityTable({
   // useMemo, not a bare conditional: `toggleExpanded` closes over this to build
   // the "open everything" set, and a fresh [] on every render would rebuild that
   // callback every time.
-  const rows = React.useMemo(
+  // This board's OWN employee search. It matches the manager AND their members,
+  // so typing a report's name surfaces the manager whose row contains them —
+  // otherwise searching for someone who is not a manager returns nothing, which
+  // on a delegation board is the wrong answer to an obvious question.
+  const [query, setQuery] = React.useState("");
+
+  const allRows = React.useMemo(
     () => (state.kind === "ok" ? state.board.rows : []),
     [state],
   );
+  const rows = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return allRows;
+    return allRows.filter(
+      (r) =>
+        r.managerName.toLowerCase().includes(q) ||
+        r.members.some((m) => m.employeeName.toLowerCase().includes(q)),
+    );
+  }, [allRows, query]);
   // Null until the first board lands: the targets belong to a WINDOW, so there
   // is no honest value to show before one has been fetched.
   const targets = state.kind === "ok" ? state.board.targets : null;
@@ -704,7 +721,7 @@ export function ManagerActivityTable({
       {state.kind === "ok" && (
         <SectionDispatchActions
           sectionLabel="Delegation Scorecard"
-          targets={state.board.rows.map((r) => ({
+          targets={rows.map((r) => ({
             employeeId: r.managerId,
             employeeName: r.managerName,
             count: r.total,
@@ -713,6 +730,11 @@ export function ManagerActivityTable({
           avatarById={avatarById}
         />
       )}
+      <SectionSearchBox
+        query={query}
+        onQuery={setQuery}
+        placeholder="Search employee..."
+      />
       <label className="sr-only" htmlFor="activity-period">
         Period
       </label>
@@ -859,7 +881,7 @@ export function ManagerActivityTable({
         </div>
       )}
 
-      {!showLoading && state.kind === "ok" && state.board.rows.length === 0 && (
+      {!showLoading && state.kind === "ok" && rows.length === 0 && (
         <div className="flex flex-col items-center gap-1.5 py-16 text-center">
           <Users size={22} strokeWidth={2} className="text-gray-400" />
           <p className="text-[14px] font-bold text-ink-soft">No managers with direct reports yet</p>
@@ -869,9 +891,9 @@ export function ManagerActivityTable({
         </div>
       )}
 
-      {!showLoading && state.kind === "ok" && state.board.rows.length > 0 && isTransposed && (
+      {!showLoading && state.kind === "ok" && rows.length > 0 && isTransposed && (
         <TransposedActivityTable
-          rows={state.board.rows}
+          rows={rows}
           targets={state.board.targets}
           resolveAvatar={resolveAvatar}
           period={period}
@@ -881,7 +903,7 @@ export function ManagerActivityTable({
         />
       )}
 
-      {!showLoading && state.kind === "ok" && state.board.rows.length > 0 && !isTransposed && (
+      {!showLoading && state.kind === "ok" && rows.length > 0 && !isTransposed && (
         /* The 600px scroll box, matching the scorecard widget beside it. This
            is the section's default height now — folding it away entirely is the
            section control's job, not this box's.
@@ -909,7 +931,7 @@ export function ManagerActivityTable({
               </tr>
             </thead>
             <tbody>
-              {state.board.rows.map((row) => (
+              {rows.map((row) => (
                 <ManagerRow
                   key={row.managerId}
                   row={row}
@@ -937,6 +959,7 @@ export function ManagerActivityTable({
      slot, which is right-aligned and keeps the minimize button last. */
   const header = (
     <DashboardSectionHeader
+      icon={<SectionIcon icon={Users} tone="blue" />}
       title="Who is delegating, and how much"
       subtitle={
         targets

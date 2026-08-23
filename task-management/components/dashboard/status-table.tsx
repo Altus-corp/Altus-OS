@@ -39,6 +39,7 @@ import {
 import { DashboardSectionHeader } from "./section-header";
 import { CriticalBadge } from "@/components/ui/critical-badge";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { PageShell } from "@/components/layout/page-shell";
 
@@ -526,15 +527,7 @@ export function StatusTable({
       }}
     >
       <DashboardSectionHeader
-        icon={
-          <span
-            aria-hidden
-            className="inline-flex size-10 items-center justify-center rounded-xl"
-            style={{ background: "rgba(15, 23, 42, 0.05)", color: "var(--color-ink-strong)" }}
-          >
-            <Users size={20} strokeWidth={2.2} />
-          </span>
-        }
+        icon={<SectionIcon icon={Users} tone="slate" />}
         title={`Status by ${view === "doer" ? "Doer" : "Initiator"}`}
         subtitle={
           hasActiveFilter ? (
@@ -567,7 +560,9 @@ export function StatusTable({
            a shared h-9 keep the input, the dropdown and the pager on one
            baseline. */
         actions={
-          <div className="flex items-center gap-3 max-md:flex-wrap">
+          /* gap-1.5: seven controls in one row, so the spacing between them has
+             to be a hairline rather than a gutter. */
+          <div className="flex items-center gap-1.5 max-md:flex-wrap">
             {/* `filtered`, so the dispatch list follows the table's own search,
                 department picker and KPI focus rather than the raw roster. */}
             <SectionDispatchActions
@@ -609,9 +604,7 @@ export function StatusTable({
               page={pagedRows.page}
               pageCount={pagedRows.pageCount}
               onPage={pagedRows.setPage}
-              total={pagedRows.total}
-              pageSize={PAGE}
-              label="Status by doer"
+                  label="Status by doer"
             />
             {/* ⇄ Transpose. Sits with the collapse control because both change
                 how the section is SHAPED rather than what it contains. */}

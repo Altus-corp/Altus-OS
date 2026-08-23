@@ -15,6 +15,7 @@ import {
   DASHBOARD_CARD,
 } from "@/components/dashboard/section-chrome";
 import { PageShell } from "@/components/layout/page-shell";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 
 /**
@@ -69,18 +70,11 @@ export function SentBackSection({
   return (
     <PageShell as="section" width="full" py={false} aria-label="Sent-back work">
       <DashboardSectionHeader
-        icon={
-          <span
-            aria-hidden
-            className="inline-flex size-10 items-center justify-center rounded-xl"
-            style={{
-              background: "color-mix(in srgb, var(--color-altus-red) 12%, transparent)",
-              color: "var(--color-altus-red)",
-            }}
-          >
-            <XCircle size={20} strokeWidth={2.2} />
-          </span>
-        }
+        icon={<SectionIcon icon={XCircle} tone="red" />}
+        /* This section's card is p-8 md:p-10, not the p-6 md:p-8 the header
+           insets to by default — so it states its own, or the title would sit
+           8px inside the card content it labels. */
+        inset="px-8 md:px-10"
         title="Sent-back work, by person and by how overdue"
         subtitle="Tasks an Admin declined and returned. Left: who is carrying them · Right: aged against each task's effective due date (red = overdue)."
         actions={

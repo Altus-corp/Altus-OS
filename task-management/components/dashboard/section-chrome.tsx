@@ -186,37 +186,32 @@ export function SectionPagination({
   page,
   pageCount,
   onPage,
-  total,
-  showTotal = true,
-  pageSize,
   label,
 }: {
   /** 1-based. */
   page: number;
   pageCount: number;
   onPage: (next: number) => void;
-  total: number;
-  /** The "1–8 of 14" readout. Off where the section header already says how
-   *  many rows there are, or where a search box beside the pager makes the
-   *  range the least interesting number in the toolbar. */
-  showTotal?: boolean;
-  pageSize: number;
   /** Section name for the nav's accessible label. */
   label: string;
 }) {
+  // `total` and `pageSize` used to be props. They existed ONLY to print the
+  // "1–8 of 14" range; the pills themselves are built from `pageCount`. With
+  // the range gone they were two required arguments every caller had to compute
+  // and pass for nothing, so they go too rather than linger as dead surface.
   if (pageCount <= 1) return null;
-  const first = (page - 1) * pageSize + 1;
-  const last = Math.min(total, page * pageSize);
   const btn =
     "inline-flex h-7 min-w-7 items-center justify-center rounded-lg border px-1.5 text-[12px] font-bold tabular-nums transition-colors disabled:opacity-35 disabled:cursor-not-allowed";
 
   return (
     <nav className="flex items-center gap-1.5 shrink-0" aria-label={`${label} pages`}>
-      {showTotal && (
-        <span className="mr-1 text-[11.5px] font-semibold tabular-nums text-ink-subtle max-md:hidden">
-          {first}–{last} of {total}
-        </span>
-      )}
+      {/* THE "1–8 of 14" READOUT IS GONE, everywhere, not behind a prop.
+          It was added back when the pager stood alone in a header; those
+          headers now also carry two dispatch buttons, a search box and a
+          transpose toggle, and the range is the least useful number in that
+          row — the page pills already say where you are. `showTotal` existed
+          for exactly one caller and is retired with it rather than left as a
+          switch nobody will ever flip back. */}
       <button
         type="button"
         onClick={() => onPage(page - 1)}
@@ -375,7 +370,15 @@ export function SectionSearchBox({
 
   return (
     <div
-      className="relative flex h-9 w-[220px] shrink-0 items-center rounded-lg border border-hairline bg-surface-card pl-2.5 pr-1.5 transition-shadow focus-within:border-hairline-strong max-md:w-full"
+      /* h-8 and w-36, widening to w-48 while it has focus — a header now
+         carrying two dispatch buttons, a pager and a transpose toggle cannot
+         also give a permanent 220px to a box that is empty most of the time.
+
+         `focus-within`, NOT `focus`. The focus lands on the <input>; this is
+         the container around it, and a bare `focus:w-48` here would never fire
+         — the box would simply never widen and the bug would look like a
+         missing transition rather than a wrong variant. */
+      className="relative flex h-8 w-36 shrink-0 items-center rounded-lg border border-slate-200 bg-white pl-2.5 pr-1.5 transition-all duration-200 focus-within:w-48 focus-within:border-hairline-strong max-md:w-full"
       style={{
         boxShadow: text
           ? "0 0 0 3px color-mix(in srgb, var(--color-altus-red) 12%, transparent), 0 1px 2px rgba(15,23,42,0.04)"
@@ -393,7 +396,7 @@ export function SectionSearchBox({
         placeholder={placeholder}
         title="Local search — filters only the list on this page"
         aria-label={`${placeholder} — filters only this section`}
-        className="min-w-0 flex-1 border-0 bg-transparent px-2 text-[13px] text-ink outline-none placeholder:text-ink-subtle"
+        className="min-w-0 flex-1 border-0 bg-transparent px-2 text-xs text-ink outline-none placeholder:text-slate-400"
       />
       {text && (
         <button

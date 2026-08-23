@@ -11,6 +11,7 @@ import {
   ArrowDown,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { useReducedMotion } from "@/lib/motion-utils";
 import {
@@ -140,8 +141,14 @@ function SortHeader({
             }.`
           : `Sort by ${col.label}, descending`
       }
-      className={`group/sort inline-flex cursor-pointer items-center gap-1.5 transition-colors ${
-        col.center ? "w-full justify-center" : ""
+      /* `whitespace-nowrap` and a `min-w` floor belong on the header itself,
+         not only on the track: the track sets how much room the column HAS,
+         this stops the label using it to break onto a second line if a future
+         layout ever squeezes it. Belt and braces, cheap, and the failure it
+         prevents ("8-" above "14") is one nobody reads as a bug in the CSS —
+         they read it as a broken heading. */
+      className={`group/sort inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors ${
+        col.center ? "w-full min-w-[56px] justify-center text-center" : ""
       } ${active ? "font-bold text-slate-900" : "hover:text-slate-700"}`}
     >
       {col.label}
@@ -262,17 +269,7 @@ export function PerformanceByPersonTable({
   return (
     <CollapsibleSection
       label="Overdue tasks by person"
-      icon={
-        <span
-          className="inline-flex size-9 items-center justify-center rounded-full"
-          style={{
-            background: "color-mix(in srgb, var(--color-altus-red) 12%, transparent)",
-            color: "var(--color-altus-red)",
-          }}
-        >
-          <Users size={18} strokeWidth={2.4} />
-        </span>
-      }
+      icon={<SectionIcon icon={Users} tone="red" />}
       title="Overdue Tasks by Person"
       subtitle="On-time rate & late spread · heaviest overdue burden first"
       /* TOOLBAR ORDER: search · transpose · pager · collapse.
@@ -283,6 +280,10 @@ export function PerformanceByPersonTable({
          section passes here, so the minimize button stays rightmost on every
          section of the dashboard without this needing to say so.
       
+         Pagination now precedes Transpose (it followed it a moment ago): the
+         pager moves you THROUGH the list, transpose changes the list's shape,
+         and shape-changing controls group with the fold toggle at the end.
+
          BOTH COUNT READOUTS ARE GONE: the pager's "1–8 of 14" (showTotal) and
          the "14 people" line that stood in for it on a single page. With a
          search box in the same row the range is the least interesting number
@@ -306,6 +307,12 @@ export function PerformanceByPersonTable({
             onQuery={setQuery}
             placeholder="Search person..."
           />
+          <SectionPagination
+            page={paged.page}
+            pageCount={paged.pageCount}
+            onPage={paged.setPage}
+            label="Overdue tasks by person"
+          />
           {rows.length > 0 && (
             <button
               type="button"
@@ -320,15 +327,6 @@ export function PerformanceByPersonTable({
               Transpose
             </button>
           )}
-          <SectionPagination
-            page={paged.page}
-            pageCount={paged.pageCount}
-            onPage={paged.setPage}
-            total={paged.total}
-            pageSize={PAGE}
-            showTotal={false}
-            label="Overdue tasks by person"
-          />
         </>
       }
     >
@@ -524,7 +522,22 @@ function TransposedPerformance({
 // sit under equal-weight headings); Late keeps the wider track since it's the
 // sum and runs to more digits. The old string front-loaded 56px for Late back
 // when it came third.
-const COLS = "minmax(0,1.6fr) minmax(120px,2fr) 50px 50px 50px 50px 56px";
+/**
+ * THE ONE COLUMN TRACK, read by the header row and every person row — so the
+ * two cannot drift out of alignment.
+ *
+ * The five bracket columns were fixed 50px (56px for Late), which is what made
+ * "8–14" wrap: the label plus a 13px sort icon and its gap does not fit 50px,
+ * so the header broke to "8-" over "14" while the number below sat on one line.
+ *
+ * Now the 12-column ratio the brief asks for, expressed as grid fr units —
+ * 3 for the person, 4 for the rate bar, and 5 shared equally by the five
+ * bracket columns (1fr each). `minmax(64px, …)` is the guardrail: the floor is
+ * wide enough for the longest label plus its icon at any container width, so
+ * the fr share can shrink without the text ever breaking again.
+ */
+const COLS =
+  "minmax(0,3fr) minmax(120px,4fr) repeat(5, minmax(64px,1fr))";
 
 function RateBar({
   rate,
@@ -738,8 +751,12 @@ function PersonTableRow({
 
       {/* Late spread — mapped from SPREAD_COLS (not hardcoded) so each number
           always sits under its own heading, whatever order that array is in. */}
+      {/* `min-w-[56px]` mirrors the header cell above, so a number and its
+          heading claim the same width and stay on the same centre line — the
+          header carries a sort icon the cell does not, and without the matching
+          floor the two centre against different widths. */}
       {SPREAD_COLS.map((c) => (
-        <span key={c.key} className="text-center">
+        <span key={c.key} className="min-w-[56px] text-center">
           <SpreadCell value={lateSpread[c.key]} />
         </span>
       ))}
@@ -747,7 +764,7 @@ function PersonTableRow({
       {/* Total late — last, after the brackets that make it up. Centred to
           match the columns it follows. */}
       <span
-        className="text-center text-[15.5px] font-black tabular-nums"
+        className="min-w-[56px] text-center text-[15.5px] font-black tabular-nums"
         style={{ color: person.late > 0 ? RED : "var(--color-ink-subtle)" }}
       >
         {person.late}

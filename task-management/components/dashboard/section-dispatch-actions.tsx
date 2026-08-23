@@ -44,10 +44,25 @@ export interface DispatchTarget {
   countLabel?: string;
 }
 
-const WHATSAPP_BTN =
+/* SQUARE, ICON-ONLY. Seven section headers each carrying two labelled buttons
+   spent ~180px a header on two words repeated seven times down the page. The
+   colour pair carries the identity — emerald for the manual WhatsApp hand-off,
+   blue for the automated mail — and the tooltip carries the rest.
+
+   The TOOLTIP IS THE LABEL NOW, so it says what the button DOES rather than
+   naming the app: "Export PDF & Send WhatsApp" is the honest description of a
+   flow that downloads a file and opens a compose window, where a bare
+   "WhatsApp" implies the message just sends. `aria-label` carries the same
+   text, so nothing is lost for a screen reader by dropping the visible word. */
+const ICON_BTN =
+  "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border p-0 text-sm shadow-xs transition-colors";
+const WHATSAPP_BTN = `${ICON_BTN} border-emerald-200/80 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`;
+const EMAIL_BTN = `${ICON_BTN} border-blue-200/80 bg-blue-50 text-blue-700 hover:bg-blue-100`;
+/* The modal keeps its LABELLED row buttons — inside a dialog the space exists,
+   and a bare glyph on a list row would be the one place the reader genuinely
+   cannot infer what it does from context. */
+const WHATSAPP_ROW_BTN =
   "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100";
-const EMAIL_BTN =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-blue-200/80 bg-blue-50 px-2.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100";
 
 export function SectionDispatchActions({
   sectionLabel,
@@ -75,21 +90,19 @@ export function SectionDispatchActions({
         type="button"
         onClick={() => setMode("whatsapp")}
         className={WHATSAPP_BTN}
-        title={`WhatsApp the ${sectionLabel} summary`}
-        aria-label={`WhatsApp the ${sectionLabel} summary`}
+        title="Export PDF & Send WhatsApp"
+        aria-label={`Export the ${sectionLabel} PDF and send by WhatsApp`}
       >
-        <MessageCircle className="size-3.5" strokeWidth={2.4} aria-hidden />
-        WhatsApp
+        <MessageCircle className="size-4" strokeWidth={2.4} aria-hidden />
       </button>
       <button
         type="button"
         onClick={() => setMode("email")}
         className={EMAIL_BTN}
-        title={`Email the ${sectionLabel} summary`}
-        aria-label={`Email the ${sectionLabel} summary`}
+        title="Send Email Report"
+        aria-label={`Email the ${sectionLabel} report`}
       >
-        <Mail className="size-3.5" strokeWidth={2.4} aria-hidden />
-        Email
+        <Mail className="size-4" strokeWidth={2.4} aria-hidden />
       </button>
 
       {mode && (
@@ -309,7 +322,7 @@ function EmployeeActionModal({
                     <button
                       type="button"
                       onClick={() => void whatsappOne(t)}
-                      className={WHATSAPP_BTN}
+                      className={WHATSAPP_ROW_BTN}
                       title={`Download ${t.employeeName}'s PDF and open WhatsApp`}
                     >
                       <Download className="size-3.5" strokeWidth={2.4} aria-hidden />

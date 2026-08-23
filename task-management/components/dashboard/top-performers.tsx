@@ -5,6 +5,7 @@ import type { TopPerformer } from "@/lib/types";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
 import { useCountUp } from "@/lib/use-count-up";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { DashboardSectionHeader } from "./section-header";
 import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "./section-chrome";
@@ -152,14 +153,7 @@ export function TopPerformersSection({
       style={{ opacity: 0, animation: "fadeUp 400ms ease-out 100ms forwards" }}
     >
       <DashboardSectionHeader
-        icon={
-          <span
-            aria-hidden
-            className="inline-flex size-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600"
-          >
-            <Trophy size={20} strokeWidth={2.2} />
-          </span>
-        }
+        icon={<SectionIcon icon={Trophy} tone="amber" />}
         title="Top Performers"
         subtitle="Ranked by completed tasks — click any member to view their completed task list."
         actions={
