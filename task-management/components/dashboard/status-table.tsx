@@ -40,7 +40,6 @@ import { DashboardSectionHeader } from "./section-header";
 import { CriticalBadge } from "@/components/ui/critical-badge";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
-import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { PageShell } from "@/components/layout/page-shell";
 
 type Tone = "green" | "amber" | "red" | "rose";
@@ -565,16 +564,6 @@ export function StatusTable({
           <div className="flex items-center gap-1.5 max-md:flex-wrap">
             {/* `filtered`, so the dispatch list follows the table's own search,
                 department picker and KPI focus rather than the raw roster. */}
-            <SectionDispatchActions
-              sectionLabel="Status by Doer"
-              targets={filtered.map((r) => ({
-                employeeId: r.employeeId,
-                employeeName: r.employeeName,
-                count: r.total,
-              }))}
-              countLabel="tasks"
-              avatarById={avatarById}
-            />
             <SectionSearchBox query={query} onQuery={setQuery} />
             {departments.length > 0 && (
               <DepartmentSelect

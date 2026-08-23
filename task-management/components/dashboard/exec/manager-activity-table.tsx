@@ -12,7 +12,6 @@ import {
 import * as Popover from "@radix-ui/react-popover";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
-import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { SectionSearchBox } from "@/components/dashboard/section-chrome";
 import { getManagerActivityBoard } from "@/app/(app)/dashboard/manager-activity-actions";
 // From the CONTRACT module, not the query module. The query module is
@@ -715,21 +714,6 @@ export function ManagerActivityTable({
 
   const controls = (
     <div className="flex items-center gap-2.5">
-      {/* Only once the board has actually loaded — `state` is a discriminated
-          union and `rows` exists on the "ok" arm alone, so reading it
-          unconditionally would be a crash on the loading and error arms. */}
-      {state.kind === "ok" && (
-        <SectionDispatchActions
-          sectionLabel="Delegation Scorecard"
-          targets={rows.map((r) => ({
-            employeeId: r.managerId,
-            employeeName: r.managerName,
-            count: r.total,
-          }))}
-          countLabel="delegated"
-          avatarById={avatarById}
-        />
-      )}
       <SectionSearchBox
         query={query}
         onQuery={setQuery}

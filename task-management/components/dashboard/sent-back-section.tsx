@@ -16,7 +16,6 @@ import {
 } from "@/components/dashboard/section-chrome";
 import { PageShell } from "@/components/layout/page-shell";
 import { SectionIcon } from "@/components/dashboard/section-icon";
-import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 
 /**
  * SENT-BACK WORK — who is carrying declined tasks, and how overdue they are.
@@ -79,16 +78,6 @@ export function SentBackSection({
         subtitle="Tasks an Admin declined and returned. Left: who is carrying them · Right: aged against each task's effective due date (red = overdue)."
         actions={
           <>
-          <SectionDispatchActions
-            sectionLabel="Sent-back Work"
-            targets={(byPerson ?? []).map((p) => ({
-              employeeId: p.employeeId,
-              employeeName: p.employeeName,
-              count: p.count,
-            }))}
-            countLabel="sent back"
-            avatarById={avatarById}
-          />
           <CollapseToggle
             expanded={open}
             onToggle={() => setOpen((v) => !v)}

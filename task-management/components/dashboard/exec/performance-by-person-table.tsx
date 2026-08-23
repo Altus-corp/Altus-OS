@@ -12,7 +12,6 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
-import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { useReducedMotion } from "@/lib/motion-utils";
 import {
   SectionPagination,
@@ -293,15 +292,6 @@ export function PerformanceByPersonTable({
           {/* `rows`, not `people` — the dispatch list is what this section is
               currently SHOWING, so "select all" means the filtered set the
               reader is looking at rather than the whole roster. */}
-          <SectionDispatchActions
-            sectionLabel="Overdue Tasks"
-            targets={rows.map((p) => ({
-              employeeId: p.employeeId,
-              employeeName: p.employeeName,
-              count: p.late,
-            }))}
-            countLabel="late"
-          />
           <SectionSearchBox
             query={query}
             onQuery={setQuery}

@@ -6,7 +6,6 @@ import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
 import { useCountUp } from "@/lib/use-count-up";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
-import { SectionDispatchActions } from "@/components/dashboard/section-dispatch-actions";
 import { DashboardSectionHeader } from "./section-header";
 import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "./section-chrome";
 import { PerformerTaskDrawer } from "./performer-task-drawer";
@@ -158,16 +157,6 @@ export function TopPerformersSection({
         subtitle="Ranked by completed tasks — click any member to view their completed task list."
         actions={
           <>
-          <SectionDispatchActions
-            sectionLabel="Top Performers"
-            targets={ranked.map((p) => ({
-              employeeId: p.employeeId,
-              employeeName: p.employeeName,
-              count: p.doneCount,
-            }))}
-            countLabel="completed"
-            avatarById={avatarById}
-          />
           <CollapseToggle
             expanded={open}
             onToggle={() => setOpen((v) => !v)}
