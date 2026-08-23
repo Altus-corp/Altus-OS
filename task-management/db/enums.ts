@@ -908,3 +908,212 @@ export const DEFAULT_APPRAISAL_RATING_TERMS: ReadonlyArray<{ min: number; label:
  */
 export const APPROVAL_LEVELS = ["none", "manager", "admin"] as const;
 export type ApprovalLevel = (typeof APPROVAL_LEVELS)[number];
+
+// ── People Allocation categories (migration 0191) ──────────────────────────
+
+/**
+ * The four client categories, with the client count the business expects in
+ * each. The expected counts are configuration, not a query result: the page
+ * must always present the 17-client structure even before the client roster has
+ * been filled in, so the header can show target vs actual side by side.
+ */
+export const ALLOCATION_CATEGORIES = [
+  // `short` is what the Add form's Product Name dropdown offers; `full` is the
+  // section heading. Two names for one thing, so neither surface compromises.
+  { code: "ps", short: "PS", label: "PS Participants", full: "PS Participants", expected: 6 },
+  { code: "bss", short: "BSS", label: "BSS Participants", full: "BSS Participants", expected: 8 },
+  { code: "retainer", short: "Retainer", label: "Retainer Clients", full: "Retainer Clients", expected: 1 },
+  {
+    code: "ecosystem",
+    short: "Eco System",
+    label: "Ecosystem Clients (Apps)",
+    full: "Ecosystem Clients (Apps)",
+    expected: 2,
+  },
+] as const;
+
+/**
+ * Interns carry every section, same as employees — they are no longer limited
+ * to App Development.
+ *
+ * The Intern form lists products in THIS order, which is not the employee one:
+ * Retainer and Eco System first, because that is where interns mostly sit.
+ */
+export const INTERN_SECTIONS: readonly string[] = ["retainer", "ecosystem", "ps", "bss"];
+
+/** ALLOCATION_CATEGORIES in the Intern form's order. */
+export const INTERN_PRODUCTS = INTERN_SECTIONS.map(
+  (code) => ALLOCATION_CATEGORIES.find((c) => c.code === code)!,
+).filter(Boolean);
+
+export type AllocationCategory = (typeof ALLOCATION_CATEGORIES)[number]["code"];
+export const ALLOCATION_CATEGORY_CODES: readonly string[] = ALLOCATION_CATEGORIES.map((c) => c.code);
+
+/** 17 — the total the section must always show. Derived, never hard-typed. */
+export const ALLOCATION_EXPECTED_TOTAL = ALLOCATION_CATEGORIES.reduce((n, c) => n + c.expected, 0);
+
+export function allocationCategoryLabel(code: string): string {
+  return ALLOCATION_CATEGORIES.find((c) => c.code === code)?.full ?? code;
+}
+
+// ── Hand-holding weekly calls (migration 0195) ─────────────────────────────
+
+export const HH_CALL_TYPES = [
+  { code: "hh", label: "HH Call" },
+  { code: "tool", label: "Tool Call" },
+  { code: "checkin", label: "Check-in Call" },
+] as const;
+
+export const HH_DAYS = [
+  // `label` is the short form the narrow weekly-call row needs; `full` is the
+  // spelled-out day the Access dialog shows, where there is room for it.
+  { code: "mon", label: "Mon", full: "Monday" },
+  { code: "tue", label: "Tue", full: "Tuesday" },
+  { code: "wed", label: "Wed", full: "Wednesday" },
+  { code: "thu", label: "Thu", full: "Thursday" },
+  { code: "fri", label: "Fri", full: "Friday" },
+  { code: "sat", label: "Sat", full: "Saturday" },
+  { code: "sun", label: "Sun", full: "Sunday" },
+] as const;
+
+/**
+ * The two kinds the Add form's toggle offers, and the roster behind each.
+ *
+ * Two SEPARATE lists, not one roster with a flag: an intern is never offered
+ * where an employee is expected, so picking the kind first is what makes the
+ * name field unambiguous — there is no "either/or" left to resolve.
+ *
+ * Fixed lists for now, not a managed roster. When a real one lands this becomes
+ * a query, with these values already in place to map from.
+ */
+export const HH_PERSON_KINDS = [
+  { code: "employee", label: "Employee" },
+  { code: "intern", label: "Intern" },
+] as const;
+
+export const HH_EMPLOYEE_NAMES: readonly string[] = [
+  "Dattaram",
+  "Jeevan",
+  "Mishtie",
+  "Mitul",
+  "Namrata",
+  "Parvez",
+  "Prakash",
+  "Raj",
+  "Rohan",
+  "Ruchita",
+  "Rutvisha",
+];
+
+export const HH_INTERN_NAMES: readonly string[] = [
+  "Danyal",
+  "Hardik",
+  "Krish",
+  "Nandini",
+  "Om",
+  "Proveeka",
+  "Shreya Randhe",
+  "Shreya Shukla",
+  "Suresh",
+  "Vinal",
+];
+
+/** The roster a kind draws from — the form asks for this, never for a table. */
+export const hhNamesFor = (kind: string): readonly string[] =>
+  kind === "intern" ? HH_INTERN_NAMES : HH_EMPLOYEE_NAMES;
+
+/** Batch No. applies to these products only. */
+export const HH_BATCHED_SECTIONS: readonly string[] = ["ps", "bss"];
+
+export const hhCallTypeLabel = (c: string) => HH_CALL_TYPES.find((t) => t.code === c)?.label ?? c;
+export const hhDayLabel = (d: string) => HH_DAYS.find((x) => x.code === d)?.label ?? d;
+export const hhDayFull = (d: string) => HH_DAYS.find((x) => x.code === d)?.full ?? d;
+
+// ── Hand-holding · Access / Permissions ────────────────────────────────────
+
+/**
+ * The three roles the Access dialog manages, and what each may do.
+ *
+ * The matrix is FIXED, not stored: only Admin may edit or delete a person, and
+ * HR and Ruchita may add. Making it data would invite a save that quietly hands
+ * HR the delete button, so the allowed actions are constants and the Action
+ * dropdown is built from them.
+ */
+export const HH_ACCESS_ROLES = [
+  {
+    code: "admin",
+    label: "Admin",
+    actions: ["add", "edit", "delete", "view"] as readonly string[],
+    note: "Give option to delete an employee - Admin and Ruchita can edit or delete a person.",
+    summary: [
+      "Admin and Ruchita can edit or delete.",
+      "Admin has access to add, edit and delete employees / interns.",
+    ],
+  },
+  {
+    code: "hr",
+    label: "HR",
+    actions: ["add", "view"] as readonly string[],
+    note: "HR has permission to add employees / interns. Edit and delete stay with Admin and Ruchita.",
+    summary: [
+      "Only Admin and Ruchita can edit or delete.",
+      "HR has access to add and view employees / interns.",
+    ],
+  },
+  {
+    code: "ruchita",
+    label: "Ruchita",
+    actions: ["add", "edit", "delete", "view"] as readonly string[],
+    note: "Ruchita has permission to add, edit and delete employees / interns.",
+    summary: [
+      "Admin and Ruchita can edit or delete.",
+      "Ruchita has access to add, edit and delete employees / interns.",
+    ],
+  },
+] as const;
+
+/** The Module dropdown, and the Section options each module carries. */
+export const HH_ACCESS_MODULES = [
+  {
+    code: "handholding",
+    label: "Hand-holding",
+    sections: [
+      { code: "employees", label: "Employees" },
+      { code: "interns", label: "App Development (Interns)" },
+    ],
+  },
+  { code: "ambassadors", label: "Ambassadors", sections: [{ code: "ambassadors", label: "Ambassadors" }] },
+  { code: "development", label: "Development", sections: [{ code: "development", label: "Development" }] },
+] as const;
+
+/** Every action the summary table has a column for, in column order. */
+export const HH_ACCESS_ACTIONS = [
+  { code: "add", label: "Add" },
+  { code: "edit", label: "Edit" },
+  { code: "delete", label: "Delete" },
+  { code: "view", label: "View" },
+] as const;
+
+export const hhAccessRole = (code: string) => HH_ACCESS_ROLES.find((r) => r.code === code) ?? HH_ACCESS_ROLES[0];
+
+/** The actions a role may be granted — the Action dropdown is exactly this. */
+export const hhActionsFor = (role: string): readonly { code: string; label: string }[] => {
+  const allowed = hhAccessRole(role).actions;
+  return HH_ACCESS_ACTIONS.filter((a) => allowed.includes(a.code));
+};
+
+/**
+ * The Section choice in the Access dialog — a FIXED pair, independent of the
+ * Module. Picking a module never rewrites the section: the two are separate
+ * questions, and having one reset the other loses the answer already given.
+ */
+export const HH_ACCESS_SECTIONS = [
+  { code: "employees", label: "Employees" },
+  { code: "interns", label: "App Development (Interns)" },
+] as const;
+
+export const hhAccessSectionLabel = (code: string) =>
+  HH_ACCESS_SECTIONS.find((s) => s.code === code)?.label ?? code;
+
+export const hhAccessModule = (code: string) => HH_ACCESS_MODULES.find((m) => m.code === code);
+export const hhAccessSections = (moduleCode: string) => hhAccessModule(moduleCode)?.sections ?? [];
