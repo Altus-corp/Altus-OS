@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Minimize2 } from "lucide-react";
+import { X } from "lucide-react";
+import { useFocusMode, setFocusMode, toggleFocusMode } from "@/lib/client/focus-mode-store";
 
 /**
  * FOCUS MODE — Ctrl+Q collapses the app chrome so the surface you are working on
@@ -39,11 +40,14 @@ function setFocus(on: boolean): void {
 
 /**
  * Mounted once, next to the other global key handling. Owns the Ctrl+Q / Esc
- * bindings and renders the small "Exit focus" affordance so the mode is never a
+ * bindings and renders the "Exit full screen" affordance so the mode is never a
  * trap for someone who arrived by accident.
+ *
+ * The flag itself lives in lib/client/focus-mode-store so the top bar's toggle
+ * button can drive and read the same state — see the note there.
  */
 export function FocusMode() {
-  const [on, setOn] = React.useState(false);
+  const on = useFocusMode();
 
   React.useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -53,14 +57,14 @@ export function FocusMode() {
         // Ctrl+Shift+Q exits (the symmetric twin, since Ctrl+W cannot be used).
         if (e.shiftKey) {
           e.preventDefault();
-          setOn(false);
+          setFocusMode(false);
           return;
         }
         e.preventDefault();
-        setOn((v) => !v);
+        toggleFocusMode();
         return;
       }
-      if (e.key === "Escape") setOn(false);
+      if (e.key === "Escape") setFocusMode(false);
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -75,7 +79,7 @@ export function FocusMode() {
   // F11 / Esc rather than ours.
   React.useEffect(() => {
     const onFs = () => {
-      if (!document.fullscreenElement) setOn(false);
+      if (!document.fullscreenElement) setFocusMode(false);
     };
     document.addEventListener("fullscreenchange", onFs);
     return () => document.removeEventListener("fullscreenchange", onFs);
@@ -83,13 +87,18 @@ export function FocusMode() {
 
   if (!on) return null;
   return (
+    /* TOP-CENTRE, not the bottom-right corner it used to sit in. Focus mode
+       hides the top bar, so the top of the viewport is exactly where the eye
+       goes looking for the chrome that just vanished — and it is where every
+       browser puts its own "you are now full screen" notice, which this has to
+       replace once that notice fades. */
     <button
       type="button"
-      onClick={() => setOn(false)}
-      className="fixed bottom-4 right-4 z-[100] inline-flex items-center gap-1.5 rounded-full border border-hairline-strong bg-surface-card px-3 py-2 text-[12px] font-bold text-ink-soft shadow-lg transition-colors hover:text-ink-strong print:hidden"
-      title="Exit focus mode (Esc)"
+      onClick={() => setFocusMode(false)}
+      className="fixed left-1/2 top-3 z-[100] inline-flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 px-4 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-all hover:bg-red-600 print:hidden"
+      title="Exit full screen (Esc)"
     >
-      <Minimize2 size={14} /> Exit focus · Esc
+      <X size={13} strokeWidth={2.8} /> Exit Full Screen
     </button>
   );
 }
