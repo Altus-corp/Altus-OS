@@ -327,11 +327,17 @@ export function TaskDetailRedesign(props: Props) {
                 <Card title="Checklist" flush>
                   <TaskChecklist taskId={task.id} items={checklist} canEdit={canManageContent} />
                 </Card>
-                <Card title="Attachments" flush>
-                  <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
-                </Card>
               </div>
-              <TaskDetailsCard task={task} totalActiveSeconds={timePanel?.state.rollup.totalActiveSeconds ?? 0} canEdit={canManageContent} onEstimate={(m) => run(() => setTaskEstimatedMinutes(task.id, m))} />
+              {/* Task Details, then the attachment gallery directly beneath it.
+                  The gallery used to sit in the reading column between the
+                  checklist and nothing, wrapped in a <Card> that gave it a
+                  SECOND "Attachments" heading — the component renders its own.
+                  Here it reads as what it is: the files that belong to the
+                  facts above them. */}
+              <div className="flex min-w-0 flex-col gap-5">
+                <TaskDetailsCard task={task} totalActiveSeconds={timePanel?.state.rollup.totalActiveSeconds ?? 0} canEdit={canManageContent} onEstimate={(m) => run(() => setTaskEstimatedMinutes(task.id, m))} />
+                <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
+              </div>
             </div>
           )}
           {tab === "comments" && (
@@ -341,9 +347,7 @@ export function TaskDetailRedesign(props: Props) {
             </div>
           )}
           {tab === "attachments" && (
-            <Card title="Attachments" flush>
-              <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
-            </Card>
+            <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
           )}
           {tab === "history" && <AuditFeed events={events} statusLabels={statusLabels} me={me} />}
           {tab === "timelog" && (
@@ -362,16 +366,23 @@ export function TaskDetailRedesign(props: Props) {
 
         {/* ── RIGHT RAIL ── */}
         <aside className="flex flex-col gap-4">
-          {timePanel ? (
+          {timePanel && (
             <>
               <TaskTimelineRail entries={timePanel.state.timeline} />
               <TimeSpentCard taskId={task.id} state={timePanel.state} canOperate={timePanel.canOperate} locked={locked} onViewHistory={() => setTab("timelog")} />
-              <AIInsightsCard insight={insight} />
             </>
-          ) : (
-            <AIInsightsCard insight={insight} />
           )}
         </aside>
+
+        {/* ── AI ANALYSIS ──
+            Spans the full width at the foot of both panes rather than sitting
+            third in the rail. It is a read on the WHOLE task — the timeline,
+            the effort and the due date together — so it belongs under all of
+            them, not stacked below one of them in a 360px column where its two
+            sentences wrapped to five lines. */}
+        <div className="col-span-2 max-lg:col-span-1">
+          <AIInsightsCard insight={insight} />
+        </div>
       </div>
     </div>
   );
@@ -398,9 +409,12 @@ function TabBtn({ active, onClick, icon, label, count }: { active: boolean; onCl
   );
 }
 
+/** Every section on the detail screen is one of these: white card, one warm
+ *  hairline, on the beige canvas. The separation comes from the border and the
+ *  gap between cards — no dark panel needed to tell two blocks apart. */
 function Card({ title, children, flush }: { title: string; children: React.ReactNode; flush?: boolean }) {
   return (
-    <section className="rounded-2xl border border-hairline bg-surface-card p-5">
+    <section className="rounded-2xl border border-[#EBE7E0] bg-white p-4 shadow-xs">
       <h2 className="mb-3 text-[14px] font-black text-ink-strong">{title}</h2>
       <div className={flush ? "" : ""}>{children}</div>
     </section>
@@ -410,15 +424,19 @@ function Card({ title, children, flush }: { title: string; children: React.React
 /** One metadata pill — CLIENT / DUE DATE. Shares its shell with
  *  <MetaPerson> via META_PILL so the four never drift apart. */
 const META_PILL =
-  "flex items-center gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900";
+  "flex items-center gap-3 rounded-xl border border-[#E6E1D8] bg-[#F7F4EF] p-3 text-slate-800";
+/** Pill label / value — stated, not inherited: these sit on beige, where
+ *  `text-ink-subtle` was washing the names out to near-illegible. */
+const META_LABEL = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
+const META_VALUE = "truncate text-[13.5px] font-bold text-slate-800";
 
 function Meta({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
     <div className={META_PILL}>
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-soft text-ink-muted">{icon}</span>
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-[#E6E1D8] bg-white text-slate-600">{icon}</span>
       <div className="min-w-0">
-        <div className="text-[11px] font-bold uppercase tracking-wide text-ink-subtle">{label}</div>
-        <div className="truncate text-[13.5px] font-bold text-ink-strong">{value}</div>
+        <div className={META_LABEL}>{label}</div>
+        <div className={META_VALUE}>{value}</div>
       </div>
     </div>
   );
@@ -429,11 +447,11 @@ function MetaPerson({ label, name, url, sub, dot }: { label: string; name: strin
     <div className={META_PILL}>
       <Avatar name={name} url={url} size={36} />
       <div className="min-w-0">
-        <div className="text-[11px] font-bold uppercase tracking-wide text-ink-subtle">{label}</div>
-        <div className="flex items-center gap-1.5 truncate text-[13.5px] font-bold text-ink-strong">
+        <div className={META_LABEL}>{label}</div>
+        <div className={`flex items-center gap-1.5 ${META_VALUE}`}>
           {name ?? "—"}
-          {dot && <span className="h-2 w-2 rounded-full bg-emerald-500" />}
-          {sub && <span className="font-medium text-ink-subtle">· {sub}</span>}
+          {dot && <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />}
+          {sub && <span className="font-medium text-slate-500">· {sub}</span>}
         </div>
       </div>
     </div>
@@ -444,7 +462,7 @@ function TaskDetailsCard({ task, totalActiveSeconds, canEdit, onEstimate }: { ta
   const [editing, setEditing] = React.useState(false);
   const [val, setVal] = React.useState(task.estimatedMinutes ? String(task.estimatedMinutes) : "");
   return (
-    <section className="h-fit rounded-2xl border border-hairline bg-surface-card p-5">
+    <section className="h-fit rounded-2xl border border-[#EBE7E0] bg-white p-4 shadow-xs">
       <h2 className="mb-4 text-[14px] font-black text-ink-strong">Task Details</h2>
       <div className="flex flex-col gap-3.5">
         <Row icon={<Flag size={15} />} label="Priority" value={<span className="rounded-full px-2 py-0.5 text-[12px] font-bold" style={{ background: PRIORITY_TONE[task.priority]?.bg, color: PRIORITY_TONE[task.priority]?.fg }}>{PRIORITY_LABELS[task.priority] ?? task.priority}</span>} />

@@ -65,7 +65,7 @@ function RailCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+    <section className="space-y-3 rounded-2xl border border-[#EFECE6] bg-[#FDFBF7] p-4 text-slate-800 shadow-xs">
       {/* `space-y-3` owns the gap to the body, so no `mb-*` here — two sources
           of the same spacing is how the three cards drifted apart before. */}
       <div className="flex items-center gap-2">
@@ -348,25 +348,30 @@ function stampRange(startIso: string, endIso: string | null): string {
 /** "AI Insights" card — transparent heuristic, labelled AI Analysis. */
 export function AIInsightsCard({ insight }: { insight: TaskInsight }) {
   const Icon = insight.tone === "good" ? CheckCircle2 : insight.tone === "warn" ? AlertTriangle : XCircle;
-  const tone =
-    insight.tone === "good" ? "text-emerald-600" : insight.tone === "warn" ? "text-amber-500" : "text-altus-red";
+  const { shell, ink } =
+    insight.tone === "good"
+      ? { shell: "border-emerald-200 bg-emerald-50/50", ink: "text-emerald-600" }
+      : insight.tone === "warn"
+        ? { shell: "border-amber-200 bg-amber-50/60", ink: "text-amber-600" }
+        : { shell: "border-[#F0CBD0] bg-[#FDF6F7]", ink: "text-altus-red" };
   return (
-    <RailCard
-      icon={Sparkles}
-      title="AI Insights"
-      action={
-        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-altus-red)_10%,white)] px-2.5 py-1 text-[10.5px] font-bold text-altus-red-deep">
-          AI Analysis
-        </span>
-      }
-    >
-      <div className="flex items-start gap-2.5 rounded-xl border border-hairline bg-surface-soft px-3.5 py-3">
-        <Icon size={18} className={`mt-0.5 shrink-0 ${tone}`} />
+    <section className={`flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border p-4 shadow-xs ${shell}`}>
+      <span className="flex items-center gap-2">
+        <Sparkles size={16} className="text-altus-red" />
+        <h2 className="text-[14px] font-black text-ink-strong">AI Insights</h2>
+      </span>
+      <span className="rounded-full bg-[color-mix(in_srgb,var(--color-altus-red)_10%,white)] px-2.5 py-1 text-[10.5px] font-bold text-altus-red-deep">
+        AI Analysis
+      </span>
+      {/* `basis-full` below lg: at rail width the verdict drops to its own
+          line rather than being squeezed into whatever the badges leave. */}
+      <div className="flex min-w-0 flex-1 items-start gap-2.5 max-lg:basis-full">
+        <Icon size={18} className={`mt-0.5 shrink-0 ${ink}`} />
         <div className="min-w-0">
           <p className="text-[13px] font-bold text-ink-strong">{insight.title}</p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-ink-muted">{insight.body}</p>
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-slate-600">{insight.body}</p>
         </div>
       </div>
-    </RailCard>
+    </section>
   );
 }

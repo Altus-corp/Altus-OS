@@ -29,7 +29,6 @@ import { fireToast } from "@/lib/toast";
  * near-miss of the button red. It is named once, here.
  */
 const CRIMSON = "#B80D22";
-const CRIMSON_DEEP = "#8E0A1A";
 
 /** `02:14:30`. Hours are not padded away at zero — a task timer that reads
  *  `14:30` is ambiguous between fourteen minutes and fourteen hours. */
@@ -152,10 +151,7 @@ export function TaskHeroBand({
     "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-bold transition-colors disabled:opacity-50";
 
   return (
-    <div
-      className="mb-6 rounded-2xl px-5 py-4 text-white shadow-sm"
-      style={{ background: `linear-gradient(135deg, ${CRIMSON}, ${CRIMSON_DEEP})` }}
-    >
+    <div className="mb-6 rounded-2xl bg-[#B80D22] p-4 text-white shadow-sm">
       {/* Top row — breadcrumbs and the caller's own action cluster. */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-white/75">
