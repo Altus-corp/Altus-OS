@@ -21,6 +21,14 @@ import {
   DASHBOARD_CARD_PADDED,
 } from "@/components/dashboard/section-chrome";
 import type { PunctualityPerson } from "@/lib/types";
+import Link from "next/link";
+import type { Route } from "next";
+import { formatDate } from "@/lib/format";
+import {
+  useLateSpreadPreview,
+  LATE_BRACKETS,
+  type LateBracketKey,
+} from "@/components/dashboard/exec/late-spread-preview";
 
 /** People per page. 8 keeps the card about as tall as the heatmap beside it. */
 const PAGE = 8;
@@ -198,6 +206,8 @@ export function PerformanceByPersonTable({
   // else. Separate from the FilterBar's page-wide box on purpose: the answer to
   // "is this person behind?" is one row, and paging to find it is the slow way.
   const [query, setQuery] = React.useState("");
+  // Lazy, once, shared by every spread cell in the table.
+  const preview = useLateSpreadPreview();
 
   const cycleSort = React.useCallback((key: SortKey) => {
     setSort((cur) => {
@@ -366,6 +376,7 @@ export function PerformanceByPersonTable({
                 <AnimatePresence initial={false}>
                   {visible.map((p, i) => (
                     <PersonTableRow
+                      preview={preview}
                       key={p.employeeId}
                       person={p}
                       avatarUrl={resolveAvatar(p.employeeId)}
@@ -668,19 +679,126 @@ function OnTimeRateTooltip({
 }
 
 /** A late-spread bucket cell — emphasised in red only when non-zero. */
-function SpreadCell({ value, className }: { value: number; className?: string }) {
+/**
+ * One spread count.
+ *
+ * ZERO IS NOT A BUTTON. A cell at 0 keeps dim grey text and the default
+ * cursor, and carries no hover card and no click target — most of this grid is
+ * zeroes, and forty inert hover targets that open an empty popover is worse
+ * than no affordance at all. Non-zero cells get the pointer, the red wash and
+ * a slight scale, so what is clickable is the same thing that is interesting.
+ */
+function SpreadCell({
+  value,
+  className,
+  employeeName,
+  employeeId,
+  bracket,
+  preview,
+}: {
+  value: number;
+  className?: string;
+  /** Omitted by the transposed view, which renders the same counts in a
+   *  different orientation and has no popover — the cell then stays inert. */
+  employeeName?: string;
+  employeeId?: string;
+  bracket?: LateBracketKey;
+  preview?: ReturnType<typeof useLateSpreadPreview>;
+}) {
   const hot = value > 0;
+  const interactive = hot && employeeName != null && bracket != null && preview != null;
+
+  const numberStyle: React.CSSProperties = {
+    fontFamily: "var(--font-display), system-ui, sans-serif",
+    fontSize: 16,
+  };
+
+  if (!interactive) {
+    return (
+      <span
+        className={`cursor-default tabular-nums font-black ${
+          hot ? "" : "text-slate-300"
+        } ${className ?? ""}`}
+        style={{ ...numberStyle, color: hot ? RED : undefined }}
+      >
+        {value}
+      </span>
+    );
+  }
+
+  const rows = preview.tasksFor(employeeName, bracket);
+  const shown = rows.slice(0, 3);
+
   return (
-    <span
-      className={`tabular-nums font-black ${className ?? ""}`}
-      style={{
-        fontFamily: "var(--font-display), system-ui, sans-serif",
-        fontSize: 16,
-        color: hot ? RED : "color-mix(in srgb, var(--color-ink-subtle) 60%, transparent)",
-      }}
-    >
-      {value}
-    </span>
+    /* ITS OWN PROVIDER. The only Tooltip.Provider in this file lives inside
+       OnTimeRateTooltip, which wraps the rate column — not this one. A
+       Tooltip.Root with no Provider ancestor throws at render, and it would
+       throw only on the rows that have a non-zero spread, so a table of
+       healthy people would look fine and a table with late work would not
+       render at all. Nesting providers is supported and costs nothing. */
+    <Tooltip.Provider delayDuration={120}>
+      <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        <Link
+          href={`/tasks?emp=${encodeURIComponent(employeeId ?? "")}` as Route}
+          onMouseEnter={preview.load}
+          onFocus={preview.load}
+          title={`${employeeName} — ${LATE_BRACKETS[bracket].label}`}
+          className={`inline-flex cursor-pointer items-center justify-center rounded-md px-1.5 tabular-nums font-black text-red-600 transition-all hover:scale-105 hover:bg-red-100/60 ${
+            className ?? ""
+          }`}
+          style={numberStyle}
+        >
+          {value}
+        </Link>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side="top"
+          sideOffset={6}
+          className="z-50 w-[300px] rounded-xl border border-slate-200 bg-white p-3 shadow-lg"
+        >
+          <p className="text-[12.5px] font-bold text-slate-900">
+            {employeeName} · {LATE_BRACKETS[bracket].label}
+            <span className="ml-1 font-semibold text-slate-500">
+              ({value} {value === 1 ? "task" : "tasks"})
+            </span>
+          </p>
+
+          <div className="mt-2 max-h-[132px] overflow-y-auto">
+            {preview.status === "loading" && (
+              <p className="text-[12px] font-semibold text-slate-500">Loading…</p>
+            )}
+            {preview.status === "error" && (
+              <p className="text-[12px] font-semibold text-slate-500">
+                Couldn&apos;t load the preview.
+              </p>
+            )}
+            {preview.status === "ok" && shown.length === 0 && (
+              <p className="text-[12px] font-semibold text-slate-500">
+                No preview available for these rows.
+              </p>
+            )}
+            {shown.map((t) => (
+              <div key={t.id} className="border-t border-slate-100 py-1.5 first:border-t-0">
+                <p className="line-clamp-2 text-[12px] font-semibold leading-snug text-slate-800">
+                  {t.description?.trim() || t.subject?.trim() || t.title}
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">
+                  {t.daysLate}d late · due {formatDate(t.dueAt)}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] font-semibold text-slate-500">
+            💡 Click to open {employeeName}&apos;s tasks.
+          </p>
+          <Tooltip.Arrow className="fill-white" />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   );
 }
 
@@ -689,11 +807,16 @@ function PersonTableRow({
   avatarUrl,
   index,
   reduce,
+  preview,
 }: {
   person: PunctualityPerson;
   avatarUrl: string | null;
   index: number;
   reduce: boolean;
+  /** The table's ONE shared preview fetch, threaded down rather than started
+   *  per row — see late-spread-preview.ts for why forty of them would be
+   *  forty round trips for one pass of the mouse. */
+  preview: ReturnType<typeof useLateSpreadPreview>;
 }) {
   const { lateSpread } = person;
   return (
@@ -747,7 +870,13 @@ function PersonTableRow({
           floor the two centre against different widths. */}
       {SPREAD_COLS.map((c) => (
         <span key={c.key} className="min-w-[56px] text-center">
-          <SpreadCell value={lateSpread[c.key]} />
+          <SpreadCell
+            value={lateSpread[c.key]}
+            employeeName={person.employeeName}
+            employeeId={person.employeeId}
+            bracket={c.key as LateBracketKey}
+            preview={preview}
+          />
         </span>
       ))}
 

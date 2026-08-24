@@ -50,6 +50,7 @@ import { CommentInput } from "@/components/tasks/comment-input";
 import { TaskEditForm } from "@/components/tasks/task-edit-form";
 import { TaskTimePanel, type TaskTimePanelData } from "@/components/tasks/time/task-time-panel";
 import { TaskChecklist } from "@/components/tasks/detail/task-checklist";
+import { TaskHeroBand } from "@/components/tasks/detail/task-hero-band";
 import { TaskAttachments } from "@/components/tasks/detail/task-attachments";
 import { TaskTimelineRail, TimeSpentCard, AIInsightsCard } from "@/components/tasks/detail/detail-rail";
 
@@ -160,20 +161,45 @@ export function TaskDetailRedesign(props: Props) {
 
   return (
     <div className="relative">
-      {/* ── Top action bar ── */}
-      <div className="mb-6 flex flex-wrap items-center gap-3">
-        <nav className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted">
-          <Link href="/tasks" className="grid h-7 w-7 place-items-center rounded-lg border border-hairline bg-white text-ink-muted hover:text-ink-strong">
-            <ChevronLeft size={15} />
-          </Link>
-          <span>WMS</span>
-          <ChevronRight size={13} className="text-ink-subtle" />
-          <Link href="/tasks" className="hover:text-ink-strong">Tasks</Link>
-          <ChevronRight size={13} className="text-ink-subtle" />
-          <span className="font-black text-ink-strong">#{task.taskNo ?? "—"}</span>
-        </nav>
+      {/* ── CRIMSON HERO BAND ──
+      
+          Replaces the plain breadcrumb strip. The breadcrumb and the action
+          cluster below are the SAME nodes that were here before, passed into
+          the band as slots rather than rebuilt: those buttons carry real
+          permission checks (`canEdit`, `me.isAdmin`) and server actions, and a
+          copy of them made to change their colour is a copy that drifts. */}
+      <TaskHeroBand
+        taskId={task.id}
+        title={task.title}
+        statusLabel={statusLabels[task.status] ?? task.status}
+        metaLine={[
+          task.client,
+          task.subject,
+          (task.revisedTargetDate ?? task.dueAt)
+            ? `Due ${formatDate(task.revisedTargetDate ?? task.dueAt)}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join("  ·  ")}
+        progressPct={progress}
+        time={timePanel?.state ?? null}
+        canOperate={Boolean(timePanel?.canOperate)}
+        locked={locked}
+        breadcrumb={
+          <nav className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted">
+            <Link href="/tasks" className="grid h-7 w-7 place-items-center rounded-lg border border-hairline bg-white text-ink-muted hover:text-ink-strong">
+              <ChevronLeft size={15} />
+            </Link>
+            <span>WMS</span>
+            <ChevronRight size={13} className="text-ink-subtle" />
+            <Link href="/tasks" className="hover:text-ink-strong">Tasks</Link>
+            <ChevronRight size={13} className="text-ink-subtle" />
+            <span className="font-black text-ink-strong">#{task.taskNo ?? "—"}</span>
+          </nav>
+        }
+        actions={
+          <>
 
-        <div className="ml-auto flex items-center gap-2">
           {canEdit && (
             <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-hairline bg-white px-3.5 py-2 text-[13px] font-bold text-ink-strong hover:bg-surface-soft">
               <Pencil size={14} /> Edit Task
@@ -214,8 +240,9 @@ export function TaskDetailRedesign(props: Props) {
               {pending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark as Done
             </button>
           )}
-        </div>
-      </div>
+          </>
+        }
+      />
 
       <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-8 max-lg:grid-cols-1">
         {/* ── MAIN COLUMN ── */}
@@ -248,28 +275,17 @@ export function TaskDetailRedesign(props: Props) {
                 <Flag size={13} /> {PRIORITY_LABELS[task.priority] ?? task.priority}
               </span>
             </div>
-            <div className="flex flex-wrap items-start justify-between gap-5">
-              <div className="min-w-0 flex-1">
-                <h1 className="text-ink-strong" style={{ fontFamily: "var(--font-display), system-ui, sans-serif", fontWeight: 800, fontSize: "clamp(24px,2.6vw,32px)", lineHeight: 1.1, letterSpacing: "-0.02em" }}>
-                  {task.title}
-                </h1>
-                {task.subject && (
-                  <span className="mt-3 inline-block rounded-lg bg-[color-mix(in_srgb,#6d28d9_9%,white)] px-3 py-1 text-[12.5px] font-bold text-[#6d28d9]">
-                    {task.subject}
-                  </span>
-                )}
-              </div>
-              {/* Progress card */}
-              <div className="w-[220px] shrink-0 rounded-2xl border border-hairline bg-surface-card px-4 py-3 max-sm:w-full">
-                <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-bold text-ink-muted">Progress</span>
-                  <span className="text-[15px] font-black text-ink-strong tabular-nums">{progress}%</span>
-                </div>
-                <div className="mt-2 h-2 overflow-hidden rounded-full bg-surface-soft">
-                  <div className="h-full rounded-full bg-[#6d28d9] transition-all" style={{ width: `${progress}%` }} />
-                </div>
-              </div>
-            </div>
+            {/* THE TITLE AND THE PROGRESS CARD MOVED INTO THE HERO BAND.
+                Both were rendered here as well, so leaving them would print the
+                task title twice and the completion figure twice — once as a
+                ring in the band, once as a bar six lines below it. The subject
+                chip stays: the band shows it inside a single meta LINE, where a
+                chip is the thing that makes it scannable. */}
+            {task.subject && (
+              <span className="inline-block rounded-lg bg-[color-mix(in_srgb,#6d28d9_9%,white)] px-3 py-1 text-[12.5px] font-bold text-[#6d28d9]">
+                {task.subject}
+              </span>
+            )}
           </div>
 
           {/* Meta row */}
