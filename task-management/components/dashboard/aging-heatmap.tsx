@@ -26,6 +26,8 @@ import {
   CollapseToggle,
   CollapsibleBody,
   DASHBOARD_CARD,
+  SECTION_CONTROL,
+  SectionSearchBox,
 } from "@/components/dashboard/section-chrome";
 import { AgingTaskDrawer } from "@/components/dashboard/aging-task-drawer";
 import { SectionIcon } from "@/components/dashboard/section-icon";
@@ -334,16 +336,27 @@ export function AgingHeatmap({
       : `Showing all ${n} ${noun}.`;
   }, [drill, drillTasks]);
 
-  // FilterBar section search — narrows the lanes to matching people. Applied
-  // before enrichment so the risk ranking, the header counts and the critical
-  // banner all describe the lanes actually on screen.
+  // TWO searches, and they AND together.
+  //
+  // `sectionQuery` is the FilterBar's, shared with every view on the page.
+  // `localQuery` is this card's own box, added because a reader looking at the
+  // heatmap should be able to narrow it without scrolling back up to the page
+  // chrome — and because the FilterBar's box is not on every surface this
+  // section renders on. Filtering on either alone would let one silently
+  // override the other; a person has to match both to appear.
+  //
+  // Applied BEFORE enrichment so the risk ranking, the header counts and the
+  // critical banner all describe the lanes actually on screen.
   const sectionQuery = useSectionSearch();
+  const [localQuery, setLocalQuery] = React.useState("");
   const searched = React.useMemo(
     () =>
-      sectionQuery
-        ? rows.filter((r) => matchesSearch(sectionQuery, r.employeeName))
-        : rows,
-    [rows, sectionQuery],
+      rows.filter(
+        (r) =>
+          (!sectionQuery || matchesSearch(sectionQuery, r.employeeName)) &&
+          (!localQuery || matchesSearch(localQuery, r.employeeName)),
+      ),
+    [rows, sectionQuery, localQuery],
   );
 
   const enrichedAll = React.useMemo(
@@ -435,6 +448,15 @@ export function AgingHeatmap({
         }
         actions={
           <>
+            {/* The shared section search box, not a hand-rolled input: it is
+                already the debounced, Esc-to-clear control the two delegation
+                boards use, so all three toolbars read as one system. Sits left
+                of the sort control, which is where the other sections put it. */}
+            <SectionSearchBox
+              query={localQuery}
+              onQuery={setLocalQuery}
+              placeholder="Search employee..."
+            />
             {/* Sort is hidden while transposed — it orders LANES, and in that
                 orientation there are none. */}
             {!isTransposed && <SortControl value={sortMode} onChange={setSortMode} />}
@@ -446,9 +468,7 @@ export function AgingHeatmap({
               onClick={() => setIsTransposed((v) => !v)}
               aria-pressed={isTransposed}
               title={isTransposed ? "Back to lanes" : "Transpose: buckets as rows"}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12.5px] font-bold transition-colors ${
-                isTransposed ? "text-altus-red" : "text-gray-500 hover:text-gray-900"
-              }`}
+              className={`${SECTION_CONTROL} ${isTransposed ? "text-altus-red" : ""}`}
             >
               <ArrowLeftRight className="size-3.5" strokeWidth={2.6} />
               Transpose
@@ -504,11 +524,13 @@ export function AgingHeatmap({
               {/* Says WHICH filter emptied it. An age pill can empty this list
                   on perfectly healthy data, and a bare "no pending tasks" there
                   reads as a loading failure rather than as good news. */}
-              {ageFilter
-                ? `Nobody is carrying work aged ${
-                    AGE_BUCKETS.find((b) => b.id === ageFilter)?.label ?? ageFilter
-                  }.`
-                : "No pending tasks for the current filter."}
+              {localQuery.trim()
+                ? `No one matching "${localQuery.trim()}" is carrying pending work.`
+                : ageFilter
+                  ? `Nobody is carrying work aged ${
+                      AGE_BUCKETS.find((b) => b.id === ageFilter)?.label ?? ageFilter
+                    }.`
+                  : "No pending tasks for the current filter."}
             </p>
           ) : (
             /* No gap between lanes and no card per lane: the rows are separated

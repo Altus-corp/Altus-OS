@@ -7,7 +7,12 @@ import { useCountUp } from "@/lib/use-count-up";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 import { DashboardSectionHeader } from "./section-header";
-import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "./section-chrome";
+import {
+  CollapseToggle,
+  CollapsibleBody,
+  DASHBOARD_CARD_PADDED,
+  SectionSearchBox,
+} from "./section-chrome";
 import { PerformerTaskDrawer } from "./performer-task-drawer";
 
 /**
@@ -119,17 +124,24 @@ export function TopPerformersSection({
   const [open, setOpen] = React.useState(true);
   const [drill, setDrill] = React.useState<TopPerformer | null>(null);
 
-  // FilterBar section search. Ranks are NOT recomputed — `performers` arrives
-  // already ordered, so a match keeps the position it actually holds.
+  // TWO searches, ANDed: the FilterBar's, shared with every view on the page,
+  // and this card's own box. Filtering on either alone would let one silently
+  // override the other, so a performer has to match both to appear.
+  //
+  // Ranks are NOT recomputed — `performers` arrives already ordered, so a match
+  // keeps the position it actually holds rather than being promoted to #1 by
+  // the act of searching for it.
   const sectionQuery = useSectionSearch();
+  const [localQuery, setLocalQuery] = React.useState("");
   const visible = React.useMemo(
     () =>
-      sectionQuery
-        ? performers.filter((p) =>
-            matchesSearch(sectionQuery, p.employeeName, p.department ?? ""),
-          )
-        : performers,
-    [performers, sectionQuery],
+      performers.filter(
+        (p) =>
+          (!sectionQuery ||
+            matchesSearch(sectionQuery, p.employeeName, p.department ?? "")) &&
+          (!localQuery || matchesSearch(localQuery, p.employeeName, p.department ?? "")),
+      ),
+    [performers, sectionQuery, localQuery],
   );
 
   // CAPPED HERE TOO, not just server-side. The query sends
@@ -157,6 +169,11 @@ export function TopPerformersSection({
         subtitle="Ranked by completed tasks — click any member to view their completed task list."
         actions={
           <>
+          <SectionSearchBox
+            query={localQuery}
+            onQuery={setLocalQuery}
+            placeholder="Search performer..."
+          />
           <CollapseToggle
             expanded={open}
             onToggle={() => setOpen((v) => !v)}

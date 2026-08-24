@@ -19,6 +19,7 @@ import {
   usePagedRows,
   CollapsibleSection,
   DASHBOARD_CARD_PADDED,
+  SECTION_CONTROL,
 } from "@/components/dashboard/section-chrome";
 import type { PunctualityPerson } from "@/lib/types";
 import Link from "next/link";
@@ -38,7 +39,7 @@ const PAGE = 8;
 
    For every doer (busiest first): the Avatar character + name, their on-time
    rate as a bar + a `{late} late` count, and the late-spread broken into the
-   2–3 / 4–7 / 8–14 / 15+ day buckets. Renders as a table on desktop and
+   1–3 / 4–7 / 8–14 / 15+ day buckets. Renders as a table on desktop and
    stacks to cards on mobile.
 
    Privacy: admins see all rows; a non-admin sees ONLY their own row
@@ -61,7 +62,7 @@ function rateColor(rate: number): string {
   return RED;
 }
 
-/** WORST-FIRST: 15+ leads, 2–3 trails, and the total Late count sits after
+/** WORST-FIRST: 15+ leads, 1–3 trails, and the total Late count sits after
  *  them all. The eye lands on the most damaging bracket first instead of
  *  reading up to it.
  *
@@ -77,7 +78,7 @@ const SPREAD_COLS: {
   { key: "d15", label: "15+" },
   { key: "d8_14", label: "8–14" },
   { key: "d4_7", label: "4–7" },
-  { key: "d2_3", label: "2–3" },
+  { key: "d1_3", label: "1–3" },
 ];
 
 /**
@@ -319,9 +320,7 @@ export function PerformanceByPersonTable({
               onClick={() => setIsTransposed((v) => !v)}
               aria-pressed={isTransposed}
               title={isTransposed ? "Back to people as rows" : "Transpose: metrics as rows"}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold shadow-2xs transition-colors hover:bg-slate-50 ${
-                isTransposed ? "text-altus-red" : "text-slate-700"
-              }`}
+              className={`${SECTION_CONTROL} ${isTransposed ? "text-altus-red" : ""}`}
             >
               <ArrowLeftRight className="size-3.5" strokeWidth={2.6} aria-hidden />
               Transpose
@@ -518,7 +517,7 @@ function TransposedPerformance({
   );
 }
 
-// Person · rate · [15+ · 8–14 · 4–7 · 2–3] · Late.
+// Person · rate · [15+ · 8–14 · 4–7 · 1–3] · Late.
 // The four bracket tracks are now equal (they hold the same kind of number and
 // sit under equal-weight headings); Late keeps the wider track since it's the
 // sum and runs to more digits. The old string front-loaded 56px for Late back
@@ -591,12 +590,11 @@ function OnTimeRateTooltip({
   const pct = (n: number) =>
     person.done > 0 ? `${Math.round((n / person.done) * 100)}%` : "—";
 
-  // The four brackets sum to ≤ `late`: lateSpread starts at 2 days, so tasks
-  // that slipped by a single day land in no bracket. Surfacing the residual
-  // keeps the breakdown adding up to the Late total instead of quietly
-  // losing rows.
-  const bracketed = spread.d2_3 + spread.d4_7 + spread.d8_14 + spread.d15;
-  const oneDay = Math.max(0, person.late - bracketed);
+  // NO RESIDUAL ROW any more. The brackets started at two days, so a task one
+  // day late fell through all four and the tooltip had to add a "1 day" line to
+  // stop the breakdown summing to less than the Late total above it. The first
+  // bracket is 1–3 now, so the four partition every late task and the residual
+  // is structurally zero.
   return (
     <Tooltip.Provider delayDuration={220}>
       <Tooltip.Root>
@@ -658,15 +656,6 @@ function OnTimeRateTooltip({
                       <span className="tabular-nums font-black text-ink-strong">{spread[c.key]}</span>
                     </div>
                   ))}
-                  {/* The residual — late, but by less than the smallest
-                      bracket. Without it these rows silently sum to less than
-                      the Late total above. */}
-                  {oneDay > 0 && (
-                    <div className={row}>
-                      <span>1 day</span>
-                      <span className="tabular-nums font-black text-ink-strong">{oneDay}</span>
-                    </div>
-                  )}
                 </div>
               </div>
             )}

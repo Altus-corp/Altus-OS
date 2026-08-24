@@ -121,6 +121,22 @@ export function CollapsibleBody({
  * must leave its title on screen, or the page becomes a column of anonymous
  * strips with no way to tell what you are re-opening.
  */
+/**
+ * THE ONE RECIPE FOR A SECTION TOOLBAR CONTROL.
+ *
+ * Nine sections had each grown their own: h-8 here and h-9 there, text-xs
+ * against text-[12.5px] and text-[13px], font-medium against font-bold, some
+ * bordered and some not. Side by side in one header they read as unrelated
+ * widgets rather than a control group, and a reader's eye had to re-find the
+ * same button at a different size on every card down the page.
+ *
+ * h-8 to match SectionSearchBox, which is the one control every toolbar has.
+ * Anything that toggles or selects wears this; the search box and the pager
+ * carry their own shapes because they are not buttons.
+ */
+export const SECTION_CONTROL =
+  "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50";
+
 export function CollapsibleSection({
   children,
   defaultExpanded = true,

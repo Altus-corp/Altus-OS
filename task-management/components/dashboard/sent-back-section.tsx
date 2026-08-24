@@ -13,7 +13,9 @@ import {
   CollapseToggle,
   CollapsibleBody,
   DASHBOARD_CARD,
+  SectionSearchBox,
 } from "@/components/dashboard/section-chrome";
+import { matchesSearch } from "@/lib/client/section-search";
 import { PageShell } from "@/components/layout/page-shell";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 
@@ -65,6 +67,10 @@ export function SentBackSection({
   avatarById: Record<string, string | null>;
 }) {
   const [open, setOpen] = React.useState(true);
+  // Lives HERE, not in the panel below, because the box that drives it sits in
+  // this section's header. The panel receives it and does the filtering, where
+  // the roster and the privacy rule already are.
+  const [query, setQuery] = React.useState("");
 
   return (
     <PageShell as="section" width="full" py={false} aria-label="Sent-back work">
@@ -78,6 +84,11 @@ export function SentBackSection({
         subtitle="Tasks an Admin declined and returned. Left: who is carrying them · Right: aged against each task's effective due date (red = overdue)."
         actions={
           <>
+          <SectionSearchBox
+            query={query}
+            onQuery={setQuery}
+            placeholder="Search person..."
+          />
           <CollapseToggle
             expanded={open}
             onToggle={() => setOpen((v) => !v)}
@@ -103,6 +114,7 @@ export function SentBackSection({
           <NotApprovedPanel
             total={total}
             byPerson={byPerson}
+            query={query}
             buckets={buckets}
             undated={undated}
             isAdmin={isAdmin}
@@ -161,6 +173,7 @@ function EmptyState({
 }
 
 function NotApprovedPanel({
+  query,
   total,
   byPerson,
   buckets,
@@ -176,14 +189,21 @@ function NotApprovedPanel({
   isAdmin: boolean;
   meId: string | null;
   avatarById: Record<string, string | null>;
+  /** The header's search text. Applied AFTER the privacy filter below, so a
+   *  search can never surface a row the reader is not allowed to see. */
+  query: string;
 }) {
   // Defaulted at the point of USE, not just at the call site. `byPerson` and
   // `buckets` arrive from a 60s-memoised payload that a previous deploy may
   // have shaped differently, and `.filter` on an absent array throws during
   // render — the failure mode this whole section just spent a bug on.
   const rows = byPerson ?? [];
-  // Privacy: admins see everyone; a non-admin sees only their own row.
-  const people = isAdmin ? rows : rows.filter((p) => p.employeeId === meId);
+  // Privacy FIRST, search second: admins see everyone, a non-admin sees only
+  // their own row, and the search then narrows whatever that left.
+  const permitted = isAdmin ? rows : rows.filter((p) => p.employeeId === meId);
+  const people = query.trim()
+    ? permitted.filter((p) => matchesSearch(query, p.employeeName))
+    : permitted;
 
   if (total === 0) {
     return (

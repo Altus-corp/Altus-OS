@@ -35,7 +35,12 @@ import {
   type SortConfig,
 } from "./workload-cell";
 import { PeriodRangePicker } from "./period-range-picker";
-import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "../section-chrome";
+import {
+  CollapseToggle,
+  CollapsibleBody,
+  DASHBOARD_CARD_PADDED,
+  SECTION_CONTROL,
+} from "../section-chrome";
 import { DashboardSectionHeader } from "../section-header";
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -67,15 +72,6 @@ import { DashboardSectionHeader } from "../section-header";
    numbers are still on the row (`goals`/`tasks`/`commitments`) and still feed
    the drill-downs; they are simply no longer what the columns show.
    ──────────────────────────────────────────────────────────────────────── */
-
-/**
- * ONE RECIPE FOR EVERY CONTROL IN THE HEADER BAR. Same height, padding, border
- * and hover, so the row reads as a control group rather than four unrelated
- * widgets. No `dark:` variants — this app has no dark theme, so they would
- * darken these controls for an OS in dark mode while the card stayed white.
- */
-const CONTROL_CLS =
-  "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50";
 
 /**
  * THE BREAKDOWN COLUMN IS RESERVED, in both states.
@@ -855,8 +851,11 @@ export function ManagerActivityTable({
     setOpenMembers(new Set(rows.flatMap((r) => r.members.map((m) => m.employeeId))));
   }, [rows, allRowsOpen]);
 
+  // A fragment, not a nested flex: DashboardSectionHeader's actions slot is
+  // already the flex row, and wrapping again put this section's gutter under
+  // its own control rather than the dashboard's.
   const controls = (
-    <div className="flex items-center gap-2.5">
+    <>
       <SectionSearchBox
         query={query}
         onQuery={setQuery}
@@ -869,7 +868,7 @@ export function ManagerActivityTable({
           setPeriod(p);
           setCustom(c);
         }}
-        controlClassName={CONTROL_CLS}
+        controlClassName={SECTION_CONTROL}
       />
       {rows.length > 0 && (
         <button
@@ -877,7 +876,7 @@ export function ManagerActivityTable({
           onClick={toggleAllRows}
           aria-pressed={allRowsOpen}
           title={allRowsOpen ? "Collapse every breakdown" : "Expand every breakdown"}
-          className={CONTROL_CLS}
+          className={SECTION_CONTROL}
         >
           {allRowsOpen ? "Collapse all" : "Expand all"}
         </button>
@@ -891,7 +890,7 @@ export function ManagerActivityTable({
           onClick={() => setIsTransposed((v) => !v)}
           aria-pressed={isTransposed}
           title={isTransposed ? "Back to managers as rows" : "Transpose: categories as rows"}
-          className={`${CONTROL_CLS} ${isTransposed ? "text-altus-red" : ""}`}
+          className={`${SECTION_CONTROL} ${isTransposed ? "text-altus-red" : ""}`}
         >
           <ArrowLeftRight className="size-3.5" strokeWidth={2.6} aria-hidden />
           Transpose
@@ -902,7 +901,7 @@ export function ManagerActivityTable({
         onToggle={() => setOpen((v) => !v)}
         label="the activity board"
       />
-    </div>
+    </>
   );
 
   const body = (

@@ -25,9 +25,11 @@ import type { PunctualityDrilldown } from "@/lib/queries/punctuality-drilldown";
  */
 const BASIS = "revised" as const;
 
-/** The four columns, as day ranges. `d15` is open-ended upward. */
+/** The four columns, as day ranges. `d15` is open-ended upward. Together they
+ *  cover every late task from one day on, so a hover preview can never come
+ *  back empty for a cell that shows a count. */
 export const LATE_BRACKETS = {
-  d2_3: { label: "2–3 days late", min: 2, max: 3 },
+  d1_3: { label: "1–3 days late", min: 1, max: 3 },
   d4_7: { label: "4–7 days late", min: 4, max: 7 },
   d8_14: { label: "8–14 days late", min: 8, max: 14 },
   d15: { label: "15+ days late", min: 15, max: Number.POSITIVE_INFINITY },

@@ -93,7 +93,13 @@ export function DashboardSectionHeader({
           )}
         </div>
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {/* gap-2.5 — the standard gutter between toolbar controls. Sections used
+          to wrap their own actions in a second flex with their own gap, so the
+          spacing differed card to card; the slot owns it now and callers pass a
+          plain fragment. */}
+      {actions && (
+        <div className="flex shrink-0 items-center gap-2.5">{actions}</div>
+      )}
     </header>
   );
 }

@@ -32,7 +32,12 @@ import {
   type SortConfig,
 } from "./workload-cell";
 import { PeriodRangePicker } from "./period-range-picker";
-import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "../section-chrome";
+import {
+  CollapseToggle,
+  CollapsibleBody,
+  DASHBOARD_CARD_PADDED,
+  SECTION_CONTROL,
+} from "../section-chrome";
 import { DashboardSectionHeader } from "../section-header";
 
 /* ────────────────────────────────────────────────────────────────────────
@@ -46,11 +51,6 @@ import { DashboardSectionHeader } from "../section-header";
 
    Every number is a count. Nothing here is a percentage of anything else.
    ──────────────────────────────────────────────────────────────────────── */
-
-/** The one recipe for every control in the header bar — the same string the
- *  delegation board uses, so the two toolbars read as one system. */
-const CONTROL_CLS =
-  "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50";
 
 /* ── One employee row + its five-relation breakdown ───────────────────────── */
 
@@ -312,8 +312,11 @@ export function CreatorWorkloadTable({
     );
   }, [rows]);
 
+  // A fragment, not a nested flex: DashboardSectionHeader's actions slot is
+  // already the flex row, and wrapping again put this section's gutter under
+  // its own control rather than the dashboard's.
   const controls = (
-    <div className="flex items-center gap-2.5">
+    <>
       <SectionSearchBox query={query} onQuery={setQuery} placeholder="Search employee..." />
       <PeriodRangePicker
         period={period}
@@ -322,7 +325,7 @@ export function CreatorWorkloadTable({
           setPeriod(p);
           setCustom(c);
         }}
-        controlClassName={CONTROL_CLS}
+        controlClassName={SECTION_CONTROL}
       />
       {rows.length > 0 && !isTransposed && (
         <button
@@ -330,7 +333,7 @@ export function CreatorWorkloadTable({
           onClick={toggleAllRows}
           aria-pressed={allRowsOpen}
           title={allRowsOpen ? "Collapse every breakdown" : "Expand every breakdown"}
-          className={CONTROL_CLS}
+          className={SECTION_CONTROL}
         >
           {allRowsOpen ? "Collapse all" : "Expand all"}
         </button>
@@ -341,7 +344,7 @@ export function CreatorWorkloadTable({
           onClick={() => setIsTransposed((v) => !v)}
           aria-pressed={isTransposed}
           title={isTransposed ? "Back to employees as rows" : "Transpose: categories as rows"}
-          className={`${CONTROL_CLS} ${isTransposed ? "text-altus-red" : ""}`}
+          className={`${SECTION_CONTROL} ${isTransposed ? "text-altus-red" : ""}`}
         >
           <ArrowLeftRight className="size-3.5" strokeWidth={2.6} aria-hidden />
           Transpose
@@ -352,7 +355,7 @@ export function CreatorWorkloadTable({
         onToggle={() => setOpen((v) => !v)}
         label="the workload board"
       />
-    </div>
+    </>
   );
 
   const body = (
