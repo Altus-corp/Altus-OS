@@ -20,12 +20,17 @@ import {
   sortWorkloadRows,
   type CreatorWorkloadBoard,
   type CreatorWorkloadRow,
-  type SortDir,
   type WorkloadSortKey,
 } from "@/lib/dashboard/creator-workload-contract";
 // The cell, its palette, its tooltip sentence and its href live with the
 // delegation board's, so the same figure cannot read two ways on one screen.
-import { WorkloadCountCell, SortHead } from "./workload-cell";
+import {
+  WorkloadCountCell,
+  SortHead,
+  HEAD_MAIN,
+  nextSortConfig,
+  type SortConfig,
+} from "./workload-cell";
 import { PeriodRangePicker } from "./period-range-picker";
 import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "../section-chrome";
 import { DashboardSectionHeader } from "../section-header";
@@ -41,9 +46,6 @@ import { DashboardSectionHeader } from "../section-header";
 
    Every number is a count. Nothing here is a percentage of anything else.
    ──────────────────────────────────────────────────────────────────────── */
-
-const HEAD_CELL =
-  "px-2 py-3 text-[11px] font-bold uppercase leading-tight tracking-wider text-slate-900";
 
 /** The one recipe for every control in the header bar — the same string the
  *  delegation board uses, so the two toolbars read as one system. */
@@ -173,9 +175,9 @@ function TransposedTable({
       <table className="min-w-full border-collapse">
         <thead className="sticky top-0 z-10" style={{ background: "#f9fafb" }}>
           <tr>
-            <th className={`${HEAD_CELL} sticky left-0 z-20 bg-[#f9fafb] text-left`}>Category</th>
+            <th className={`${HEAD_MAIN} sticky left-0 z-20 bg-[#f9fafb] text-left`}>Category</th>
             {rows.map((r) => (
-              <th key={r.employeeId} className={`${HEAD_CELL} min-w-[92px] text-center`}>
+              <th key={r.employeeId} className={`${HEAD_MAIN} min-w-[92px] text-center`}>
                 <span className="flex flex-col items-center gap-1">
                   <Avatar name={r.employeeName} avatarUrl={resolveAvatar(r.employeeId)} size={22} />
                   <span className="max-w-[88px] truncate normal-case">{r.employeeName}</span>
@@ -236,8 +238,10 @@ export function CreatorWorkloadTable({
   const [query, setQuery] = React.useState("");
   const [isTransposed, setIsTransposed] = React.useState(false);
   const [openIds, setOpenIds] = React.useState<Set<string>>(new Set());
-  const [sortKey, setSortKey] = React.useState<WorkloadSortKey>("employee");
-  const [sortDir, setSortDir] = React.useState<SortDir>("asc");
+  const [sortConfig, setSortConfig] = React.useState<SortConfig<WorkloadSortKey>>({
+    key: "name",
+    direction: "asc",
+  });
 
   const [state, setState] = React.useState<
     | { kind: "loading" }
@@ -276,24 +280,20 @@ export function CreatorWorkloadTable({
     const filtered = q
       ? allRows.filter((r) => r.employeeName.toLowerCase().includes(q))
       : allRows;
-    return sortWorkloadRows(filtered, sortKey, sortDir);
-  }, [allRows, query, sortKey, sortDir]);
+    return sortWorkloadRows(filtered, sortConfig.key, sortConfig.direction);
+  }, [allRows, query, sortConfig]);
 
   const targets = state.kind === "ok" ? state.board.targets : null;
 
   // Clicking the ACTIVE column flips it; clicking a new one starts it in the
   // direction that column is actually read in — names ascend A→Z, counts
   // descend so the busiest person is on top.
+  // A new column starts ascending; clicking the column that is already
+  // ascending flips it to descending. Shared with the delegation board so one
+  // click means the same thing in both sections.
   const onSort = React.useCallback(
-    (k: WorkloadSortKey) => {
-      if (k === sortKey) {
-        setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-        return;
-      }
-      setSortKey(k);
-      setSortDir(k === "employee" ? "asc" : "desc");
-    },
-    [sortKey],
+    (k: WorkloadSortKey) => setSortConfig((cur) => nextSortConfig(cur, k)),
+    [],
   );
 
   const toggleRow = React.useCallback((id: string) => {
@@ -398,32 +398,30 @@ export function CreatorWorkloadTable({
                   <tr>
                     <SortHead
                       label="Employee"
-                      sortKey="employee"
-                      activeKey={sortKey}
-                      dir={sortDir}
+                      sortKey="name"
+                      sortConfig={sortConfig}
                       onSort={onSort}
-                      className={`${HEAD_CELL} text-left`}
+                      align="left"
+                      className={`${HEAD_MAIN} text-left`}
                     />
                     {WORKLOAD_FAMILIES.map((f) => (
                       <SortHead
                         key={f.key}
                         label={f.label}
-                        sortKey={f.key}
-                        activeKey={sortKey}
-                        dir={sortDir}
+                        sortKey={`${f.key}Count`}
+                        sortConfig={sortConfig}
                         onSort={onSort}
-                        className={`${HEAD_CELL} text-center`}
+                        className={`${HEAD_MAIN} text-center`}
                       />
                     ))}
                     <SortHead
                       label={<>Grand&nbsp;Total (G.T.)</>}
                       sortKey="grandTotal"
-                      activeKey={sortKey}
-                      dir={sortDir}
+                      sortConfig={sortConfig}
                       onSort={onSort}
-                      className={`${HEAD_CELL} text-center`}
+                      className={`${HEAD_MAIN} text-center`}
                     />
-                    <th className={`${HEAD_CELL} text-center`}>Breakdown</th>
+                    <th className={`${HEAD_MAIN} text-center`}>Breakdown</th>
                   </tr>
                 </thead>
                 <tbody>

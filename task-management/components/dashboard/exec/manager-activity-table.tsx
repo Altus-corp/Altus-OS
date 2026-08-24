@@ -24,10 +24,16 @@ import {
   WORKLOAD_FAMILIES,
   WORKLOAD_RELATIONS,
   cellTarget,
-  type SortDir,
   type WorkloadFamily,
 } from "@/lib/dashboard/creator-workload-contract";
-import { WorkloadCountCell, SortHead } from "./workload-cell";
+import {
+  WorkloadCountCell,
+  SortHead,
+  HEAD_MAIN,
+  HEAD_SUB,
+  nextSortConfig,
+  type SortConfig,
+} from "./workload-cell";
 import { PeriodRangePicker } from "./period-range-picker";
 import { CollapseToggle, CollapsibleBody, DASHBOARD_CARD_PADDED } from "../section-chrome";
 import { DashboardSectionHeader } from "../section-header";
@@ -62,9 +68,6 @@ import { DashboardSectionHeader } from "../section-header";
    the drill-downs; they are simply no longer what the columns show.
    ──────────────────────────────────────────────────────────────────────── */
 
-const HEAD_CELL =
-  "px-2 py-3 text-[11px] font-bold uppercase leading-tight tracking-wider text-slate-900";
-
 /**
  * ONE RECIPE FOR EVERY CONTROL IN THE HEADER BAR. Same height, padding, border
  * and hover, so the row reads as a control group rather than four unrelated
@@ -87,17 +90,35 @@ function rosterTotals(row: ManagerActivityRow, family: WorkloadFamily) {
 
 /* ── Sorting ──────────────────────────────────────────────────────────────
    The top-level table sorts managers; each expanded member table sorts its own
-   members. Both use the same key space, so one comparator serves both. */
+   members. Both use the same key space, so one comparator serves both.
 
-type FamilySlice = "self" | "out" | "total";
-type NumericKey = `${WorkloadFamily}:${FamilySlice}` | "grand";
+   `<family>Count` is the family's whole total — it is the key behind BOTH the
+   top-level family header and the nested "Total Goals / Tasks / Commitments"
+   sub-header, because those two headers stand over the same number at two
+   levels of the same table. `Self` and `Out` name the two sub-columns that
+   only exist in the nested table.
+
+   The brief also lists `goalsTarget` / `tasksTarget` / `commitmentsTarget` for
+   sorting by attainment RATIO. They are not wired, because there is no header
+   they would hang off: a family owns exactly one clickable header per level,
+   and quietly making it sort by ratio while displaying a count would mean the
+   column no longer sorts by the number in it. Adding a ratio sort needs a
+   header to trigger it, which is a UI decision, not a wiring one. */
+
+type FamilySlice = "Self" | "Out" | "Count";
+type NumericKey = `${WorkloadFamily}${FamilySlice}` | "grandTotal";
 type SortKey = "name" | NumericKey;
 
 function sliceValue(created: CreatorSplits, key: NumericKey, grand: number): number {
-  if (key === "grand") return grand;
-  const [family, slice] = key.split(":") as [WorkloadFamily, FamilySlice];
+  if (key === "grandTotal") return grand;
+  const slice: FamilySlice = key.endsWith("Self")
+    ? "Self"
+    : key.endsWith("Out")
+      ? "Out"
+      : "Count";
+  const family = key.slice(0, key.length - slice.length) as WorkloadFamily;
   const split = created[family];
-  return slice === "self" ? split.self : slice === "out" ? delegatedOut(split) : split.total;
+  return slice === "Self" ? split.self : slice === "Out" ? delegatedOut(split) : split.total;
 }
 
 /* ── The five-category sub-rows under one member ──────────────────────────── */
@@ -205,9 +226,11 @@ function MemberRow({
         {WORKLOAD_FAMILIES.map((f) => {
           const split = member.created[f.key];
           const out = delegatedOut(split);
-          // Self Created carries the per-person quota. Delegated Out carries
-          // the Downward quota, scaled by this person's own headcount — it is
-          // the only slice of "out" the business sets a number for.
+          // Self Created carries the FLAT per-person rate — 3 goals a week,
+          // 5 tasks a day, 5 commitments a day — not the window-multiplied
+          // figure. Delegated Out carries the Downward quota, which does scale
+          // with the window and this person's own headcount; it is the only
+          // slice of "out" the business sets a number for.
           const selfTarget = cellTarget(targets, f.key, "self", member.directReports);
           const outTarget = cellTarget(targets, f.key, "downward", member.directReports);
           return (
@@ -288,22 +311,19 @@ function MemberBreakdown({
 }) {
   // Each nested table sorts its OWN members. Local state on purpose: sorting
   // one manager's people is not a statement about anyone else's.
-  const [sortKey, setSortKey] = React.useState<SortKey>("name");
-  const [dir, setDir] = React.useState<SortDir>("asc");
+  const [sortConfig, setSortConfig] = React.useState<SortConfig<SortKey>>({
+    key: "name",
+    direction: "asc",
+  });
   const onSort = React.useCallback(
-    (k: SortKey) => {
-      if (k === sortKey) {
-        setDir((d) => (d === "asc" ? "desc" : "asc"));
-        return;
-      }
-      setSortKey(k);
-      setDir(k === "name" ? "asc" : "desc");
-    },
-    [sortKey],
+    (k: SortKey) => setSortConfig((cur) => nextSortConfig(cur, k)),
+    [],
   );
 
   const sorted = React.useMemo(() => {
-    const flip = dir === "asc" ? 1 : -1;
+    const { key: sortKey, direction } = sortConfig;
+    if (!direction) return members;
+    const flip = direction === "asc" ? 1 : -1;
     // Self always leads regardless of sort: it is the manager's own line, and
     // burying it among their reports loses the comparison the row exists for.
     const copy = [...members];
@@ -316,9 +336,7 @@ function MemberBreakdown({
       return d !== 0 ? flip * d : a.employeeName.localeCompare(b.employeeName);
     });
     return copy;
-  }, [members, sortKey, dir]);
-
-  const sub = `${HEAD_CELL} text-center`;
+  }, [members, sortConfig]);
 
   return (
     <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
@@ -330,16 +348,16 @@ function MemberBreakdown({
             <SortHead
               label="Member"
               sortKey="name"
-              activeKey={sortKey}
-              dir={dir}
+              sortConfig={sortConfig}
               onSort={onSort}
-              className={`${HEAD_CELL} text-left`}
+              align="left"
+              className={`${HEAD_SUB} text-left`}
               rowSpan={2}
             />
             {WORKLOAD_FAMILIES.map((f) => (
               <th
                 key={f.key}
-                className={`${HEAD_CELL} border-l border-gray-100 text-center`}
+                className={`${HEAD_MAIN} border-l border-gray-100 text-center`}
                 colSpan={3}
               >
                 {f.label}
@@ -347,11 +365,10 @@ function MemberBreakdown({
             ))}
             <SortHead
               label={<>Grand&nbsp;Total</>}
-              sortKey="grand"
-              activeKey={sortKey}
-              dir={dir}
+              sortKey="grandTotal"
+              sortConfig={sortConfig}
               onSort={onSort}
-              className={`${HEAD_CELL} border-l border-gray-100 text-center`}
+              className={`${HEAD_MAIN} border-l border-gray-100 text-center`}
               rowSpan={2}
             />
           </tr>
@@ -360,29 +377,26 @@ function MemberBreakdown({
               <React.Fragment key={f.key}>
                 <SortHead
                   label="Self Created"
-                  sortKey={`${f.key}:self`}
-                  activeKey={sortKey}
-                  dir={dir}
+                  sortKey={`${f.key}Self`}
+                  sortConfig={sortConfig}
                   onSort={onSort}
-                  className={`${sub} border-l border-gray-100`}
+                  className={`${HEAD_SUB} border-l border-gray-100 text-center`}
                   title="Created by this person, for themselves"
                 />
                 <SortHead
                   label="Delegated Out"
-                  sortKey={`${f.key}:out`}
-                  activeKey={sortKey}
-                  dir={dir}
+                  sortKey={`${f.key}Out`}
+                  sortConfig={sortConfig}
                   onSort={onSort}
-                  className={sub}
+                  className={`${HEAD_SUB} text-center`}
                   title="Created by this person, for someone else"
                 />
                 <SortHead
                   label={f.totalLabel}
-                  sortKey={`${f.key}:total`}
-                  activeKey={sortKey}
-                  dir={dir}
+                  sortKey={`${f.key}Count`}
+                  sortConfig={sortConfig}
                   onSort={onSort}
-                  className={sub}
+                  className={`${HEAD_SUB} text-center`}
                   title="Self Created + Delegated Out"
                 />
               </React.Fragment>
@@ -450,6 +464,11 @@ function ManagerRow({
           // The manager ROW is the whole LINE — the manager plus their reports
           // — because that is the scope a manager is answerable for. Their own
           // personal line is the "Self" row inside the breakdown.
+          //
+          // The denominator is HEADCOUNT, not directReports: the numerator
+          // already includes the manager's own output, and quoting it against
+          // a quota for everyone-but-them would compare N people's work to
+          // N-1 people's target.
           const { actual, headcount } = rosterTotals(row, f.key);
           const target = targets[f.key] * headcount;
           return (
@@ -555,7 +574,7 @@ function TransposedActivityTable({
   // The first column is frozen: with a manager per column the grid scrolls
   // sideways, and a category label that scrolls out of view leaves a row of
   // bare numbers meaning nothing.
-  const stickyHead = `${HEAD_CELL} sticky left-0 z-20 text-left`;
+  const stickyHead = `${HEAD_MAIN} sticky left-0 z-20 text-left`;
   const stickyCell =
     "sticky left-0 z-10 bg-white px-3 py-2.5 text-[12.5px] font-bold text-ink-strong";
 
@@ -568,7 +587,7 @@ function TransposedActivityTable({
               Category
             </th>
             {rows.map((r) => (
-              <th key={r.managerId} className={`${HEAD_CELL} text-center`}>
+              <th key={r.managerId} className={`${HEAD_MAIN} text-center`}>
                 <span className="inline-flex flex-col items-center gap-1">
                   <Avatar name={r.managerName} avatarUrl={resolveAvatar(r.managerId)} size={26} />
                   <span className="max-w-[14ch] truncate normal-case" title={r.managerName}>
@@ -688,8 +707,10 @@ export function ManagerActivityTable({
   // orientations, so transposing does not silently close them.
   const [openMembers, setOpenMembers] = React.useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = React.useState("");
-  const [sortKey, setSortKey] = React.useState<SortKey>("name");
-  const [sortDir, setSortDir] = React.useState<SortDir>("asc");
+  const [sortConfig, setSortConfig] = React.useState<SortConfig<SortKey>>({
+    key: "name",
+    direction: "asc",
+  });
 
   const [state, setState] = React.useState<
     | { kind: "loading"; forWindow?: ActivityPeriod }
@@ -737,36 +758,26 @@ export function ManagerActivityTable({
             r.members.some((m) => m.employeeName.toLowerCase().includes(q)),
         )
       : allRows;
-    const flip = sortDir === "asc" ? 1 : -1;
+    const { key: sortKey, direction } = sortConfig;
+    if (!direction) return filtered;
+    const flip = direction === "asc" ? 1 : -1;
     return [...filtered].sort((a, b) => {
       if (sortKey === "name") return flip * a.managerName.localeCompare(b.managerName);
       // Managers are ranked on their LINE's numbers, which is what their row
       // shows — ranking the row by the manager's personal output would sort a
       // column by a figure that is not in it.
       const val = (r: ManagerActivityRow) =>
-        sortKey === "grand"
-          ? r.members.reduce((s, m) => s + m.createdTotal, 0)
-          : r.members.reduce(
-              (s, m) => s + sliceValue(m.created, sortKey, m.createdTotal),
-              0,
-            );
+        r.members.reduce((s, m) => s + sliceValue(m.created, sortKey, m.createdTotal), 0);
       const d = val(a) - val(b);
       return d !== 0 ? flip * d : a.managerName.localeCompare(b.managerName);
     });
-  }, [allRows, query, sortKey, sortDir]);
+  }, [allRows, query, sortConfig]);
 
   const targets = state.kind === "ok" ? state.board.targets : null;
 
   const onSort = React.useCallback(
-    (k: SortKey) => {
-      if (k === sortKey) {
-        setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-        return;
-      }
-      setSortKey(k);
-      setSortDir(k === "name" ? "asc" : "desc");
-    },
-    [sortKey],
+    (k: SortKey) => setSortConfig((cur) => nextSortConfig(cur, k)),
+    [],
   );
 
   const toggleRow = React.useCallback((id: string) => {
@@ -910,31 +921,29 @@ export function ManagerActivityTable({
                     <SortHead
                       label="Manager / Initiator"
                       sortKey="name"
-                      activeKey={sortKey}
-                      dir={sortDir}
+                      sortConfig={sortConfig}
                       onSort={onSort}
-                      className={`${HEAD_CELL} text-left`}
+                      align="left"
+                      className={`${HEAD_MAIN} text-left`}
                     />
                     {WORKLOAD_FAMILIES.map((f) => (
                       <SortHead
                         key={f.key}
                         label={f.label}
-                        sortKey={`${f.key}:total`}
-                        activeKey={sortKey}
-                        dir={sortDir}
+                        sortKey={`${f.key}Count`}
+                        sortConfig={sortConfig}
                         onSort={onSort}
-                        className={`${HEAD_CELL} text-center`}
+                        className={`${HEAD_MAIN} text-center`}
                       />
                     ))}
                     <SortHead
                       label={<>Grand&nbsp;Total (G.T.)</>}
-                      sortKey="grand"
-                      activeKey={sortKey}
-                      dir={sortDir}
+                      sortKey="grandTotal"
+                      sortConfig={sortConfig}
                       onSort={onSort}
-                      className={`${HEAD_CELL} text-center`}
+                      className={`${HEAD_MAIN} text-center`}
                     />
-                    <th className={`${HEAD_CELL} text-center`}>Breakdown</th>
+                    <th className={`${HEAD_MAIN} text-center`}>Breakdown</th>
                   </tr>
                 </thead>
                 <tbody>

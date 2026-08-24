@@ -89,60 +89,120 @@ export function workloadHref(
   return `${FAMILY_ROUTE[family]}?${sp.toString()}` as Route;
 }
 
-/* ── Bidirectional sort arrows ────────────────────────────────────────────── */
+/* ── Header typography ─────────────────────────────────────────────────────
+   Two tiers, defined once so both boards' headers are the same size and weight
+   as each other rather than each drifting to its own.
+
+   NO `dark:` VARIANTS, and this is the one instruction from the brief I have
+   not followed literally. Tailwind's `dark:` in this project compiles to
+   `@media (prefers-color-scheme: dark)` — verified in the built CSS, and no
+   dark variant is configured in globals.css. These tables are hardcoded light
+   (white rows, #f9fafb header band), so `dark:text-slate-100` would paint
+   near-white header text onto a white header for every reader whose OS is in
+   dark mode: the exact opposite of the high contrast this brief asks for, and
+   visible to nobody testing on a light OS. section-chrome.tsx, section-nav.tsx
+   and top-performers.tsx all carry the same note. If a real dark theme lands,
+   these two constants are where the variants belong. */
+
+/** Manager / Initiator, Employee, the three family spanners, Grand Total. */
+export const HEAD_MAIN =
+  "px-4 py-3.5 text-sm font-extrabold uppercase tracking-wide text-slate-800";
+
+/** Member, Self Created, Delegated Out, Total Goals / Tasks / Commitments. */
+export const HEAD_SUB =
+  "px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-700 bg-slate-100/70";
+
+/* ── Sorting ──────────────────────────────────────────────────────────────── */
+
+/** `direction: null` means "no sort applied" — the rows keep the order the
+ *  server sent them in. */
+export interface SortConfig<K extends string> {
+  key: K;
+  direction: SortDir | null;
+}
+
+/**
+ * The toggle every sortable header shares: a new column starts ascending, and
+ * clicking the column that is already ascending flips it to descending.
+ */
+export function nextSortConfig<K extends string>(
+  current: SortConfig<K>,
+  key: K,
+): SortConfig<K> {
+  const direction: SortDir =
+    current.key === key && current.direction === "asc" ? "desc" : "asc";
+  return { key, direction };
+}
 
 /**
  * Both directions are always drawn — dimmed until this column is the sorted
  * one. An indicator that appears only on the active column gives no hint that
  * the others sort at all, which is how a sortable table reads as a static one.
  */
-export function SortArrows({ active, dir }: { active: boolean; dir: SortDir }) {
-  if (!active) return <ChevronsUpDown size={11} strokeWidth={2.8} className="opacity-30" />;
-  return dir === "asc" ? (
-    <ChevronUp size={11} strokeWidth={3.2} />
+export function SortArrows({
+  active,
+  direction,
+}: {
+  active: boolean;
+  direction: SortDir | null;
+}) {
+  if (!active || !direction) {
+    return (
+      <ChevronsUpDown
+        className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-colors group-hover:text-slate-600"
+        strokeWidth={2.6}
+        aria-hidden
+      />
+    );
+  }
+  return direction === "asc" ? (
+    <ChevronUp className="h-3.5 w-3.5 shrink-0 text-red-600" strokeWidth={3} aria-hidden />
   ) : (
-    <ChevronDown size={11} strokeWidth={3.2} />
+    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-red-600" strokeWidth={3} aria-hidden />
   );
 }
 
 /**
- * A sortable header cell. `className` carries the caller's own borders and
- * alignment so the two tables can differ in chrome without differing in
+ * A sortable header cell. `className` carries the caller's own tier, borders
+ * and alignment, so the two tables can differ in chrome without differing in
  * behaviour.
  */
 export function SortHead<K extends string>({
   label,
   sortKey,
-  activeKey,
-  dir,
+  sortConfig,
   onSort,
   className,
   title,
   colSpan,
   rowSpan,
+  align = "center",
 }: {
   label: React.ReactNode;
   sortKey: K;
-  activeKey: K;
-  dir: SortDir;
+  sortConfig: SortConfig<K>;
   onSort: (k: K) => void;
   className: string;
   title?: string;
   colSpan?: number;
   rowSpan?: number;
+  align?: "left" | "center";
 }) {
-  const active = activeKey === sortKey;
+  const active = sortConfig.key === sortKey && sortConfig.direction !== null;
   return (
     <th className={className} colSpan={colSpan} rowSpan={rowSpan} title={title}>
       <button
         type="button"
         onClick={() => onSort(sortKey)}
-        className={`inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded whitespace-nowrap transition-colors hover:text-[var(--color-altus-red)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)] ${
-          active ? "text-[var(--color-altus-red)]" : ""
-        }`}
+        aria-label={`Sort by ${typeof label === "string" ? label : sortKey}`}
+        // `group` is what lets the dim arrows brighten with the label rather
+        // than only when the pointer is on the arrow itself — a 14px target.
+        className={`group flex w-full cursor-pointer select-none items-center gap-1.5 whitespace-nowrap rounded transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)] ${
+          align === "left" ? "justify-start" : "justify-center"
+        } ${active ? "text-red-600" : ""}`}
       >
         {label}
-        <SortArrows active={active} dir={dir} />
+        <SortArrows active={active} direction={sortConfig.direction} />
       </button>
     </th>
   );

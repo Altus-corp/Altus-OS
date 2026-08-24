@@ -136,18 +136,42 @@ export interface CreatorWorkloadBoard {
 }
 
 /**
+ * A PERSON'S OWN QUOTA, at the rate it is quoted in — not scaled to the window.
+ *
+ * Three goals a week, five tasks a day, five commitments a day. These are the
+ * numbers the business states, and they are what an individual's Self Created
+ * cell is measured against.
+ *
+ * Deliberately NOT `targets[family]`, which multiplies the rate out across the
+ * whole window. A member row was reading `0 / 30` over a six-working-day
+ * window — a denominator nobody is asked to hit in one sitting, and one that
+ * changed every time the window did, so the same person's quota appeared to
+ * move when all that moved was the filter.
+ */
+export const SELF_TARGETS = { goals: 3, tasks: 5, commitments: 5 } as const;
+
+/**
  * The target behind one (family, relation) cell, or null when the category
  * carries no quota.
  *
- * Self is the window target as-is. Downward is quoted PER PERSON — "3 goals per
- * person", "5 tasks per person per day" — so it scales with how many people
- * the creator actually has under them. A creator with no reports gets null
- * rather than 0: `0 / 0` reads as a failed quota when there is simply no quota
- * to have.
+ * SELF is the flat per-person rate above — fixed, window-independent.
  *
- * Counterpart, Upward and Founder are raw counts by design. They measure where
+ * DOWNWARD is quoted per report and DOES scale with the window: a manager's
+ * obligation to push work down is a function of how many people are waiting
+ * and how many days they had, so it is `rate x working days x reports`, which
+ * is exactly `targets[family] * directReports`. A creator with no reports gets
+ * null rather than 0 — `0 / 0` reads as a failed quota where there is simply
+ * no quota to have.
+ *
+ * COUNTERPART, UPWARD and FOUNDER are raw counts by design. They measure where
  * work flows, not whether someone hit a number, and putting a denominator under
  * them would invent a quota the business has not set.
+ *
+ * ONE CONSEQUENCE, stated rather than left to be discovered: a Self cell counts
+ * the WHOLE window against a ONE-DAY denominator, so over anything longer than
+ * a day it reads well past target. That is what a fixed per-day quota means
+ * here; if the Self cell should instead be read as a daily average, it is this
+ * function that changes, not four call sites.
  */
 export function cellTarget(
   targets: ActivityTargets,
@@ -155,10 +179,9 @@ export function cellTarget(
   relation: WorkloadRelation,
   directReports: number,
 ): number | null {
-  if (relation !== "self" && relation !== "downward") return null;
-  const base = targets[family];
-  if (relation === "self") return base;
-  return directReports > 0 ? base * directReports : null;
+  if (relation === "self") return SELF_TARGETS[family];
+  if (relation !== "downward") return null;
+  return directReports > 0 ? targets[family] * directReports : null;
 }
 
 /** Read one family's split off a row without a switch at every call site. */
@@ -168,25 +191,31 @@ export function splitOf(row: CreatorWorkloadRow, family: WorkloadFamily): Relati
 
 /* ── Sorting ───────────────────────────────────────────────────────────────
    Every column sorts both ways. The key names the column; the direction is
-   held separately so clicking the active column flips it rather than
-   restarting at ascending. */
+   held beside it so clicking the active column flips it rather than restarting
+   at ascending. `<family>Count` matches the key the nested delegation board
+   uses for the same number, so the two sections speak one vocabulary. */
 
-export type WorkloadSortKey = "employee" | WorkloadFamily | "grandTotal";
+export type WorkloadSortKey = "name" | `${WorkloadFamily}Count` | "grandTotal";
 export type SortDir = "asc" | "desc";
 
 export function sortWorkloadRows(
   rows: CreatorWorkloadRow[],
   key: WorkloadSortKey,
-  dir: SortDir,
+  dir: SortDir | null,
 ): CreatorWorkloadRow[] {
+  // A null direction means no sort is applied — the rows keep the order the
+  // server sent them in, which is alphabetical.
+  if (!dir) return rows;
   const flip = dir === "asc" ? 1 : -1;
   const value = (r: CreatorWorkloadRow) =>
-    key === "grandTotal" ? r.grandTotal : splitOf(r, key as WorkloadFamily).total;
+    key === "grandTotal"
+      ? r.grandTotal
+      : splitOf(r, key.slice(0, -"Count".length) as WorkloadFamily).total;
   // Copy first: the caller's array is memoised state, and sorting in place
   // would mutate it without changing its identity — React would keep the old
   // render and the click would look like it did nothing.
   return [...rows].sort((a, b) => {
-    if (key === "employee") return flip * a.employeeName.localeCompare(b.employeeName);
+    if (key === "name") return flip * a.employeeName.localeCompare(b.employeeName);
     const d = value(a) - value(b);
     // Ties fall back to the name so the order is stable and reproducible
     // rather than dependent on the order the rows arrived in.
