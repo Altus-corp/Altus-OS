@@ -34,6 +34,7 @@ import {
 } from "lucide-react";
 import { PRIORITY_LABELS, TASK_PRIORITIES } from "@/db/enums";
 import { fireToast } from "@/lib/toast";
+import { autoPunch } from "@/components/attendance/auto-punch";
 import { blockLabel } from "@/lib/goals/plan-time";
 import { SourceCard } from "./source-card";
 import { DayColumn, DAY_DROP } from "./day-column";
@@ -327,6 +328,10 @@ export function PlanBoard({ target, payload }: Props) {
         if (r.ok) {
           setAdjusting(false);
           setPhase("active");
+          // Starting the day IS clocking in — no second trip to Attendance.
+          // Recognises a manual check-in rather than duplicating it, and a
+          // refusal (geofence, office network) never un-starts the day.
+          void autoPunch("in");
         }
         else fireToast({ message: r.error, type: "error" });
       })

@@ -72,6 +72,20 @@ const PunchSchema = z
   })
   .strict();
 
+/** Input for `syncDayPunch` — the Start/Finish My Day automation layer. */
+const SyncDayPunchSchema = z
+  .object({
+    kind: z.enum(["in", "out"]),
+    location: z
+      .object({
+        lat: z.number().finite(),
+        lng: z.number().finite(),
+        accuracyM: z.number().finite().nonnegative(),
+      })
+      .optional(),
+  })
+  .strict();
+
 /**
  * Record today's check-in or check-out. "Today" is the calendar day in the
  * employee's own timezone. One punch per kind per day — a duplicate returns a
@@ -786,4 +800,75 @@ export async function punchRemote(form: FormData): Promise<ActionResult<{ date: 
   }
   revalidatePath("/attendance");
   return { ok: true, date: today };
+}
+
+/**
+ * START MY DAY / FINISH MY DAY → the EXISTING check-in / check-out.
+ *
+ * An automation layer, not a second attendance system. It performs no punch of
+ * its own: it either recognises the punch that is already on file, or delegates
+ * to `punchAttendance` — the same action the Attendance page's buttons call, so
+ * every gate (geofence, office IP, the Saturday commit rule, the goals rituals,
+ * the plan minimum) still applies exactly as it does today. Nothing about the
+ * manual Check In / Check Out flow changes; this only removes the need to go
+ * and press it.
+ *
+ * ── IDEMPOTENT BY READING FIRST ────────────────────────────────────────────
+ * `attendance_logs` has a UNIQUE (employee_id, log_date, kind), so a second
+ * punch could never create a duplicate row — it would fail. That failure is the
+ * wrong answer here: someone who checked in manually and then hits Start My Day
+ * has done nothing wrong, and must not be shown an error. So this reads the
+ * day's row first and reports `already: true`, which the caller renders as
+ * reassurance rather than a problem.
+ *
+ * Returns the punch time either way, so the UI can say WHEN the day started
+ * rather than just that it did.
+ */
+export async function syncDayPunch(input: {
+  kind: "in" | "out";
+  /** Best-effort GPS from the browser. Omitted when the user declined or the
+   *  fix timed out — `punchAttendance` decides whether that is acceptable. */
+  location?: { lat: number; lng: number; accuracyM: number };
+}): Promise<ActionResult<{ date: string; already: boolean; at: string | null }>> {
+  const me = await requireUser();
+
+  const parsed = SyncDayPunchSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
+  }
+  const { kind, location } = parsed.data;
+
+  const tz = me.timezone || "Asia/Kolkata";
+  const today = localDateString(tz);
+
+  // Already on file — manual punch, an earlier click, or a double submit.
+  // Deliberately a READ, not a caught constraint violation: the difference
+  // between "already done" and "failed" has to be visible to the caller.
+  const existing = await db
+    .select({ loggedAt: attendanceLogs.loggedAt })
+    .from(attendanceLogs)
+    .where(
+      and(
+        eq(attendanceLogs.employeeId, me.id),
+        eq(attendanceLogs.logDate, today),
+        eq(attendanceLogs.kind, kind),
+      ),
+    )
+    .limit(1);
+
+  if (existing[0]) {
+    return {
+      ok: true,
+      date: today,
+      already: true,
+      at: existing[0].loggedAt?.toISOString() ?? null,
+    };
+  }
+
+  // Not punched yet → the real thing. Every rule lives in there, and this call
+  // is indistinguishable from the button on the Attendance page.
+  const res = await punchAttendance({ kind, location });
+  if (!res.ok) return res;
+
+  return { ok: true, date: res.date, already: false, at: new Date().toISOString() };
 }
