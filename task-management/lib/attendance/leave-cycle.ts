@@ -1,64 +1,74 @@
-// Pure leave-cycle calculator (Phase B). The leave allowance is anchored at an
-// employee's probation-end date: each 12-month span from probation-end's
-// anniversary splits into two halves — the first 6 months grant 3 leaves, the
-// next 6 months grant 4. Before probation-end no leave accrues. All date math
-// is in UTC (mirrors lib/outstanding/schedule.ts) so it is timezone-stable.
+// Pure leave-cycle calculator (Phase B; re-anchored 2026-08). Paid leave runs in
+// two fixed CALENDAR half-years — January–June and July–December — and nothing
+// crosses between them: the allowance is granted per period and whatever is left
+// at 30 Jun / 31 Dec simply lapses. The first half grants 3 leaves, the second 4.
+//
+// This used to be anchored at each employee's probation-END anniversary, which
+// gave every person their own private six-month window (probation 15 Mar → a
+// Mar–Aug period). Two people sitting beside each other were then measured
+// against different calendars, and neither matched the payroll year. The
+// probation date has NOT lost its job — it still gates ACCRUAL, via
+// `balanceWindow` below: leave taken before probation-end never counts against
+// the allowance. It just no longer decides where the period boundaries fall.
+//
+// All date math is in UTC (mirrors lib/outstanding/schedule.ts) so it is
+// timezone-stable.
 
 export interface LeaveCycle {
   allowance: number;
+  /** 1 = January–June, 2 = July–December. */
   half: 1 | 2;
   cycleStart: string;
   cycleEnd: string;
   beforeProbation: boolean;
 }
 
+/** Paid leaves granted in Jan–Jun. */
+export const H1_ALLOWANCE = 3;
+/** Paid leaves granted in Jul–Dec. */
+export const H2_ALLOWANCE = 4;
+
 function parse(iso: string): [number, number, number] {
   return iso.split("-").map(Number) as [number, number, number];
 }
 
-/** Whole-month difference start→date (date - start), ignoring the day-of-month. */
-function monthsBetween(start: string, date: string): number {
-  const [ys, ms] = parse(start);
-  const [yd, md] = parse(date);
-  return (yd - ys) * 12 + (md - ms);
-}
-
-/** First day of the month that is `n` months after `iso`'s month. */
-function firstOfMonthOffset(iso: string, n: number): string {
-  const [y, m] = parse(iso);
-  return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10);
-}
-
-/** Last day of the month that is `n` months after `iso`'s month. */
-function lastOfMonthOffset(iso: string, n: number): string {
-  const [y, m] = parse(iso);
-  return new Date(Date.UTC(y, m - 1 + n + 1, 0)).toISOString().slice(0, 10);
-}
-
+/**
+ * The paid-leave period `date` falls in — a fixed calendar half-year.
+ *
+ * `probationEnd` no longer moves the boundaries; it only answers "has this
+ * person started accruing at all". A date before probation-end returns the real
+ * period bounds with a 0 allowance and `beforeProbation: true`, so the UI can
+ * still name the period it is refusing.
+ */
 export function leaveCycleFor(probationEnd: string, date: string): LeaveCycle {
+  const [year, month] = parse(date);
+  const half: 1 | 2 = month <= 6 ? 1 : 2;
+  const cycleStart = half === 1 ? `${year}-01-01` : `${year}-07-01`;
+  const cycleEnd = half === 1 ? `${year}-06-30` : `${year}-12-31`;
+
   if (date < probationEnd) {
-    return {
-      allowance: 0,
-      half: 1,
-      cycleStart: probationEnd,
-      cycleEnd: probationEnd,
-      beforeProbation: true,
-    };
+    return { allowance: 0, half, cycleStart, cycleEnd, beforeProbation: true };
   }
+  return {
+    allowance: half === 1 ? H1_ALLOWANCE : H2_ALLOWANCE,
+    half,
+    cycleStart,
+    cycleEnd,
+    beforeProbation: false,
+  };
+}
 
-  const monthsSinceProbation = monthsBetween(probationEnd, date);
-  const k = Math.floor(monthsSinceProbation / 12);
-  // Start of the current 12-month span (probationEnd + k years).
-  const spanStart = firstOfMonthOffset(probationEnd, k * 12);
-  const monthsIn = monthsBetween(spanStart, date);
-  const half: 1 | 2 = monthsIn < 6 ? 1 : 2;
-  const allowance = half === 1 ? 3 : 4;
+/** Human label for a period, e.g. "Jan–Jun 2026". */
+export function leaveCycleLabel(cycle: Pick<LeaveCycle, "half" | "cycleStart">): string {
+  const [year] = parse(cycle.cycleStart);
+  return cycle.half === 1 ? `Jan–Jun ${year}` : `Jul–Dec ${year}`;
+}
 
-  const halfStartOffset = half === 1 ? 0 : 6;
-  const cycleStart = firstOfMonthOffset(spanStart, halfStartOffset);
-  const cycleEnd = lastOfMonthOffset(spanStart, halfStartOffset + 5);
-
-  return { allowance, half, cycleStart, cycleEnd, beforeProbation: false };
+/** The period immediately before the one starting at `cycleStart` — used to
+ *  surface (read-only) what lapsed. Returns its last day, YYYY-MM-DD. */
+export function previousCycleEnd(cycleStart: string): string {
+  const [year, month] = parse(cycleStart);
+  return month === 1 ? `${year - 1}-12-31` : `${year}-06-30`;
 }
 
 /** Inclusive day count between two ISO dates (UTC), e.g. 03-01..03-03 → 3. */

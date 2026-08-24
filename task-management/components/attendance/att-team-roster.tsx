@@ -29,6 +29,14 @@ export interface RosterRow {
   in: RosterPunch | null;
   out: RosterPunch | null;
   note: string;
+  /**
+   * An APPROVED leave covering this date, if any. Without it a person on
+   * sanctioned paid leave read as flatly "Absent" here — the same word, in the
+   * same red, as someone who simply did not turn up. That is the one distinction
+   * this board exists to make, so it is carried in the row rather than inferred.
+   * Optional: callers that don't resolve leave (older call sites) are unchanged.
+   */
+  leave?: "paid" | "unpaid" | null;
 }
 
 /**
@@ -198,11 +206,19 @@ function RosterItem({
   canEdit: boolean;
   index: number;
 }) {
+  // An approved leave outranks the punch record for anyone who didn't come in:
+  // it is the REASON they are not here, and it is what payroll will act on.
+  // Someone who punched in anyway is still shown as present — the leave did not
+  // happen, and the grader agrees (a punch on a leave day is graded on merit).
   const status = r.in && r.out
     ? { label: "Checked Out", accent: "#334155", live: false }
     : r.in
       ? { label: "In Office", accent: "#16a34a", live: true }
-      : { label: "Absent", accent: "var(--color-altus-red)", live: false };
+      : r.leave === "paid"
+        ? { label: "Paid Leave", accent: "#7c3aed", live: false }
+        : r.leave === "unpaid"
+          ? { label: "Unpaid Leave", accent: "var(--color-altus-red)", live: false }
+          : { label: "Absent", accent: "var(--color-altus-red)", live: false };
 
   return (
     <li
@@ -257,12 +273,19 @@ function RosterItem({
         ) : (
           <span
             className="inline-flex items-center rounded-pill px-2.5 py-1 text-[12px] font-bold"
-            style={{
-              background: "color-mix(in srgb, var(--color-altus-red) 9%, transparent)",
-              color: "var(--color-altus-red)",
-            }}
+            style={
+              r.leave === "paid"
+                ? {
+                    background: "color-mix(in srgb, #7c3aed 10%, transparent)",
+                    color: "#6d28d9",
+                  }
+                : {
+                    background: "color-mix(in srgb, var(--color-altus-red) 9%, transparent)",
+                    color: "var(--color-altus-red)",
+                  }
+            }
           >
-            Absent
+            {r.leave === "paid" ? "Paid Leave" : r.leave === "unpaid" ? "Unpaid Leave" : "Absent"}
           </span>
         )}
 
