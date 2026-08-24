@@ -9,8 +9,18 @@ function prettyDate(iso: string): string {
 }
 
 export function LeaveBalanceCard({ balance }: { balance: LeaveBalance }) {
+  // Three distinct "no paid balance" states, and they must not be conflated:
+  //   · notEligible — the archetype never accrues paid leave (college shift,
+  //     part-time, contract). Nothing is missing; there is nothing to set up.
+  //   · beforeProbation — will accrue, hasn't started.
+  //   · noAnchor — a full-timer with no probation-end date, i.e. an admin has
+  //     something to fix. Only this one is an instruction.
+  const notEligible = !balance.paidEligible;
   const noAnchor =
-    !balance.beforeProbation && balance.allowance === 0 && balance.used === 0;
+    balance.paidEligible &&
+    !balance.beforeProbation &&
+    balance.allowance === 0 &&
+    balance.used === 0;
 
   const allowance = Math.max(balance.allowance, 0);
   const usedPct =
@@ -53,17 +63,22 @@ export function LeaveBalanceCard({ balance }: { balance: LeaveBalance }) {
             Paid Leave Balance
           </h2>
         </div>
-        {!balance.beforeProbation && !noAnchor && (
+        {!notEligible && !balance.beforeProbation && !noAnchor && (
           <span
             className="rounded-pill px-3 py-1 text-[12.5px] font-semibold tabular-nums text-ink-subtle"
             style={{ background: "var(--color-surface-soft)", boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}
           >
-            Cycle {prettyDate(balance.cycleStart)} → {prettyDate(balance.cycleEnd)}
+            {balance.cycleLabel} · {prettyDate(balance.cycleStart)} → {prettyDate(balance.cycleEnd)}
           </span>
         )}
       </div>
 
-      {balance.beforeProbation ? (
+      {notEligible ? (
+        <Notice
+          icon={<Info size={17} strokeWidth={2.3} />}
+          text={`Paid leave doesn't apply to this employment type — unpaid leave only. ${balance.unpaidUsed} unpaid ${balance.unpaidUsed === 1 ? "day" : "days"} used in ${balance.cycleLabel}.`}
+        />
+      ) : balance.beforeProbation ? (
         <Notice
           icon={<Hourglass size={17} strokeWidth={2.3} />}
           text="Paid leave accrues from your probation-end date. You can still request unpaid leave in the meantime."

@@ -3,14 +3,23 @@
 import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { leaveRequests, employeeEvents } from "@/db/schema";
+import { leaveRequests, employeeEvents, employees } from "@/db/schema";
 import type { NotificationKind } from "@/db/schema";
 import { LEAVE_KIND_LABELS } from "@/db/enums";
 import { requireAdmin, requireUser } from "@/lib/auth/current";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { notify } from "@/lib/notifications/dispatch";
 import { daysInDateRange } from "@/lib/attendance/leave-cycle";
-import { getLeaveBalance } from "@/lib/queries/leave";
+import { asWorkerType } from "@/lib/attendance/worker-type";
+import {
+  leaveKindAllowedFor,
+  paidLeaveRefusalFor,
+} from "@/lib/attendance/leave-eligibility";
+import {
+  getLeaveBalance,
+  leaveReviewScopeFor,
+  scopeCovers,
+} from "@/lib/queries/leave";
 import { localDateString } from "@/lib/format";
 import {
   RequestLeave,
@@ -24,19 +33,52 @@ type ActionResult<T = unknown> =
   | { ok: false; error: string };
 
 const PATH = "/attendance/leave";
+const REVIEW_PATH = "/attendance/leave/requests";
+
+/**
+ * Every surface an approved leave changes. Attendance is DERIVED from approved
+ * leave rows (see lib/queries/attendance-status.ts) rather than materialised, so
+ * a decision has to invalidate the attendance pages too — otherwise the day
+ * would still read Absent on a cached board until something else revalidated it.
+ */
+function revalidateLeaveSurfaces(): void {
+  revalidatePath(PATH);
+  revalidatePath(REVIEW_PATH);
+  revalidatePath("/attendance");
+  revalidatePath("/attendance/dashboard");
+  revalidatePath("/admin/employees");
+}
 
 /** Today (YYYY-MM-DD) in IST — the org timezone the leave cycle is reckoned in. */
 function todayISO(): string {
   return localDateString("Asia/Kolkata");
 }
 
+/** The employee's archetype, for the eligibility gate. */
+async function workerTypeOf(employeeId: string) {
+  const row = await db.query.employees.findFirst({
+    where: eq(employees.id, employeeId),
+    columns: { workerType: true },
+  });
+  return asWorkerType(row?.workerType);
+}
+
 /**
  * File a leave request for yourself.
  *
+ * TWO gates, in this order:
+ *   1. ELIGIBILITY — a college-shift / part-time / contract employee may only
+ *      ask for unpaid leave. The picker already hides paid leave for them, so
+ *      reaching this branch means the request was forged; refuse it rather than
+ *      quietly downgrading the kind, which would approve a leave nobody asked
+ *      for.
+ *   2. BALANCE — a paid request is validated against the current half-year's
+ *      remaining allowance up front (and again at approval time, below).
+ *
  * v1 NOTE: `days` is the inclusive calendar-day count of the range. Weekly-offs
- * and holidays that fall inside the range are NOT auto-excluded for v1 — an
- * admin can adjust the effective day count later. Paid requests are validated
- * against the current cycle's remaining balance up front.
+ * and holidays inside the range are NOT auto-excluded here — but note that the
+ * GRADER does skip them: a holiday falling inside an approved leave keeps its
+ * holiday credit and never burns a paid day (see attendance-status.ts).
  */
 export async function requestLeave(input: {
   kind: "paid" | "unpaid";
@@ -53,6 +95,11 @@ export async function requestLeave(input: {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   }
 
+  const workerType = asWorkerType(me.workerType);
+  if (!leaveKindAllowedFor(workerType, parsed.data.kind)) {
+    return { ok: false, error: paidLeaveRefusalFor(workerType) };
+  }
+
   const days = daysInDateRange(parsed.data.startDate, parsed.data.endDate);
 
   if (parsed.data.kind === "paid") {
@@ -60,7 +107,7 @@ export async function requestLeave(input: {
     if (bal.remaining < days) {
       return {
         ok: false,
-        error: `Exceeds your ${bal.allowance} paid leaves for this cycle (${bal.remaining} left).`,
+        error: `Exceeds your ${bal.allowance} paid leaves for ${bal.cycleLabel} (${bal.remaining} left).`,
       };
     }
   }
@@ -84,21 +131,31 @@ export async function requestLeave(input: {
   }
   if (!inserted) return { ok: false, error: "DB: insert returned no row" };
 
-  revalidatePath(PATH);
+  revalidateLeaveSurfaces();
   return { ok: true, id: inserted.id };
 }
 
 /**
- * Admin verdict on a pending leave request. On approving a PAID leave we
- * re-validate the balance (guards against two pending requests being approved
- * past the allowance) — if it would exceed, the approval is refused.
+ * Verdict on a pending leave request.
+ *
+ * WHO may decide: an admin (anyone) or a MANAGER, for someone in their downline
+ * — the same scope the Leave Requests queue lists, so nobody can act on a row
+ * the queue would never have shown them. Approving your own request is not
+ * possible: the scope excludes the reviewer.
+ *
+ * On approving a PAID leave we re-validate the balance — two requests both
+ * fitting the allowance individually must not both be approved past it.
+ *
+ * Approval needs NO follow-up attendance edit. The grader reads approved leave
+ * rows directly, so the covered days become PL (full credit, no deduction) or
+ * LWP (zero value → the existing payroll maths deducts) the moment this commits.
  */
 export async function decideLeave(input: {
   id: string;
   verdict: "approved" | "rejected";
   note?: string;
 }): Promise<ActionResult> {
-  const me = await requireAdmin();
+  const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
 
@@ -112,6 +169,15 @@ export async function decideLeave(input: {
   });
   if (!existing) return { ok: false, error: "Leave request not found" };
 
+  const scope = await leaveReviewScopeFor(me);
+  if (!scopeCovers(scope, existing.employeeId)) {
+    return { ok: false, error: "You can't review this employee's leave." };
+  }
+
+  if (existing.status !== "pending") {
+    return { ok: false, error: "This request has already been decided." };
+  }
+
   // Concurrency guard: re-check paid balance at approval time.
   if (parsed.data.verdict === "approved" && existing.kind === "paid") {
     const bal = await getLeaveBalance(existing.employeeId, todayISO());
@@ -119,7 +185,7 @@ export async function decideLeave(input: {
     if (bal.remaining < reqDays) {
       return {
         ok: false,
-        error: `Approving would exceed the employee's paid balance (${bal.remaining} left, request is ${reqDays}).`,
+        error: `Approving would exceed the employee's paid balance for ${bal.cycleLabel} (${bal.remaining} left, request is ${reqDays}).`,
       };
     }
   }
@@ -166,12 +232,14 @@ export async function decideLeave(input: {
     actorId: me.id,
   });
 
-  revalidatePath(PATH);
+  revalidateLeaveSurfaces();
   return { ok: true };
 }
 
 /**
- * Admin records an already-approved leave directly for an employee. Paid
+ * Admin records an already-approved leave directly for an employee. Same
+ * eligibility gate as a self-request — an admin marking "paid leave" on a
+ * part-timer would put a day the payroll can't fund onto their sheet — and paid
  * leaves still validate against the employee's remaining balance.
  */
 export async function adminMarkLeave(input: {
@@ -190,6 +258,11 @@ export async function adminMarkLeave(input: {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   }
 
+  const workerType = await workerTypeOf(parsed.data.employeeId);
+  if (!leaveKindAllowedFor(workerType, parsed.data.kind)) {
+    return { ok: false, error: paidLeaveRefusalFor(workerType) };
+  }
+
   const days = daysInDateRange(parsed.data.startDate, parsed.data.endDate);
 
   if (parsed.data.kind === "paid") {
@@ -197,7 +270,7 @@ export async function adminMarkLeave(input: {
     if (bal.remaining < days) {
       return {
         ok: false,
-        error: `Exceeds the employee's ${bal.allowance} paid leaves for this cycle (${bal.remaining} left).`,
+        error: `Exceeds the employee's ${bal.allowance} paid leaves for ${bal.cycleLabel} (${bal.remaining} left).`,
       };
     }
   }
@@ -236,13 +309,14 @@ export async function adminMarkLeave(input: {
     },
   });
 
-  revalidatePath(PATH);
+  revalidateLeaveSurfaces();
   return { ok: true, id: inserted.id };
 }
 
 /**
- * Cancel a leave request. An employee may cancel their OWN PENDING request;
- * an admin may cancel any request in any state.
+ * Cancel a leave request. An employee may cancel their OWN PENDING request; an
+ * admin may cancel any request in any state (including walking back an approval,
+ * which releases the attendance days again on the next read).
  */
 export async function cancelLeave(input: {
   id: string;
@@ -287,6 +361,6 @@ export async function cancelLeave(input: {
     fromValue: { status: existing.status },
   });
 
-  revalidatePath(PATH);
+  revalidateLeaveSurfaces();
   return { ok: true };
 }
