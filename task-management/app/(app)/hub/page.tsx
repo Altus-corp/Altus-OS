@@ -72,10 +72,20 @@ const HUB_PASTEL: Record<WorkspaceId, { from: string; to: string; ink: string; i
   // Not rendered on the hub (MODULE_ORDER carries `admin` at position 7), but it
   // shadows that card's identity so the pair never disagrees if it is ever shown.
   accounts:     { from: "#E3EAF4", to: "#E3EAF4", ink: "#315A9B", inkSoft: "#315A9B" },
+  // Hand-holding — orange, the module's own accent (lib/module-theme).
+  "people-allocation": { from: "#FBE7D6", to: "#FBE7D6", ink: "#C2410C", inkSoft: "#C2410C" },
 };
 
+/**
+ * A card whose module has no palette must not take the whole hub down with it —
+ * MODULE_ORDER and HUB_PASTEL are two lists that have to be kept in step by
+ * hand, and one of them WILL be forgotten again. Neutral grey, card still
+ * clickable.
+ */
+const PASTEL_FALLBACK = { from: "#ECECEA", to: "#ECECEA", ink: "#5F5E59", inkSoft: "#5F5E59" };
+
 function WorkspaceCard({ m, locked, i }: { m: ModuleTheme; locked: boolean; i: number }) {
-  const p = HUB_PASTEL[m.id];
+  const p = HUB_PASTEL[m.id] ?? PASTEL_FALLBACK;
   const delay = { animationDelay: `${i * 70}ms` } as const;
 
   const shortcut = moduleShortcut(i);
