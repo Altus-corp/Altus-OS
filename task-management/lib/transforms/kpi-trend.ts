@@ -77,6 +77,28 @@ export function computeTrendSeries(
 export const MIN_PCT_BASELINE = 5;
 
 /**
+ * The largest percentage worth printing. Past this, the badge states the plain
+ * difference instead.
+ *
+ * WHY A FLOOR ON THE BASELINE WAS NOT ENOUGH. MIN_PCT_BASELINE catches the
+ * 1 → 12 case, and it is doing its job — but it never fires on the numbers
+ * this was reported for. "▲ 265%" is 20 → 73. "▲ 967%" is 6 → 64. Those
+ * baselines are 20 and 6; the arithmetic is exactly right, and the output is
+ * still useless.
+ *
+ * That is the real lesson: a ratio is only informative inside a range. Past a
+ * tripling it has stopped describing a trend and started describing an
+ * anomalous baseline — a quiet week, a bulk import, a team that was on leave —
+ * and at that point the reader wants to know that 53 more tasks arrived, not
+ * that the number tripled and a half. So the cap is on the OUTPUT, where the
+ * problem actually is, rather than on the input the guard already screens.
+ *
+ * 200 is a tripling. Below it the percentage still says something a person can
+ * act on ("▲ 127%" — it doubled); above it, the count says more.
+ */
+export const MAX_PCT_MAGNITUDE = 200;
+
+/**
  * The badge on each card: current 7-day volume vs the 7 days before it.
  *
  *   changePct = (current − previous) / previous × 100

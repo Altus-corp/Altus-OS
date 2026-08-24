@@ -187,6 +187,18 @@ export function KpiStrip({
           // 7 days vs the 7 before, as a PERCENTAGE. See formatTrendPct for
           // what this replaced and why the old figure was meaningless.
           const trend = formatTrendPct(kpi);
+          // SHARE OF TOTAL — a different measure from the trend beside it, and
+          // deliberately labelled so. The badge is period-over-period CHANGE;
+          // this is what fraction of the current workload this bucket is. They
+          // were the two things the brief noted get confused, so the card shows
+          // them as two separated figures rather than one ambiguous percentage.
+          //
+          // Only on cards that are a genuine PART of the total. Total itself is
+          // always 100% of itself, which is not information.
+          const share =
+            item.key !== "total" && kpis.total.current > 0
+              ? Math.round((kpi.current / kpis.total.current) * 100)
+              : null;
           const isOpen = expanded === item.key;
           // Type colours, badge scrim and open-ring for THIS card fill.
           const ink = statusCardInk(item.color);
@@ -299,6 +311,13 @@ export function KpiStrip({
                       {trend.arrow} {trend.text}
                     </span>
                     <span>{vsLabel}</span>
+                    {/* Shown only on DONE. Every card could carry a share, but
+                        six of them on one strip is six numbers competing with
+                        the six counts above them — and "what proportion is
+                        finished" is the one a reader actually asks. */}
+                    {item.key === "done" && share !== null && (
+                      <span className="opacity-75">· {share}% of total</span>
+                    )}
                   </span>
                 </div>
               </div>

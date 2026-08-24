@@ -3,6 +3,7 @@ import {
   computeTrendSeries,
   computeTrendWindows,
   MIN_PCT_BASELINE,
+  MAX_PCT_MAGNITUDE,
 } from "@/lib/transforms/kpi-trend";
 
 const now = new Date("2026-08-22T09:30:00Z");
@@ -96,6 +97,23 @@ describe("computeTrendWindows", () => {
   it("still suppresses at one task below the floor", () => {
     const w = computeTrendWindows(series([4, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0]));
     expect(w).toMatchObject({ previous: 4, changePct: null });
+  });
+
+  it("keeps a large-but-readable percentage under the cap", () => {
+    // 22 -> 50 is +127%: over a doubling, still a figure a reader can act on.
+    const w = computeTrendWindows(series([22, 0, 0, 0, 0, 0, 0, 50, 0, 0, 0, 0, 0, 0]));
+    expect(w).toMatchObject({ previous: 22, current: 50 });
+    expect(w.changePct).toBeCloseTo(127.3, 1);
+  });
+
+  it("still computes the raw percentage past the cap — the cap is a DISPLAY rule", () => {
+    // 6 -> 64 is a true +967%. The transform reports it; formatTrendPct is what
+    // decides not to print it (see MAX_PCT_MAGNITUDE). Keeping the maths honest
+    // here means the number is still available to anything that wants it.
+    const w = computeTrendWindows(series([6, 0, 0, 0, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0]));
+    expect(w).toMatchObject({ previous: 6, current: 64 });
+    expect(w.changePct).toBeCloseTo(966.7, 1);
+    expect(Math.abs(w.changePct!)).toBeGreaterThan(MAX_PCT_MAGNITUDE);
   });
 
   it("is flat, not null, when both windows match", () => {

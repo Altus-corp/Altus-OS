@@ -1,4 +1,5 @@
 import type { KpiWithDelta } from "@/lib/types";
+import { MAX_PCT_MAGNITUDE } from "@/lib/transforms/kpi-trend";
 
 export interface TrendBadge {
   arrow: "▲" | "▼" | "→";
@@ -59,6 +60,16 @@ export function formatTrendPct(kpi: KpiWithDelta): TrendBadge {
   }
 
   const magnitude = Math.abs(changePct);
+
+  // PAST A TRIPLING, PRINT THE COUNT. See MAX_PCT_MAGNITUDE: the baseline floor
+  // screens 1 → 12, but not 20 → 73 (+265%) or 6 → 64 (+967%) — both of which
+  // are correct arithmetic and neither of which tells the reader anything they
+  // can use. The absolute difference does.
+  if (magnitude > MAX_PCT_MAGNITUDE) {
+    const sign = delta > 0 ? "+" : delta < 0 ? "−" : "";
+    return { arrow, text: `${sign}${Math.abs(delta)}`, direction, title };
+  }
+
   // Whole numbers past 10% — "▲ 47%" reads faster than "▲ 47.4%", and the
   // decimal only earns its place while the movement is small.
   const shown = magnitude >= 10 ? Math.round(magnitude) : magnitude;
