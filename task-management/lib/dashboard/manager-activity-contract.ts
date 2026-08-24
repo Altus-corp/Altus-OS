@@ -19,6 +19,22 @@
  * callers are unaffected and there is still one definition.
  */
 
+/* The five-way created-side split is defined once, next to the flat board
+   that introduced it. Re-exported here rather than redeclared so the two
+   sections cannot drift into two shapes for the same numbers. */
+export type {
+  RelationSplit as CreatorRelationSplit,
+  WorkloadRelation,
+} from "./creator-workload-contract";
+import type { RelationSplit } from "./creator-workload-contract";
+
+/** One person's created work — the three families, each split five ways. */
+export interface CreatorSplits {
+  goals: RelationSplit;
+  tasks: RelationSplit;
+  commitments: RelationSplit;
+}
+
 /** Flat target baselines. Per Sir's spec: goals 15, tasks 25, commitments 15. */
 export const ACTIVITY_TARGETS = { goals: 15, tasks: 25, commitments: 15 } as const;
 
@@ -41,6 +57,21 @@ export interface MemberActivityRow {
   commitments: ActivitySplit;
   /** Grand total across all three families. */
   grandTotal: number;
+  /* ── The CREATED side ───────────────────────────────────────────────────
+     Everything above counts what this person RECEIVED, split by who put it
+     there. Everything below counts what they CREATED, split by who they put
+     it on. The board's columns read the second — "Self Created" and
+     "Delegated Out" are properties of an author, not of a recipient — while
+     the first stays the source for the per-cell hover previews, which fetch
+     against the received-side contract. */
+
+  /** This person's own output, per family, split five ways. */
+  created: CreatorSplits;
+  /** created.goals.total + created.tasks.total + created.commitments.total. */
+  createdTotal: number;
+  /** How many people report to THIS member. Scales their Downward target,
+   *  which the business quotes per person. */
+  directReports: number;
 }
 
 export interface ManagerActivityRow {
@@ -53,11 +84,16 @@ export interface ManagerActivityRow {
   commitments: number;
   /** goals + tasks + commitments. */
   total: number;
+  /** What the manager THEMSELVES created, per family, split five ways. The
+   *  header row is one person's line, not the roster's — the roster is what
+   *  the expanded member table is for. */
+  created: CreatorSplits;
+  createdTotal: number;
   members: MemberActivityRow[];
 }
 
 export interface ManagerActivityBoard {
-  period: "3d" | "7d" | "month" | "year" | "custom";
+  period: ActivityPeriod;
   /** Targets for THIS window — pro-rated, so they mean the same thing over
    *  three days as over a year. */
   targets: ActivityTargets;
@@ -115,6 +151,9 @@ export const ACTIVITY_PERIODS = [
   { id: "3d", label: "Last 3 Days" },
   { id: "7d", label: "Last 7 Days" },
   { id: "month", label: "This Month" },
+  // The month that ENDED, not the last 30 days: the only window a reader can
+  // compare against a closed set of books.
+  { id: "last_month", label: "Last Month" },
   { id: "year", label: "This Year" },
   // Not a fixed window: picking it opens the date-range popover, and the
   // chosen bounds travel alongside the id. Kept in the same list so the
@@ -160,6 +199,17 @@ export function activityWindow(
   const to = todayYmd;
   if (period === "month") return { from: `${todayYmd.slice(0, 7)}-01`, to };
   if (period === "year") return { from: `${todayYmd.slice(0, 4)}-01-01`, to };
+  // Last month is the ONLY preset whose window does not end today. Built by
+  // stepping to the 1st of this month and back one day, so it lands on the
+  // real last day of the previous month without a 28/30/31 table or a leap
+  // year special case.
+  if (period === "last_month") {
+    const firstOfThis = new Date(`${todayYmd.slice(0, 7)}-01T00:00:00Z`);
+    const lastOfPrev = new Date(firstOfThis);
+    lastOfPrev.setUTCDate(0);
+    const end = lastOfPrev.toISOString().slice(0, 10);
+    return { from: `${end.slice(0, 7)}-01`, to: end };
+  }
   const days = period === "3d" ? 3 : 7;
   const d = new Date(`${todayYmd}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() - (days - 1));

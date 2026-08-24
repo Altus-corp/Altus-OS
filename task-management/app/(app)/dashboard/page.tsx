@@ -3,6 +3,7 @@ import { DashboardHeader } from "@/components/layout/header";
 import { FilterBar } from "@/components/layout/filter-bar";
 import { KpiStrip } from "@/components/dashboard/kpi-strip";
 import { ManagerActivityTable } from "@/components/dashboard/exec/manager-activity-table";
+import { CreatorWorkloadTable } from "@/components/dashboard/exec/creator-workload-table";
 import { SentBackSection } from "@/components/dashboard/sent-back-section";
 import { DeliverySpreadSection } from "@/components/dashboard/delivery-spread-section";
 import { StatusTable } from "@/components/dashboard/status-table";
@@ -366,6 +367,33 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                     <WidgetBoundary label="the delegation scorecard">
                       <PageShell as="div" width="full" py={false}>
                         <ManagerActivityTable avatarById={avatarById} />
+                      </PageShell>
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* WHO IS CREATING HOW MUCH WORK.
+
+                      Deliberately directly beneath the delegation board: the
+                      two are the same question from opposite ends — that one
+                      counts what each person RECEIVED and asks who put it
+                      there, this one counts what each person ORIGINATED and
+                      asks who they put it on. Reading them apart would make
+                      each look like the whole picture.
+
+                      Flat, with no manager grouping, which is what separates it
+                      from the board above rather than duplicating it: every
+                      employee on one footing so they can be ranked against each
+                      other across reporting lines.
+
+                      Same PageShell wrapper as its neighbours — the component
+                      renders DASHBOARD_CARD_PADDED itself, but the page GUTTER
+                      (`--content-full` / `--page-gutter`) comes only from
+                      PageShell, and without it the section runs to the browser
+                      edge however well its own card is styled. */}
+                  <div id="creator-workload" className="scroll-mt-32">
+                    <WidgetBoundary label="the workload board">
+                      <PageShell as="div" width="full" py={false}>
+                        <CreatorWorkloadTable avatarById={avatarById} />
                       </PageShell>
                     </WidgetBoundary>
                   </div>

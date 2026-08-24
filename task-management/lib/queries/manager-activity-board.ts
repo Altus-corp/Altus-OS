@@ -63,6 +63,9 @@ import type {
   ManagerActivityRow,
   ManagerActivityBoard,
 } from "@/lib/dashboard/manager-activity-contract";
+// The created-side five-way split, shared with the flat workload board so the
+// two sections on the same screen cannot disagree about a number.
+import { loadCreatorSplits, emptyFamilySplits } from "./creator-splits";
 import {
   activityWindow,
   daysBefore,
@@ -235,6 +238,14 @@ export async function managerActivityBoard(
     );
   }
 
+  // The created side, for every active person in one pass. Shared loader, so
+  // the founder rule, the downline walk and the commitment-originator fallback
+  // exist once for both boards.
+  const { splits: createdBy } = await loadCreatorSplits(from, to);
+  const createdOf = (id: string) => createdBy.get(id) ?? emptyFamilySplits();
+  const createdSum = (c: ReturnType<typeof createdOf>) =>
+    c.goals.total + c.tasks.total + c.commitments.total;
+
   const rows: ManagerActivityRow[] = managers.map((m) => {
     const reports = (reportsOf.get(m.id) ?? []).sort((a, b) => a.name.localeCompare(b.name));
     const roster = [{ id: m.id, name: m.name, isSelf: true }, ...reports.map((r) => ({ ...r, isSelf: false }))];
@@ -247,6 +258,7 @@ export async function managerActivityBoard(
       for (const o of b?.goals ?? []) credit(goals, o, m.id);
       for (const o of b?.tasks ?? []) credit(tasksSplit, o, m.id);
       for (const o of b?.commitments ?? []) credit(commitments, o, m.id);
+      const created = createdOf(p.id);
       return {
         employeeId: p.id,
         employeeName: p.name,
@@ -255,6 +267,9 @@ export async function managerActivityBoard(
         tasks: tasksSplit,
         commitments,
         grandTotal: goals.total + tasksSplit.total + commitments.total,
+        created,
+        createdTotal: createdSum(created),
+        directReports: reportsOf.get(p.id)?.length ?? 0,
       };
     });
 
@@ -264,6 +279,7 @@ export async function managerActivityBoard(
     const tasksTotal = sum((x) => x.tasks.total);
     const commitments = sum((x) => x.commitments.total);
 
+    const created = createdOf(m.id);
     return {
       managerId: m.id,
       managerName: m.name,
@@ -272,6 +288,8 @@ export async function managerActivityBoard(
       tasks: tasksTotal,
       commitments,
       total: goals + tasksTotal + commitments,
+      created,
+      createdTotal: createdSum(created),
       members,
     };
   });

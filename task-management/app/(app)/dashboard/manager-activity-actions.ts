@@ -14,7 +14,7 @@ import type {
 } from "@/lib/dashboard/manager-activity-contract";
 
 /** The periods the board can be read over. Kept in sync with the dropdown. */
-const PERIODS = ["3d", "7d", "month", "year", "custom"] as const;
+const PERIODS = ["3d", "7d", "month", "last_month", "year", "custom"] as const;
 
 /** YYYY-MM-DD. Validated so a hand-edited range cannot reach the query. */
 const Ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
