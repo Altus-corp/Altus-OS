@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { ChevronDown, Loader2, Users, ArrowLeftRight } from "lucide-react";
+import { ChevronDown, ChevronUp, Loader2, Users, ArrowLeftRight } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 import { SectionSearchBox } from "@/components/dashboard/section-chrome";
@@ -76,6 +76,25 @@ import { DashboardSectionHeader } from "../section-header";
  */
 const CONTROL_CLS =
   "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50";
+
+/**
+ * THE BREAKDOWN COLUMN IS RESERVED, in both states.
+ *
+ * This is what made the collapse trigger vanish. The outer table is
+ * `min-w-full` with auto layout inside a scroll box, so its columns are sized
+ * from their content — and expanding a manager drops an eleven-column nested
+ * table into a `colSpan` cell on the row below. That cell's content is far
+ * wider than the six columns above it, the table grows to fit, and the
+ * rightmost column is pushed past the right edge of the scroll box. The header
+ * and the button were still rendered; they were simply off-screen, reachable
+ * only by scrolling sideways, which reads exactly like a missing button.
+ *
+ * A fixed width on the header AND the cell keeps the column the same size
+ * whether the row is open or shut, so the toggle stays where the reader left
+ * it. The nested table scrolls inside its own container rather than widening
+ * the one above it.
+ */
+const BREAKDOWN_COL = "w-36 min-w-[140px] text-right pr-6";
 
 /** Delegated Out is everything the person created that was not for themselves. */
 function delegatedOut(split: CreatorSplits[WorkloadFamily]): number {
@@ -339,7 +358,10 @@ function MemberBreakdown({
   }, [members, sortConfig]);
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-gray-200 bg-white">
+    // `max-w-full` is the half that matters: an overflow container inside a
+    // table cell will otherwise resolve to its content's width, which is what
+    // let the nested grid stretch the table above it.
+    <div className="max-w-full overflow-x-auto rounded-lg border border-gray-200 bg-white">
       <table className="min-w-full border-collapse">
         <thead>
           {/* Two header rows: the family spans its three sub-columns, so a
@@ -502,21 +524,28 @@ function ManagerRow({
           </span>
         </td>
 
-        <td className="px-2 py-2.5 text-center">
+        <td className={`${BREAKDOWN_COL} py-2.5`}>
+          {/* Open state gets a filled chip and a real ChevronUp, not a rotated
+              ChevronDown: at 13px a rotation is a weak signal, and this is the
+              one control a reader hunts for when a row is already expanded. */}
           <button
             type="button"
             onClick={onToggle}
             aria-expanded={open}
             aria-label={`${open ? "Hide" : "Show"} the breakdown for ${row.managerName}`}
             title={open ? "Hide breakdown" : "Show breakdown"}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-bold text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+            className={`ml-auto inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+              open
+                ? "bg-slate-100 text-slate-900"
+                : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            }`}
           >
             Breakdown
-            <ChevronDown
-              size={13}
-              strokeWidth={2.6}
-              className={`transition-transform duration-200 ${open ? "rotate-180" : ""}`}
-            />
+            {open ? (
+              <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2.6} aria-hidden />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2.6} aria-hidden />
+            )}
           </button>
         </td>
       </tr>
@@ -526,6 +555,9 @@ function ManagerRow({
           {/* One cell spanning the parent row: the nested table has its own
               column rhythm (eleven narrow numeric columns), and forcing it into
               the parent's six would squeeze both. */}
+          {/* colSpan covers every column of the row above — name, the three
+              families, Grand Total, Breakdown — so the expanded panel starts
+              and ends exactly where that row does. */}
           <td colSpan={WORKLOAD_FAMILIES.length + 3} className="bg-gray-50/60 px-3 py-3">
             <MemberBreakdown
               members={row.members}
@@ -648,13 +680,20 @@ function TransposedActivityTable({
                     aria-expanded={isOpen}
                     aria-label={`${isOpen ? "Hide" : "Show"} the breakdown for ${r.managerName}`}
                     title={isOpen ? "Hide breakdown" : "Show breakdown"}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-bold text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+                    // Same two states as the standard view's trigger: an open
+                    // row's control is filled and points UP, so the two
+                    // orientations do not teach different affordances.
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold transition-colors ${
+                      isOpen
+                        ? "bg-slate-100 text-slate-900"
+                        : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
                   >
-                    <ChevronDown
-                      size={13}
-                      strokeWidth={2.6}
-                      className={`transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
-                    />
+                    {isOpen ? (
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0" strokeWidth={2.6} aria-hidden />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={2.6} aria-hidden />
+                    )}
                   </button>
                 </td>
               );
@@ -801,7 +840,11 @@ export function ManagerActivityTable({
   // Expand all opens BOTH levels. A control that opened the managers and left
   // every member still folded would need a second click on every row to reach
   // the thing it was pressed for.
-  const allRowsOpen = rows.length > 0 && openIds.size === rows.length;
+  // `every`, not a size comparison. The open set survives filtering, so after
+  // a search `openIds.size` can equal `rows.length` while naming managers the
+  // search has hidden — the label would then read "Collapse all" over rows that
+  // are all shut.
+  const allRowsOpen = rows.length > 0 && rows.every((r) => openIds.has(r.managerId));
   const toggleAllRows = React.useCallback(() => {
     if (allRowsOpen) {
       setOpenIds(new Set());
@@ -943,7 +986,7 @@ export function ManagerActivityTable({
                       onSort={onSort}
                       className={`${HEAD_MAIN} text-center`}
                     />
-                    <th className={`${HEAD_MAIN} text-center`}>Breakdown</th>
+                    <th className={`${HEAD_MAIN} ${BREAKDOWN_COL}`}>Breakdown</th>
                   </tr>
                 </thead>
                 <tbody>
