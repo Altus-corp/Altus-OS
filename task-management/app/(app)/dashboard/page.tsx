@@ -132,13 +132,22 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           desktop; on phones it clears the rail's 56px fixed top bar (top-14).
           Solid white — it must stay opaque, or the content scrolling under it
           shows through. */}
+      {/* ONE STICKY BAND, filters and section pills together.
+      
+          They used to be two independent sticky elements, and the nav had to
+          MEASURE this one at runtime to know where to pin beneath it — a
+          ResizeObserver, a `--app-topbar-h` read and an inline `top`, all to
+          keep two things that always move together in agreement. Nesting them
+          in a single sticky container makes that arithmetic unnecessary: the
+          pills are simply the second row of the band, so they cannot drift out
+          of alignment with the first.
+      
+          The nav still measures — but now it measures THIS element, once, for
+          two things it genuinely needs a pixel value for: where a pill click
+          should land a section, and how far down the viewport the "which
+          section am I reading" detection band starts. */}
       <div
-        /* Measured by <DashboardSectionNav>, which pins directly beneath this
-           band. Its height is NOT a constant — the filter row wraps to a second
-           line when the filters do not fit — so the nav reads it at runtime
-           rather than hardcoding a `top-[64px]` that would be wrong the moment
-           a filter wraps. */
-        data-dashboard-filterbar
+        data-dashboard-stickybar
         className={`sticky sticky-below-topbar max-md:top-14 z-40 ${mobileToday ? "max-md:hidden" : ""}`}
         style={{
           background: "#ffffff",
@@ -158,6 +167,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
             subj: filters.subjects,
           }}
         />
+        {/* Second row of the same band. `DashboardSectionNav` no longer sets
+            its own `top` — it is pinned by this parent. */}
+        <DashboardSectionNav />
       </div>
 
       <main>
@@ -165,17 +177,6 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           <WelcomeHero />
         ) : (
           <>
-            {/* Chrome first: filters (above), then where to go. Hoisted above
-                the weekly-goals block so the requested order holds even for a
-                user who has goals pinned — the bar is sticky either way, but
-                this is where it STARTS, and starting below a content block
-                reads as part of that block. Carries the same `max-md:hidden`
-                rule as the desktop stack below, so the mobile Today home is
-                unaffected. */}
-            <div className={mobileToday ? "max-md:hidden" : undefined}>
-              <DashboardSectionNav />
-            </div>
-
             {/* Pinned "This week's goals" group at the top of My Day (design
                 §10) — visible on mobile Today + desktop. Display-only. */}
             {myGoals.length > 0 && (

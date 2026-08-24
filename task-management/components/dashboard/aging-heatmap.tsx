@@ -479,7 +479,13 @@ export function AgingHeatmap({
            exactly one padding rule.
            min-h gives the section a floor so it holds its presence on the
            page even with three lanes in it. */
-        className={`aging-shell relative min-h-[600px] overflow-hidden p-8 md:p-10 ${DASHBOARD_CARD}`}
+        /* TOP PADDING COMES DOWN, the sides stay. Removing the standalone
+           legend row took a band out of the top of this card, and 32-40px of
+           padding above what is now immediately the lane header left the
+           header floating. `pt-4` closes that; the horizontal and bottom
+           padding are unchanged, because they are what keeps the lanes off the
+           card edge and those did not gain any space. */
+        className={`aging-shell relative min-h-[600px] overflow-hidden px-8 pb-8 pt-4 md:px-10 md:pb-10 ${DASHBOARD_CARD}`}
       >
         {/* The red/green "heat wash" backdrop was removed — it was the other
             half of the peach tint. The heat colours still live where they carry
@@ -488,15 +494,10 @@ export function AgingHeatmap({
         <div className="relative">
           {criticalTotal > 0 && <AlertBanner count={criticalTotal} />}
 
-          {/* Clicking a pill now FILTERS the lanes rather than opening the
-              task drawer. The drawer is still one click away on any bar
-              segment, which is the more precise target anyway — a segment
-              names a person AND a bucket, where the legend only named a
-              bucket. */}
-          <Legend
-            selected={ageFilter}
-            onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
-          />
+          {/* The AGE legend used to be a full row of its own here, between the
+              banner and the lane header — a band of pills with its own padding
+              above a header that then repeated the column names. It now lives
+              INSIDE the lane header, over the bar track it describes. */}
 
           {top12.length === 0 ? (
             <p className="mt-6 font-semibold" style={{ fontSize: 17, color: "var(--color-ink-muted)" }}>
@@ -523,7 +524,10 @@ export function AgingHeatmap({
                 />
               ) : (
                 <>
-                  <LaneHeader />
+                  <LaneHeader
+                    selected={ageFilter}
+                    onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
+                  />
                   {/* space-y-4 between people. The lanes used to be table
                       rows divided by a hairline; with the bars this much
                       thicker they need air between them instead, and a rule
@@ -665,8 +669,13 @@ function Legend({
        reading as eight unrelated chips. A fixed `gap-2.5` keeps them a set;
        `overflow-x-auto` scrolls on a narrow viewport rather than wrapping to a
        second line, which would move every lane below it on resize. */
-    <div className="no-scrollbar mb-4 flex items-center gap-2.5 overflow-x-auto px-1 py-2">
-      <span className="mr-1 shrink-0 text-xs font-bold uppercase tracking-wider text-slate-500">
+    /* COMPACT AGAIN. These were h-8 px-4 pills when the legend was a row of
+       its own with a row's worth of space; inside the lane header they have to
+       sit on a 10px caption line, so they come back to a chip. Third pass on
+       the same pills — noted because the size is a function of WHERE they live,
+       not a preference, and moving them again should move the size with them. */
+    <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
+      <span className="mr-1 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
         Age:
       </span>
       {DISPLAY_BUCKETS.map((b) => {
@@ -690,10 +699,10 @@ function Legend({
                both its fill and the page behind it, and the ring outside that
                does the rest. Same recipe the KPI cards use for their open
                state, and for the same reason. */
-            className={`inline-flex h-8 shrink-0 cursor-pointer items-center justify-center rounded-xl px-3.5 text-xs font-bold tabular-nums shadow-xs transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
+            className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded px-2 py-0.5 text-[11px] font-bold tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
               isSelected
                 ? "scale-105 border border-white shadow-sm ring-2 ring-slate-900/10"
-                : "opacity-90 hover:scale-[1.02] hover:opacity-100"
+                : "opacity-90 hover:opacity-100"
             }`}
             /* Ink comes from BUCKET_COLOR, where it was chosen next to each
                fill — all eight pairings clear AA. A `text-white` rule written
@@ -712,7 +721,13 @@ function Legend({
  *  can never drift out of alignment. */
 const LANE_COLUMNS = "minmax(0, 210px) 58px 1fr 40px 18px";
 
-function LaneHeader() {
+function LaneHeader({
+  selected,
+  onToggle,
+}: {
+  selected: AgeBucketId | null;
+  onToggle: (b: AgeBucketId) => void;
+}) {
   const cap = {
     fontFamily: "var(--font-mono-display), ui-monospace, monospace",
     fontSize: 10,
@@ -720,7 +735,7 @@ function LaneHeader() {
   } as const;
   return (
     <div
-      className="grid items-center gap-3 border-b border-hairline px-3 pb-1 max-md:hidden"
+      className="mb-2 grid items-center gap-3 border-b border-hairline px-3 pb-2 pt-2 max-md:hidden"
       style={{ gridTemplateColumns: LANE_COLUMNS }}
     >
       <span className="uppercase font-bold tracking-[0.10em]" style={cap}>
@@ -729,8 +744,21 @@ function LaneHeader() {
       <span className="text-center uppercase font-bold tracking-[0.10em]" style={cap}>
         Risk
       </span>
-      <span className="uppercase font-bold tracking-[0.10em]" style={cap}>
-        Pending by age (← oldest)
+      {/* THE LEGEND LIVES IN THIS CELL, not in a row of its own and not at the
+          far right of the header.
+          
+          The header is a grid locked to LANE_COLUMNS so its captions stay over
+          the lane parts they name; a flex row across the whole width — the
+          obvious way to right-align the pills — would abandon that and let the
+          captions drift off their columns. Putting the pills at the right-hand
+          end of THIS cell keeps the grid intact and lands them directly above
+          the bar track whose colours they decode, which is where a key is
+          actually useful. */}
+      <span className="flex min-w-0 items-center justify-between gap-3">
+        <span className="shrink-0 uppercase font-bold tracking-[0.10em]" style={cap}>
+          Pending by age (← oldest)
+        </span>
+        <Legend selected={selected} onToggle={onToggle} />
       </span>
       <span className="text-right uppercase font-bold tracking-[0.10em]" style={cap}>
         Total

@@ -64,12 +64,12 @@ export function DashboardSectionNav() {
   // Where this bar pins: the app top bar plus whatever the filter bar above it
   // currently measures. Re-read whenever that height changes (filters wrapping
   // to a second row, a resize, a zoom step).
-  const [stickyTop, setStickyTop] = React.useState(FALLBACK_STICKY_TOP);
+  const [bandHeight, setBandHeight] = React.useState(FALLBACK_STICKY_TOP);
   const navRef = React.useRef<HTMLElement>(null);
 
   React.useEffect(() => {
-    const filterBar = document.querySelector<HTMLElement>("[data-dashboard-filterbar]");
-    if (!filterBar) return;
+    const band = document.querySelector<HTMLElement>("[data-dashboard-stickybar]");
+    if (!band) return;
 
     const measure = () => {
       // `--app-topbar-h` is 0 on desktop and 56px under `md`, which is exactly
@@ -79,12 +79,12 @@ export function DashboardSectionNav() {
         parseFloat(
           getComputedStyle(document.documentElement).getPropertyValue("--app-topbar-h"),
         ) || 0;
-      setStickyTop(topbar + filterBar.offsetHeight);
+      setBandHeight(topbar + band.offsetHeight);
     };
 
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(filterBar);
+    ro.observe(band);
     window.addEventListener("resize", measure);
     return () => {
       ro.disconnect();
@@ -111,16 +111,11 @@ export function DashboardSectionNav() {
   // own height. Drives BOTH the observer's detection band and the click-scroll
   // landing, so the pill that lights up is the section a click would take you
   // to. Falls back to the bar's own height alone before the measurement lands.
-  const [navHeight, setNavHeight] = React.useState(0);
-  React.useEffect(() => {
-    const el = navRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => setNavHeight(el.offsetHeight));
-    setNavHeight(el.offsetHeight);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [present]);
-  const detectionInset = stickyTop + navHeight;
+  // The band already CONTAINS this row, so its height IS the whole inset.
+  // Adding this bar's own height on top — as was needed when the two were
+  // separate sticky elements — would now double-count it and land every
+  // section a bar's height too far down the page.
+  const detectionInset = bandHeight;
 
   React.useEffect(() => {
     if (present.length === 0) return;
@@ -217,11 +212,13 @@ export function DashboardSectionNav() {
     <nav
       ref={navRef}
       aria-label="Dashboard sections"
-      // py-1.5, down from py-3. This bar is pinned, so its height is a tax the
-      // reader pays on every screen of the page below it — 12px of padding a
-      // side buys nothing once the pills themselves are only 28px tall.
-      className="sticky z-30 mb-6 w-full border-b border-slate-200/80 bg-white/90 py-1.5 shadow-xs backdrop-blur-md transition-all"
-      style={{ top: stickyTop }}
+      /* NOT `sticky`, and no `top`. This is the second ROW of the sticky band
+         in app/(app)/dashboard/page.tsx, which pins both rows together — a
+         nested sticky here would be a second positioned context solving a
+         problem the parent already solves, and it is exactly what let the two
+         rows drift apart. The band draws the background, the blur and the one
+         bottom edge; this row only spaces its pills. */
+      className="w-full py-1.5"
     >
       {/* Inner shell so the pills line up with the section titles they point
           at. The band bleeds edge to edge; its CONTENT sits on the same gutter

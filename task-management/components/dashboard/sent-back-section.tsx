@@ -212,10 +212,47 @@ function NotApprovedPanel({
     <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
       {/* LEFT — person-wise */}
       <GlassCard className="lg:col-span-5">
-        <p className="text-[10.5px] font-black uppercase tracking-[0.12em] text-ink-subtle">
-          By person · most first
-          <span className="ml-2 tabular-nums text-ink-soft">{total} total</span>
-        </p>
+        {/* The count moves to the RIGHT of its own header row, in a pill.
+        
+            It used to run inline after the label — "By person · most first  63
+            total" — where it read as a continuation of the caption rather than
+            as the section's headline figure, at 10.5px in the same muted grey
+            as the words around it. Pushed to the opposite end and given the
+            crimson pill, it becomes the thing the eye lands on, which is what
+            it is: the number every row underneath adds up to.
+        
+            The rule underneath closes the header as a band, matching what
+            DashboardSectionHeader does one level up. */}
+        <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-2">
+          <span className="text-[10.5px] font-black uppercase tracking-[0.12em] text-ink-subtle">
+            By person · most first
+          </span>
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1"
+            style={{
+              /* The BRAND red via its token, not Tailwind's red-50/200/600 —
+                 those are a different hue from #E10600 and this pill sits a few
+                 pixels from the bars below it, which are painted from the
+                 token. Two reds that close together read as a rendering fault
+                 rather than as two colours. */
+              background: "color-mix(in srgb, var(--color-altus-red) 7%, white)",
+              borderColor: "color-mix(in srgb, var(--color-altus-red) 22%, transparent)",
+            }}
+          >
+            <span
+              className="text-sm font-black tabular-nums"
+              style={{ color: "var(--color-altus-red-deep)" }}
+            >
+              {total}
+            </span>
+            <span
+              className="text-[10px] font-bold uppercase tracking-wider"
+              style={{ color: "color-mix(in srgb, var(--color-altus-red-deep) 75%, transparent)" }}
+            >
+              Total
+            </span>
+          </span>
+        </div>
         {people.length === 0 ? (
           <p className="mt-4 text-[13.5px] font-semibold text-ink-subtle">
             You have no tasks awaiting re-work.
