@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { X, Crown, User, Info, Trash2, Plus, FileText, ChevronDown } from "lucide-react";
+import { X, Crown, User, Info, Trash2, FileText, ChevronDown, Undo2, UserRoundPlus } from "lucide-react";
 import {
   HH_ACCESS_ROLES,
   HH_ACCESS_MODULES,
@@ -13,7 +13,11 @@ import {
   hhNamesFor,
 } from "@/db/enums";
 import { VoiceNoteButton } from "@/components/ui/voice-note-button";
-import { addAccessActivity, removeAccessActivity } from "@/app/(app)/people-allocation/actions";
+import {
+  addAccessActivity,
+  removeAccessActivity,
+  updateAccessActivity,
+} from "@/app/(app)/people-allocation/actions";
 import type { AccessActivity } from "@/lib/queries/people-allocation";
 
 /**
@@ -24,9 +28,16 @@ import type { AccessActivity } from "@/lib/queries/people-allocation";
  * all — the Action dropdown is built from the role, so a dropdown never lists
  * an action the server would then refuse.
  *
- * The form above composes one Access Activity row; "+ Add" stages it into the
- * table and Save writes the staged rows. Cancel drops them.
+ * The form above composes Access Activity rows — one per selected module — and
+ * SAVE is the only thing that writes them. Cancel drops them.
+ *
+ * Deleting is reversible for ten seconds: the row leaves the table at once and
+ * an Undo appears, but the server is not told until the countdown ends. Undo
+ * therefore restores the row exactly as it was, because it was never deleted.
  */
+
+/** How long a deleted entry can be taken back. */
+const UNDO_WINDOW_MS = 10_000;
 
 const ORANGE = "#ea580c";
 const ORANGE_DEEP = "#c2410c";
@@ -38,6 +49,30 @@ const inputCls =
 const labelCls = "mb-1.5 block text-[12.5px] font-bold text-ink-strong";
 
 const DESCRIPTION_MAX = 250;
+
+/**
+ * The Time column, formatted identically on the server and in the browser.
+ *
+ * The zone is PINNED. Without it the server renders in its own zone and the
+ * browser in the viewer's, React sees two different strings for the same cell,
+ * and the whole tree is thrown away and re-rendered on the client — the
+ * "Hydration failed" this table used to log on every load.
+ */
+const TIME_ZONE = "Asia/Kolkata";
+const timeFormat = new Intl.DateTimeFormat("en-IN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: true,
+  timeZone: TIME_ZONE,
+});
+// en-IN gives "am"/"pm"; the column reads AM/PM.
+const formatTime = (iso: string) => timeFormat.format(new Date(iso)).toUpperCase();
+
+/** The Admin Panel's two bulk-add buttons, in the panel's red. */
+const BULK_ADD = [
+  { section: "ps", label: "Bulk Add PS" },
+  { section: "bss", label: "Bulk Add BSS" },
+] as const;
 
 
 /** Action code → the word the Action column shows. */
@@ -92,11 +127,94 @@ interface StagedRow {
   description: string | null;
 }
 
+/** A compact select for editing one stored Access Activity cell in place. */
+function RowSelect({
+  value,
+  options,
+  ariaLabel,
+  disabled,
+  extra,
+  onChange,
+}: {
+  value: string;
+  options: readonly { code: string; label: string }[];
+  ariaLabel: string;
+  disabled: boolean;
+  /** A stored value that predates the list stays selectable, never rewritten. */
+  extra?: string;
+  onChange: (v: string) => void;
+}) {
+  const known = options.some((o) => o.code === value);
+  return (
+    <span className="relative block">
+      <select
+        className="w-full appearance-none rounded-lg border border-hairline-strong bg-surface-card px-2.5 py-1.5 pr-7 text-[13px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40 disabled:opacity-60"
+        value={value}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        {options.map((o) => (
+          <option key={o.code} value={o.code}>
+            {o.label}
+          </option>
+        ))}
+        {!known && extra && <option value={extra}>{extra}</option>}
+      </select>
+      <ChevronDown
+        size={13}
+        className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-subtle"
+      />
+    </span>
+  );
+}
+
+/**
+ * A description, typed in the row and saved when the field is left. Held
+ * locally while editing so a half-typed sentence is never written.
+ */
+function RowDescription({
+  value,
+  label,
+  disabled,
+  onCommit,
+}: {
+  value: string;
+  label: string;
+  disabled: boolean;
+  onCommit: (text: string) => void;
+}) {
+  const [draft, setDraft] = React.useState(value);
+  const [seen, setSeen] = React.useState(value);
+  if (seen !== value) {
+    setSeen(value);
+    setDraft(value);
+  }
+  return (
+    <input
+      type="text"
+      className="w-full rounded-lg border border-hairline-strong bg-surface-card px-2.5 py-1.5 text-[13px] text-ink-strong outline-none transition placeholder:text-ink-subtle focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40 disabled:opacity-60"
+      value={draft}
+      disabled={disabled}
+      placeholder="Add a description"
+      aria-label={label}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft !== value) onCommit(draft);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+      }}
+    />
+  );
+}
+
 export function AccessDialog({
   canEdit,
   activity,
   onClose,
   variant = "dialog",
+  onBulkAdd,
 }: {
   canEdit: boolean;
   activity: AccessActivity[];
@@ -107,6 +225,8 @@ export function AccessDialog({
    *            component, so the two can never drift apart.
    */
   variant?: "dialog" | "page";
+  /** Admin Panel only — what "Bulk Add PS" / "Bulk Add BSS" should do. */
+  onBulkAdd?: (section: string) => void;
 }) {
   const [role, setRole] = React.useState<string>("hr");
   /**
@@ -119,9 +239,56 @@ export function AccessDialog({
   const [personName, setPersonName] = React.useState("");
   const [action, setAction] = React.useState("add");
   const [description, setDescription] = React.useState("");
-  const [staged, setStaged] = React.useState<StagedRow[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, startTransition] = React.useTransition();
+  /** Rows whose delete is counting down. Held whole, so Undo needs no re-read. */
+  const [pendingDeletes, setPending] = React.useState<{ row: AccessActivity; at: number }[]>([]);
+  /**
+   * Ids whose countdown has finished and whose delete is now in flight. They
+   * stay hidden: the row is still in `activity` until the server confirms and
+   * the page revalidates, and letting it flash back for that round-trip made a
+   * 10-second undo look far longer than 10 seconds.
+   */
+  const [committing, setCommitting] = React.useState<Set<string>>(new Set());
+  const timers = React.useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  /**
+   * Ticks while anything is undoable, so the bar can COUNT DOWN. The window was
+   * always 10s; with no number on screen there was no way to see that, and a
+   * wait you cannot measure always feels longer than it is.
+   */
+  const [now, setNow] = React.useState(0);
+  React.useEffect(() => {
+    if (pendingDeletes.length === 0) return;
+    // Read the clock in a CALLBACK, never in render — render must stay pure,
+    // and a setState in the effect body would cascade a render on every mount.
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [pendingDeletes.length]);
+
+  /**
+   * Whole seconds left on a row's undo window. Clamped to the window at both
+   * ends so the first paint — before the effect has read the clock — shows a
+   * full 10 rather than a number derived from an unset `now`.
+   */
+  const secondsLeft = (at: number) =>
+    Math.min(UNDO_WINDOW_MS / 1000, Math.max(0, Math.ceil((UNDO_WINDOW_MS - (now - at)) / 1000)));
+  const pendingIds = new Set([...pendingDeletes.map((p) => p.row.id), ...committing]);
+
+  /**
+   * Leaving with a countdown still running COMMITS it: the user pressed Delete
+   * and did not take it back, so the deletion must not be lost to a navigation.
+   */
+  React.useEffect(() => {
+    const running = timers.current;
+    return () => {
+      running.forEach((timer, id) => {
+        clearTimeout(timer);
+        // Not undone, so it stands: finish the deletion rather than lose it.
+        void removeAccessActivity(id);
+      });
+      running.clear();
+    };
+  }, []);
 
   const current = hhAccessRole(role);
   // Section is its own question — the module never rewrites it.
@@ -132,7 +299,14 @@ export function AccessDialog({
   // roster of their own, so they fall back to the employee list.
   const nameOptions = hhNamesFor(section === "interns" ? "intern" : "employee").map((n) => ({ code: n, label: n }));
 
+  /**
+   * MODAL ONLY. An overlay freezes the page behind it and answers Escape; a
+   * PAGE must do neither — the scroll lock left the Admin Panel unscrollable,
+   * with Save stranded below the fold, and Escape would have navigated away
+   * mid-entry.
+   */
   React.useEffect(() => {
+    if (variant === "page") return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -143,7 +317,7 @@ export function AccessDialog({
       window.removeEventListener("keydown", onKey);
       document.body.style.overflow = prev;
     };
-  }, [onClose]);
+  }, [onClose, variant]);
 
   function pickRole(next: string) {
     setRole(next);
@@ -167,7 +341,7 @@ export function AccessDialog({
   function draftRows(): StagedRow[] {
     if (!complete) return [];
     return modules.map((code, i) => ({
-      key: `${personName}-${action}-${code}-${staged.length + i}`,
+      key: `${personName}-${action}-${code}-${i}`,
       role,
       module: code,
       section,
@@ -177,20 +351,10 @@ export function AccessDialog({
     }));
   }
 
-  function stage() {
-    const rows = draftRows();
-    if (rows.length === 0) return;
-    setError(null);
-    setStaged((s) => [...rows, ...s]);
-    setPersonName("");
-    setDescription("");
-  }
-
   function save() {
-    // Save writes what is on screen: the rows already staged AND the row the
-    // form is currently describing. Requiring "+ Add" first meant a filled form
-    // and a press of Save threw the entry away.
-    const rows = [...draftRows(), ...staged];
+    // Save is the ONLY writer: it stores exactly what the form describes, one
+    // row per selected module. There is no staging step to forget to press.
+    const rows = draftRows();
     if (rows.length === 0) {
       setError("Fill in the fields above, then Save.");
       return;
@@ -209,25 +373,82 @@ export function AccessDialog({
         })),
       );
       if (res.ok) {
-        setStaged([]);
-        onClose();
+        // Clear the form too: these rows are stored now, and leaving the fields
+        // filled invites a second, accidental Save of the same grant.
+        setPersonName("");
+        setDescription("");
+        // As a MODAL, saving is the end of the errand, so it closes. As the
+        // Admin Panel's own page there is nowhere to close to — staying put is
+        // what lets the new row be seen arriving in Access Activity below.
+        if (variant !== "page") onClose();
       } else setError(res.error);
     });
   }
 
-  function removeStored(id: string) {
+  /**
+   * Delete with a ten-second grace period.
+   *
+   * The row disappears immediately but the SERVER IS NOT TOLD until the
+   * countdown ends, so Undo restores the entry to exactly its previous state —
+   * same id, same timestamp — because nothing was deleted. Committing first and
+   * re-creating on Undo would hand back a different row wearing the same name.
+   */
+  function removeStored(row: AccessActivity) {
+    setError(null);
+    // Seed the clock from the same reading the window is measured from, so the
+    // bar opens at a full 10s rather than waiting for the interval's first tick.
+    // This is a CLICK HANDLER, not render — a timed undo has to read the clock
+    // somewhere, and this is the moment it starts from.
+    // eslint-disable-next-line react-hooks/purity
+    const at = Date.now();
+    setNow(at);
+    setPending((list) => [...list.filter((p) => p.row.id !== row.id), { row, at }]);
+    const timer = setTimeout(() => {
+      timers.current.delete(row.id);
+      // Out of the undo list and into the in-flight set in the same beat, so
+      // the row never comes back on screen between the two.
+      setCommitting((c) => new Set(c).add(row.id));
+      setPending((list) => list.filter((p) => p.row.id !== row.id));
+      void commitDelete(row.id);
+    }, UNDO_WINDOW_MS);
+    timers.current.set(row.id, timer);
+  }
+
+  async function commitDelete(id: string) {
+    const res = await removeAccessActivity(id);
+    if (!res.ok) {
+      setError(res.error);
+      // It is still there, so stop hiding it — pretending otherwise would show
+      // a row as gone that the next reload brings back.
+      setCommitting((c) => {
+        const next = new Set(c);
+        next.delete(id);
+        return next;
+      });
+    }
+    // On success the row leaves `activity` at the next revalidate; it stays in
+    // `committing` until then, which is exactly what keeps it off screen.
+  }
+
+  /** Change one stored row in place — a dropdown, or its description. */
+  function editRow(id: string, patch: Parameters<typeof updateAccessActivity>[1]) {
     setError(null);
     startTransition(async () => {
-      const res = await removeAccessActivity(id);
+      const res = await updateAccessActivity(id, patch);
       if (!res.ok) setError(res.error);
     });
   }
 
-  // Staged rows sit above the stored ones, newest first in both.
-  const rows = [
-    ...staged.map((r) => ({ ...r, id: null as string | null, occurredAt: null as string | null })),
-    ...activity.map((r) => ({ ...r, key: r.id, id: r.id as string | null, occurredAt: r.occurredAt as string | null })),
-  ];
+  function undoDelete(id: string) {
+    const timer = timers.current.get(id);
+    if (timer) clearTimeout(timer);
+    timers.current.delete(id);
+    setPending((list) => list.filter((p) => p.row.id !== id));
+  }
+
+  // Stored rows only, minus any whose delete is counting down — they are gone
+  // from the table the instant Delete is pressed, and come back on Undo.
+  const rows = activity.filter((r) => !pendingIds.has(r.id)).map((r) => ({ ...r, key: r.id }));
 
   const onPage = variant === "page";
 
@@ -433,19 +654,53 @@ export function AccessDialog({
           <h3 className="text-[16px] font-extrabold" style={{ color: ORANGE }}>
             Access Activity
           </h3>
-          <button
-            type="button"
-            onClick={stage}
-            disabled={!complete || !canEdit}
-            className="wg-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13.5px] font-bold disabled:opacity-50"
+          {/* Right-aligned so they land over the table's last column, Manage. */}
+          {onPage && (
+            <div className="flex flex-wrap items-center gap-3">
+              {BULK_ADD.map((b) => (
+                <button
+                  key={b.section}
+                  type="button"
+                  onClick={() => onBulkAdd?.(b.section)}
+                  className="wg-btn inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px] font-bold text-white"
+                  style={{ background: RED }}
+                >
+                  <UserRoundPlus size={17} strokeWidth={2.4} />
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* One line per pending delete, each with its own ten-second Undo. The
+            row is already out of the table; this is the only way back. */}
+        {pendingDeletes.map((p) => (
+          <div
+            key={p.row.id}
+            role="status"
+            className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5"
             style={{
-              color: ORANGE_DEEP,
-              boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 45%, transparent)`,
+              background: `color-mix(in srgb, ${ORANGE} 7%, transparent)`,
+              boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 28%, transparent)`,
             }}
           >
-            <Plus size={15} strokeWidth={2.8} /> Add
-          </button>
-        </div>
+            <span className="text-[13px] font-bold" style={{ color: ORANGE_DEEP }}>
+              Deleted “{p.row.personName}”. Undoable for {secondsLeft(p.at)}s.
+            </span>
+            <button
+              type="button"
+              onClick={() => undoDelete(p.row.id)}
+              className="wg-btn inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[13px] font-bold"
+              style={{
+                color: ORANGE_DEEP,
+                boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 45%, transparent)`,
+              }}
+            >
+              <Undo2 size={14} strokeWidth={2.6} /> Undo
+            </button>
+          </div>
+        ))}
 
         <div className="overflow-x-auto rounded-xl" style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}>
           <table className="w-full border-collapse text-[13.5px]">
@@ -454,17 +709,19 @@ export function AccessDialog({
                 className="text-left text-[11px] font-bold uppercase tracking-[0.06em] text-ink-subtle"
                 style={{ background: "color-mix(in srgb, var(--color-ink-strong) 3%, transparent)" }}
               >
-                <th className="px-4 py-3">Name</th>
-                <th className="px-4 py-3">Section</th>
-                <th className="w-[120px] px-4 py-3">Action</th>
-                <th className="w-[120px] px-4 py-3">Time</th>
-                <th className="w-[110px] px-4 py-3">Manage</th>
+                <th className="w-[170px] px-4 py-3">Module</th>
+                <th className="w-[170px] px-4 py-3">Name</th>
+                <th className="w-[150px] px-4 py-3">Section</th>
+                <th className="w-[130px] px-4 py-3">Action</th>
+                <th className="px-4 py-3">Description</th>
+                <th className="w-[110px] px-4 py-3">Time</th>
+                <th className="w-[100px] px-4 py-3">Manage</th>
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 ? (
                 <tr className="border-t border-hairline">
-                  <td colSpan={5} className="px-4 py-8 text-center text-[13px] text-ink-subtle">
+                  <td colSpan={7} className="px-4 py-8 text-center text-[13px] text-ink-subtle">
                     No access activity yet.
                   </td>
                 </tr>
@@ -474,36 +731,64 @@ export function AccessDialog({
                   const sectionLabel = hhAccessSectionLabel(r.section);
                   return (
                     <tr key={r.key} className="border-t border-hairline">
-                      {/* The name alone — the Action column already says what happened. */}
+                      {/* Every stored row is EDITABLE in place: the same lists
+                          the form offers, so a mistake is corrected where it is
+                          seen rather than deleted and re-entered. */}
                       <td className="px-4 py-3">
-                        <span className="flex items-center gap-2.5">
-                          <span
-                            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
-                            style={{ background: "color-mix(in srgb, #2563eb 8%, transparent)", color: "#2563eb" }}
-                          >
-                            <FileText size={14} strokeWidth={2.4} />
-                          </span>
-                          <span className="font-bold text-ink-strong">{r.personName}</span>
-                        </span>
-                      </td>
-                      <td className="px-4 py-3 text-ink-soft">
-                        {sectionLabel === "App Development (Interns)" ? "Interns" : sectionLabel}
+                        <RowSelect
+                          value={r.module}
+                          disabled={!canEdit || pending}
+                          ariaLabel={`Module for ${r.personName}`}
+                          options={HH_ACCESS_MODULES.map((m) => ({ code: m.code, label: m.label }))}
+                          onChange={(v) => editRow(r.id, { module: v })}
+                        />
                       </td>
                       <td className="px-4 py-3">
-                        <span
-                          className="inline-flex rounded-lg px-2.5 py-1 text-[12px] font-bold"
-                          style={{ background: pill.bg, color: pill.fg }}
-                        >
-                          {pill.label}
-                        </span>
+                        <RowSelect
+                          value={r.personName}
+                          disabled={!canEdit || pending}
+                          ariaLabel={`Person for row ${r.key}`}
+                          options={hhNamesFor(r.section === "interns" ? "intern" : "employee").map((n) => ({
+                            code: n,
+                            label: n,
+                          }))}
+                          extra={r.personName}
+                          onChange={(v) => editRow(r.id, { personName: v })}
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        <RowSelect
+                          value={r.section}
+                          disabled={!canEdit || pending}
+                          ariaLabel={`Section for ${r.personName}`}
+                          options={HH_ACCESS_SECTIONS.map((x) => ({
+                            code: x.code,
+                            label: x.code === "interns" ? "Interns" : x.label,
+                          }))}
+                          onChange={(v) => editRow(r.id, { section: v })}
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        <RowSelect
+                          value={r.action}
+                          disabled={!canEdit || pending}
+                          ariaLabel={`Action for ${r.personName}`}
+                          options={hhActionsFor(r.role).map((a) => ({ code: a.code, label: a.label }))}
+                          extra={r.action}
+                          onChange={(v) => editRow(r.id, { action: v })}
+                        />
+                      </td>
+                      {/* Description is typed, and saved when the field is left. */}
+                      <td className="px-4 py-3">
+                        <RowDescription
+                          value={r.description ?? ""}
+                          disabled={!canEdit || pending}
+                          label={`Description for ${r.personName}`}
+                          onCommit={(text) => editRow(r.id, { description: text })}
+                        />
                       </td>
                       <td className="px-4 py-3 tabular-nums text-ink-soft">
-                        {r.occurredAt
-                          ? new Date(r.occurredAt)
-                              .toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true })
-                              // en-IN gives "am"/"pm"; the column reads AM/PM.
-                              .toUpperCase()
-                          : "—"}
+                        {r.occurredAt ? formatTime(r.occurredAt) : "—"}
                       </td>
                       {/* Delete is the only thing this column does. */}
                       <td className="px-4 py-3">
@@ -512,7 +797,7 @@ export function AccessDialog({
                           aria-label={`Delete ${r.personName}`}
                           disabled={!canEdit || pending}
                           onClick={() =>
-                            r.id ? removeStored(r.id) : setStaged((s) => s.filter((x) => x.key !== r.key))
+                            removeStored(r)
                           }
                           className="rounded-lg p-2 transition-colors hover:bg-black/5 disabled:opacity-40"
                           style={{

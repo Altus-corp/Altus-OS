@@ -1,9 +1,11 @@
 import { requireUser } from "@/lib/auth/current";
 import { PageShell } from "@/components/layout/page-shell";
+import { formatHoursMinutes } from "@/lib/format";
 import { listAllParticipants, listHhCalls } from "@/lib/queries/people-allocation";
-import { canDeleteParticipant } from "@/lib/hh/access";
+import { canDeleteParticipant, canEditParticipant } from "@/lib/hh/access";
 import { withRetry } from "@/lib/db/with-timeout";
 import { ParticipantsTable } from "@/components/people-allocation/participants-table";
+import { HidePageScrollbar } from "@/components/people-allocation/hide-page-scrollbar";
 import { AllocationHero } from "../hero";
 
 /**
@@ -40,13 +42,16 @@ export default async function AllParticipantsPage() {
     { label: "Total Interns", value: participants.filter((p) => p.ownerKind === "intern").length },
     { label: "Total Employees", value: participants.filter((p) => p.ownerKind !== "intern").length },
     { label: "Active Participants", value: live.length, accent: true },
-    { label: "Total Hours", value: Math.round((minutes / 60) * 10) / 10 },
+    // HH:MM across the dashboard, matching the Hand-holding band.
+    { label: "Total Hours", value: formatHoursMinutes(minutes) },
     // Distinct products actually assigned — an unset one is not a product.
     { label: "Total Product", value: new Set(participants.map((p) => p.section).filter(Boolean)).size },
   ];
 
   return (
     <PageShell width="wide">
+      {/* No scrollbar on this page — it scrolls by touchpad, wheel and keys. */}
+      <HidePageScrollbar />
       <AllocationHero title="All Participants" blurb="Every participant across the module, PS and BSS included." />
 
       <section
@@ -77,7 +82,11 @@ export default async function AllParticipantsPage() {
         ))}
       </section>
 
-      <ParticipantsTable participants={participants} canDelete={canDeleteParticipant(me)} />
+      <ParticipantsTable
+        participants={participants}
+        canEdit={canEditParticipant(me)}
+        canDelete={canDeleteParticipant(me)}
+      />
     </PageShell>
   );
 }

@@ -12,7 +12,7 @@ import {
 } from "@/db/enums";
 import { EntryForm, type EntryDraft } from "@/components/people-allocation/entry-form";
 
-import { formatDMonY } from "@/lib/format";
+import { formatDMonY, formatHoursMinutes } from "@/lib/format";
 import {
   addEntry,
   removeEntry,
@@ -41,6 +41,7 @@ const inputCls =
 
 /** One wording, wherever a delete is confirmed on this page. */
 const DELETE_CONFIRM = "Are you sure you want to delete? This cannot be undone.";
+const DELETE_PERMISSION_NOTICE = "Only Manan and Ruchita can delete a participant.";
 
 /** PS and BSS are participants; Retainer and Ecosystem are clients. */
 const PARTICIPANT_SECTIONS: readonly string[] = ["ps", "bss"];
@@ -59,6 +60,7 @@ export function AllocationScreen({
   ambassadorCalls,
   canAdd,
   canEdit,
+  canDeleteEntry,
   accessActivity,
 }: {
   people: HhPerson[];
@@ -72,6 +74,8 @@ export function AllocationScreen({
   canAdd: boolean;
   /** Admin — may delete a person, and with them their entries and calls. */
   canEdit: boolean;
+  /** Manan and Ruchita only — may remove a participant row from a section. */
+  canDeleteEntry: boolean;
   /** The Access / Permissions log. */
   accessActivity: AccessActivity[];
 }) {
@@ -395,6 +399,7 @@ export function AllocationScreen({
             {sections.map((c) => (
               <SectionCard
                 key={c.code}
+                canDeleteEntry={canDeleteEntry}
                 section={c.code}
                 title={c.full}
                 rows={mine.filter((e) => e.section === c.code)}
@@ -522,8 +527,9 @@ function Dashboard({
   const participants = live.filter((e) => PARTICIPANT_SECTIONS.includes(e.section ?? "")).length;
   const clients = live.length - participants;
   const minutes = liveCalls.reduce((sum, c) => sum + (c.durationMin ?? 0), 0);
-  // One decimal: weekly totals rarely land on a whole hour.
-  const hours = Math.round((minutes / 60) * 10) / 10;
+  // HH:MM, not a decimal: these are clock times, and "03:30" needs no
+  // arithmetic to read the way "3.5" does.
+  const hours = formatHoursMinutes(minutes);
 
   const tiles = [
     { label: "Participants", value: participants },
@@ -580,10 +586,13 @@ function SectionCard({
   rows,
   calls,
   run,
+  canDeleteEntry,
   onError,
   onAdd,
   onHover,
 }: {
+  /** Manan and Ruchita only — the row bin is hidden for everyone else. */
+  canDeleteEntry: boolean;
   section: string;
   title: string;
   rows: HhEntry[];
@@ -714,14 +723,28 @@ function SectionCard({
                         >
                           {r.onHold ? <PlayCircle size={15} /> : <PauseCircle size={15} />}
                         </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${r.name}`}
-                          onClick={() => confirmDelete(r)}
-                          className="rounded-lg p-1.5 text-ink-subtle transition-colors hover:bg-black/5 hover:text-ink-strong"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        {/* Manan and Ruchita only — the row carries its weekly
+                            calls with it. Shown DISABLED rather than hidden for
+                            everyone else: a missing bin reads as a bug, a greyed
+                            one says the control exists and is not yours. */}
+                        {canDeleteEntry ? (
+                          <button
+                            type="button"
+                            aria-label={`Remove ${r.name}`}
+                            onClick={() => confirmDelete(r)}
+                            className="rounded-lg p-1.5 text-ink-subtle transition-colors hover:bg-black/5 hover:text-ink-strong"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        ) : (
+                          <span
+                            aria-disabled
+                            title={DELETE_PERMISSION_NOTICE}
+                            className="cursor-not-allowed rounded-lg p-1.5 text-ink-subtle opacity-40"
+                          >
+                            <Trash2 size={14} />
+                          </span>
+                        )}
                       </div>
                     </td>
                   </tr>

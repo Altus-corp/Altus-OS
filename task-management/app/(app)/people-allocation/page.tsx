@@ -8,7 +8,7 @@ import {
   listAmbassadorCalls,
   listAccessActivity,
 } from "@/lib/queries/people-allocation";
-import { canAddPerson, canEditPerson } from "@/lib/hh/access";
+import { canAddPerson, canEditPerson, canDeleteSectionEntry } from "@/lib/hh/access";
 import { AllocationScreen } from "@/components/people-allocation/allocation-screen";
 import { AllocationHero } from "./hero";
 import { sweepExpiredEntries } from "./actions";
@@ -62,6 +62,7 @@ export default async function HandHoldingPage() {
         ambassadorCalls={ambassadorCalls.filter((c) => liveAmbassadorIds.has(c.entryId))}
         canAdd={canAdd}
         canEdit={canEditPerson(me)}
+        canDeleteEntry={canDeleteSectionEntry(me)}
         accessActivity={accessActivity}
       />
     </PageShell>

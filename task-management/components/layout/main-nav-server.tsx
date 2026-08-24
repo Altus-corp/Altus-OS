@@ -5,7 +5,7 @@ import { goalsCanvasOn } from "@/lib/goals/flag";
 import { goalsSpace } from "@/lib/goals/space";
 import { directReportIds } from "@/lib/productivity/access";
 import { ACTIVE_WORKSPACE_COOKIE, isWorkspaceId } from "@/lib/workspaces";
-import { canAddPerson } from "@/lib/hh/access";
+import { canAccessAdminPanel } from "@/lib/hh/access";
 import { MainNav } from "./main-nav";
 
 export async function MainNavServer({ variant }: { variant?: "drawer" } = {}) {
@@ -36,11 +36,11 @@ export async function MainNavServer({ variant }: { variant?: "drawer" } = {}) {
   // module's Team Performance entry, which §19 keeps away from employees.
   const isManager = me ? (await directReportIds(me.id).catch(() => [])).length > 0 : false;
 
-  // Hand-holding's Access Panel is HR / admin / roster-owner only, and that rule
-  // reads the HR tables — so it is resolved here, like isManager, rather than
-  // guessed at in the client nav. The page enforces it again server-side; this
+  // Hand-holding's Admin Panel is Manan Vasa and the Accountant only, and that
+  // rule reads the departments tables — so it is resolved here, like isManager,
+  // rather than guessed at in the client nav. The page enforces it again server-side; this
   // only decides whether the rail entry is worth showing.
-  const canSeeHhAccess = me ? await canAddPerson(me).catch(() => false) : false;
+  const canSeeHhAccess = me ? await canAccessAdminPanel(me).catch(() => false) : false;
 
   return (
     <MainNav

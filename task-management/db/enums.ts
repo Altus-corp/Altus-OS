@@ -1022,6 +1022,41 @@ export const HH_INTERN_NAMES: readonly string[] = [
 export const hhNamesFor = (kind: string): readonly string[] =>
   kind === "intern" ? HH_INTERN_NAMES : HH_EMPLOYEE_NAMES;
 
+/**
+ * The Module column on ALL PARTICIPANTS.
+ *
+ * A superset of ALLOCATION_CATEGORIES: the four products a person's sections
+ * are built from, plus Tool and Follow Up, which are kinds of work a
+ * participant can sit under but are not sections anyone is allocated to. Kept
+ * as its own list precisely so adding one here cannot add a section card to the
+ * Hand-holding tabs.
+ */
+export const HH_PARTICIPANT_MODULES = [
+  { code: "ps", label: "PS" },
+  { code: "bss", label: "BSS" },
+  { code: "retainer", label: "Retainer" },
+  { code: "ecosystem", label: "Eco System" },
+  { code: "tool", label: "Tool" },
+  { code: "follow_up", label: "Follow Up" },
+] as const;
+
+export const HH_PARTICIPANT_MODULE_CODES: readonly string[] = HH_PARTICIPANT_MODULES.map((m) => m.code);
+
+/** "None" while nothing is chosen — a guess here would be a lie. */
+export const hhParticipantModuleLabel = (code: string | null | undefined) =>
+  code ? (HH_PARTICIPANT_MODULES.find((m) => m.code === code)?.label ?? code) : "None";
+
+/**
+ * The Call column on ALL PARTICIPANTS — which of the week's calls a row is,
+ * numbered 1–4. Not HH_CALL_TYPES: that names a KIND of call (HH, Tool,
+ * Check-in), and this column answers "which one", not "what sort".
+ */
+export const HH_PARTICIPANT_CALLS = ["1", "2", "3", "4"] as const;
+export const HH_PARTICIPANT_CALL_CODES: readonly string[] = HH_PARTICIPANT_CALLS;
+
+/** Every name the Participant Name picker offers: both rosters, one list. */
+export const HH_ALL_PERSON_NAMES: readonly string[] = [...HH_EMPLOYEE_NAMES, ...HH_INTERN_NAMES];
+
 /** Batch No. applies to these products only. */
 export const HH_BATCHED_SECTIONS: readonly string[] = ["ps", "bss"];
 
@@ -1043,7 +1078,7 @@ export const HH_ACCESS_ROLES = [
   {
     code: "admin",
     label: "Admin",
-    actions: ["add", "edit", "delete", "view"] as readonly string[],
+    actions: ["add", "edit", "delete"] as readonly string[],
     note: "Give option to delete an employee - Admin and Ruchita can edit or delete a person.",
     summary: [
       "Admin and Ruchita can edit or delete.",
@@ -1053,7 +1088,7 @@ export const HH_ACCESS_ROLES = [
   {
     code: "hr",
     label: "HR",
-    actions: ["add", "view"] as readonly string[],
+    actions: ["add"] as readonly string[],
     note: "HR has permission to add employees / interns. Edit and delete stay with Admin and Ruchita.",
     summary: [
       "Only Admin and Ruchita can edit or delete.",
@@ -1063,7 +1098,7 @@ export const HH_ACCESS_ROLES = [
   {
     code: "ruchita",
     label: "Ruchita",
-    actions: ["add", "edit", "delete", "view"] as readonly string[],
+    actions: ["add", "edit", "delete"] as readonly string[],
     note: "Ruchita has permission to add, edit and delete employees / interns.",
     summary: [
       "Admin and Ruchita can edit or delete.",
@@ -1087,11 +1122,18 @@ export const HH_ACCESS_MODULES = [
 ] as const;
 
 /** Every action the summary table has a column for, in column order. */
+/**
+ * The actions the Access dialog can log. "view" is deliberately ABSENT: looking
+ * at a page is not an action anyone performs on a person, and offering it made
+ * the log fill with "Viewed" rows that recorded nothing.
+ *
+ * Rows already stored as "view" still render — see ACTION_PAST in the dialog —
+ * they simply cannot be created any more.
+ */
 export const HH_ACCESS_ACTIONS = [
   { code: "add", label: "Add" },
   { code: "edit", label: "Edit" },
   { code: "delete", label: "Delete" },
-  { code: "view", label: "View" },
 ] as const;
 
 export const hhAccessRole = (code: string) => HH_ACCESS_ROLES.find((r) => r.code === code) ?? HH_ACCESS_ROLES[0];

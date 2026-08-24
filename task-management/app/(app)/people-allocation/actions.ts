@@ -12,11 +12,20 @@ import {
   hhAccessActivity,
 } from "@/db/schema";
 import { and, lt, eq as eqOp } from "drizzle-orm";
-import { canAddPerson, canEditPerson, canDeleteParticipant } from "@/lib/hh/access";
+import {
+  canAddPerson,
+  canEditPerson,
+  canDeleteParticipant,
+  canEditParticipant,
+  canDeleteSectionEntry,
+} from "@/lib/hh/access";
 import { requireUser } from "@/lib/auth/current";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import {
   ALLOCATION_CATEGORIES,
+  HH_PARTICIPANT_MODULE_CODES,
+  HH_PARTICIPANT_CALL_CODES,
+  HH_CALL_TYPES,
   HH_BATCHED_SECTIONS,
   HH_DAYS,
   hhAccessRole,
@@ -208,8 +217,14 @@ export async function sweepExpiredEntries(): Promise<Result<{ removed: number }>
 }
 
 export async function removeEntry(id: string): Promise<Result> {
-  const limited = await guard();
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id);
   if (limited) return limited;
+  // PS, BSS and the rest: Manan and Ruchita only. Enforced HERE, not merely
+  // hidden — the row takes its weekly calls with it when it goes.
+  if (!canDeleteSectionEntry(me)) {
+    return { ok: false, error: "Only Manan and Ruchita can delete a participant" };
+  }
   try {
     await db.delete(paEntries).where(eq(paEntries.id, id));
     revalidatePath("/people-allocation");
@@ -429,6 +444,58 @@ export async function addAccessActivity(
 }
 
 /** The Manage column's only action. */
+/**
+ * Edit one stored Access Activity row in place — its module, section, person,
+ * action or description.
+ *
+ * Every field is OPTIONAL and only what is passed is written, so the caller can
+ * change a single dropdown without resending the row. Values are validated
+ * against the same lists the form offers, since this action is reachable
+ * without the form.
+ */
+export async function updateAccessActivity(
+  id: string,
+  patch: { module?: string; section?: string; personName?: string; action?: string; description?: string | null },
+): Promise<Result> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id);
+  if (limited) return limited;
+  if (!canEditPerson(me)) return { ok: false, error: "Only Admin or Ruchita can change access" };
+
+  const values: Record<string, unknown> = {};
+  if (patch.module !== undefined) {
+    if (!HH_ACCESS_MODULES.some((m) => m.code === patch.module)) return { ok: false, error: "Unknown module" };
+    values.module = patch.module;
+  }
+  if (patch.section !== undefined) {
+    if (!HH_ACCESS_SECTIONS.some((x) => x.code === patch.section)) return { ok: false, error: "Unknown section" };
+    values.section = patch.section;
+  }
+  if (patch.personName !== undefined) {
+    const name = patch.personName.trim();
+    if (!name) return { ok: false, error: "Pick a person" };
+    values.personName = name;
+  }
+  if (patch.action !== undefined) {
+    if (!patch.action.trim()) return { ok: false, error: "Pick an action" };
+    values.action = patch.action;
+  }
+  if (patch.description !== undefined) {
+    const text = (patch.description ?? "").trim();
+    values.description = text || null;
+  }
+  if (Object.keys(values).length === 0) return { ok: true };
+
+  try {
+    await db.update(hhAccessActivity).set(values).where(eq(hhAccessActivity.id, id));
+    revalidatePath("/people-allocation/access");
+    revalidatePath("/people-allocation");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
 export async function removeAccessActivity(id: string): Promise<Result> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id);
@@ -444,12 +511,87 @@ export async function removeAccessActivity(id: string): Promise<Result> {
 }
 
 /**
+ * Bulk Add — put every selected person under one product in a single pass.
+ *
+ * Gated by canAddPerson, so HR qualifies: this is an ADD, and HR adds. It
+ * grants nothing else — editing and deleting stay behind canEditPerson.
+ *
+ * Reuses a person's existing UNASSIGNED participant row rather than making a
+ * second one. Someone already listed with no product is the same participant,
+ * so bulk-adding them to PS should fill that row in, not leave a duplicate
+ * sitting alongside it. Anyone already on the product is left alone, which
+ * makes the whole thing safe to run twice.
+ */
+export async function bulkAddParticipants(input: {
+  section: string;
+  people: { name: string; kind: string }[];
+}): Promise<Result<{ added: number; assigned: number; skipped: number }>> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id);
+  if (limited) return limited;
+  if (!(await canAddPerson(me))) {
+    return { ok: false, error: "Only Admin, HR or Ruchita can add participants" };
+  }
+  if (!SECTIONS.includes(input.section)) return { ok: false, error: "Unknown product" };
+  if (!input.people.length) return { ok: false, error: "Select at least one person" };
+
+  let added = 0;
+  let assigned = 0;
+  let skipped = 0;
+
+  try {
+    for (const p of input.people) {
+      const name = (p.name ?? "").trim();
+      if (!name) continue;
+      const kind = p.kind === "intern" ? "intern" : "employee";
+
+      // Same roster resolution addEntry uses: reuse the row, add it if new.
+      let personId: string;
+      const [person] = await db
+        .select()
+        .from(paPeople)
+        .where(and(eqOp(paPeople.name, name), eqOp(paPeople.kind, kind)))
+        .limit(1);
+      if (person) personId = person.id;
+      else {
+        const [created] = await db.insert(paPeople).values({ name, kind }).returning({ id: paPeople.id });
+        personId = created!.id;
+      }
+
+      const rows = await db.select().from(paEntries).where(eqOp(paEntries.personId, personId));
+      if (rows.some((r) => r.section === input.section)) {
+        skipped++;
+        continue;
+      }
+      const spare = rows.find((r) => r.section === null);
+      if (spare) {
+        await db
+          .update(paEntries)
+          .set({ section: input.section, updatedAt: new Date() })
+          .where(eqOp(paEntries.id, spare.id));
+        assigned++;
+      } else {
+        await db.insert(paEntries).values({ personId, section: input.section, name });
+        added++;
+      }
+    }
+
+    revalidatePath("/people-allocation");
+    revalidatePath("/people-allocation/participants");
+    revalidatePath("/people-allocation/access");
+    return { ok: true, added, assigned, skipped };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
  * Set the weekday a participant sits on, from the All Participants list.
  * Editing the day is ordinary working use, so it is not gated the way deleting
  * is — only the value is checked.
  */
 export async function setParticipantDay(id: string, day: string): Promise<Result> {
-  const limited = await guard();
+  const limited = await guardParticipantEdit();
   if (limited) return limited;
   if (day && !HH_DAYS.some((d) => d.code === day)) return { ok: false, error: "Pick a day" };
   try {
@@ -465,17 +607,111 @@ export async function setParticipantDay(id: string, day: string): Promise<Result
 }
 
 /**
- * Set the Product a participant sits under, from the All Participants list.
+ * Set the Module a participant sits under, from the All Participants list.
  * "" clears it back to unassigned rather than guessing on the user's behalf.
+ *
+ * Validated against HH_PARTICIPANT_MODULE_CODES, not the allocation sections:
+ * this column also carries Tool and Follow Up, which are kinds of work rather
+ * than sections anyone is allocated to.
  */
 export async function setParticipantProduct(id: string, section: string): Promise<Result> {
-  const limited = await guard();
+  const limited = await guardParticipantEdit();
   if (limited) return limited;
-  if (section && !SECTIONS.includes(section)) return { ok: false, error: "Unknown product" };
+  if (section && !HH_PARTICIPANT_MODULE_CODES.includes(section)) {
+    return { ok: false, error: "Unknown module" };
+  }
   try {
     await db
       .update(paEntries)
       .set({ section: section || null, updatedAt: new Date() })
+      .where(eq(paEntries.id, id));
+    revalidatePath("/people-allocation/participants");
+    revalidatePath("/people-allocation");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
+ * Shared gate for editing a participant in place: Admin and Ruchita, never HR.
+ * Enforced per action rather than trusted from a disabled control — a disabled
+ * select is a courtesy, and these actions are reachable without one.
+ */
+async function guardParticipantEdit() {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id);
+  if (limited) return limited;
+  if (!canEditParticipant(me)) {
+    return { ok: false as const, error: "Only Admin and Ruchita can edit participants" };
+  }
+  return null;
+}
+
+/** Set the Call a participant sits on. "" clears it. */
+export async function setParticipantCall(id: string, callType: string): Promise<Result> {
+  const limited = await guardParticipantEdit();
+  if (limited) return limited;
+  if (callType && !HH_PARTICIPANT_CALL_CODES.includes(callType)) {
+    return { ok: false, error: "Pick a call between 1 and 4" };
+  }
+  try {
+    await db
+      .update(paEntries)
+      .set({ callType: callType || null, updatedAt: new Date() })
+      .where(eq(paEntries.id, id));
+    revalidatePath("/people-allocation/participants");
+    revalidatePath("/people-allocation");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
+ * Set a participant's call DURATION, in minutes. null clears it.
+ *
+ * Minutes, not "HH:MM": the field shows a clock, the column stores a quantity.
+ * Parsing happens in the UI so a typo is caught while the field still holds it;
+ * this only has to reject a number that could not be a duration.
+ */
+export async function setParticipantDuration(id: string, minutes: number | null): Promise<Result> {
+  const limited = await guardParticipantEdit();
+  if (limited) return limited;
+  if (minutes !== null) {
+    if (!Number.isFinite(minutes) || minutes < 0) return { ok: false, error: "Enter a duration as HH:MM" };
+    // 24h is the ceiling: a longer "call" is a typo, not a meeting.
+    if (minutes > 24 * 60) return { ok: false, error: "That duration is longer than a day" };
+  }
+  try {
+    await db
+      .update(paEntries)
+      .set({ durationMin: minutes === null ? null : Math.trunc(minutes), updatedAt: new Date() })
+      .where(eq(paEntries.id, id));
+    revalidatePath("/people-allocation/participants");
+    revalidatePath("/people-allocation");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
+ * Rename a participant from the All Participants list.
+ *
+ * Any non-empty name is accepted, not only the roster's: the picker offers the
+ * rosters, but a row entered before those lists existed must still be saveable
+ * without being silently rewritten.
+ */
+export async function setParticipantName(id: string, name: string): Promise<Result> {
+  const limited = await guardParticipantEdit();
+  if (limited) return limited;
+  const clean = (name ?? "").trim();
+  if (!clean) return { ok: false, error: "Name is required" };
+  try {
+    await db
+      .update(paEntries)
+      .set({ name: clean, updatedAt: new Date() })
       .where(eq(paEntries.id, id));
     revalidatePath("/people-allocation/participants");
     revalidatePath("/people-allocation");

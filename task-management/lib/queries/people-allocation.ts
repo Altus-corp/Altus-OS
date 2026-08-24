@@ -164,6 +164,8 @@ export interface AccessActivity {
   occurredOn: string;
   day: string;
   occurredAt: string;
+  /** Free text saved with the grant. Null until someone writes one. */
+  description: string | null;
 }
 
 /** The Access Activity log, newest last so the table reads as it happened. */
@@ -179,6 +181,7 @@ export async function listAccessActivity(): Promise<AccessActivity[]> {
       occurredOn: hhAccessActivity.occurredOn,
       day: hhAccessActivity.day,
       occurredAt: hhAccessActivity.occurredAt,
+      description: hhAccessActivity.description,
     })
     .from(hhAccessActivity)
     .orderBy(desc(hhAccessActivity.occurredAt))
@@ -193,6 +196,13 @@ export interface Participant {
   section: string | null;
   /** mon..sun, or null while unset. */
   day: string | null;
+  /** An HH_CALL_TYPES code, or null while unset. */
+  callType: string | null;
+  /** That call's length in minutes, or null while unset. Shown as HH:MM. */
+  durationMin: number | null;
+  /** The engagement's window. Either end may be unset. */
+  startDate: string | null;
+  endDate: string | null;
   onHold: boolean;
   /** The employee or intern who carries this participant. */
   ownerName: string;
@@ -211,6 +221,10 @@ export async function listAllParticipants(): Promise<Participant[]> {
       name: paEntries.name,
       section: paEntries.section,
       day: paEntries.day,
+      callType: paEntries.callType,
+      durationMin: paEntries.durationMin,
+      startDate: paEntries.startDate,
+      endDate: paEntries.endDate,
       onHold: paEntries.onHold,
       ownerName: paPeople.name,
       ownerKind: paPeople.kind,

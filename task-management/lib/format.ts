@@ -267,6 +267,20 @@ function parseLooseDate(raw: string): { y: number; m: number; d: number } | null
  * UTC midnight, which renders as the 12th west of Greenwich — a calendar date
  * must not shift by timezone.
  */
+/**
+ * Minutes → HH:MM, for a DURATION shown as clock time rather than a decimal.
+ *
+ * "3.5" reads as three and a half only after a beat of arithmetic; "03:30" is
+ * the same fact with none. Hours are not capped at 24 — this is an elapsed
+ * total, so 30 hours is 30:00, not 06:00.
+ */
+export function formatHoursMinutes(totalMinutes: number): string {
+  const safe = Number.isFinite(totalMinutes) ? Math.max(0, Math.round(totalMinutes)) : 0;
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  return `${String(hours).padStart(2, "0")}:${String(mins).padStart(2, "0")}`;
+}
+
 export function formatDMonY(input: Date | string | null | undefined): string {
   if (input == null || input === "") return "";
   if (input instanceof Date) {

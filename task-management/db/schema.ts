@@ -100,6 +100,12 @@ export const employees = pgTable("employees", {
   email: text("email").notNull().unique(),
   role: employeeRoleEnum("role").notNull(),
   avatarUrl: text("avatar_url"),
+    /**
+     * Where the uploaded avatar lives in the `avatars` bucket. The URL is
+     * signed from this on demand; a signed URL is never stored, because it
+     * expires and would leave a permanently broken image behind.
+     */
+    avatarPath: text("avatar_path"),
   // Legacy free-text department.  Kept during the M3 soft migration:
   // every server action that sets department writes BOTH this column
   // and `department_id` so existing readers (status table, CSV, etc.)
@@ -6768,6 +6774,10 @@ export const paEntries = pgTable(
     onHold: boolean("on_hold").notNull().default(false),
     /** Which weekday this participant sits on (mon..sun). Null until chosen. */
     day: text("day"),
+    /** Which call this participant sits on (HH_CALL_TYPES). Null until chosen. */
+    callType: text("call_type"),
+    /** That call's length in MINUTES. Shown as HH:MM; stored as a quantity. */
+    durationMin: integer("duration_min"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
