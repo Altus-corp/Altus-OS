@@ -391,11 +391,20 @@ export function ParticipantsTable({
     });
   }
 
-  const th = "px-4 py-3 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-ink-subtle";
+  const th =
+    // Sticky: the list now scrolls inside its own box, so a plain header would
+    // scroll away and leave unlabelled columns. The background must be OPAQUE
+    // (mixed into surface-card, not into transparent) or rows show through it
+    // as they pass underneath.
+    "sticky top-0 z-20 bg-[color-mix(in_srgb,var(--color-ink-strong)_3%,var(--color-surface-card))] px-4 py-3 text-left text-[11px] font-bold uppercase tracking-[0.06em] text-ink-subtle";
 
   return (
     <section
-      className="rounded-[22px] bg-surface-card p-5"
+      // flex column + min-h-0: the page hands this section a bounded height, and
+      // this is what passes that bound down to the table wrapper. Without
+      // min-h-0 a flex child refuses to shrink below its content, so the
+      // wrapper would never be smaller than the table and never scroll.
+      className="flex min-h-0 flex-1 flex-col rounded-[22px] bg-surface-card p-5"
       style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}
       aria-label="All Participants"
     >
@@ -510,7 +519,17 @@ export function ParticipantsTable({
         </p>
       )}
 
-      <div className="overflow-x-auto rounded-xl" style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}>
+      <div
+        /* The list scrolls in ITS OWN region rather than pushing the page taller.
+           This page hides the document scrollbar (HidePageScrollbar), so a long
+           list had no visible way to scroll -- the bar was gone and the only
+           affordance left was a wheel a mouse user may not have. Capping the
+           height puts a real scrollbar back, on the list itself.
+           overflow-auto, not overflow-y-auto: the table is also wider than the
+           viewport on narrow screens and still needs its horizontal scroll. */
+        className="min-h-0 flex-1 overflow-auto rounded-xl"
+        style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}
+      >
         <table className="w-full border-collapse text-[13.5px]">
           <thead>
             <tr style={{ background: "color-mix(in srgb, var(--color-ink-strong) 3%, transparent)" }}>

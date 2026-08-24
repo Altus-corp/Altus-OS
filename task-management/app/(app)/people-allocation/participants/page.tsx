@@ -49,7 +49,15 @@ export default async function AllParticipantsPage() {
   ];
 
   return (
-    <PageShell width="wide">
+    <PageShell
+      width="wide"
+      /* Fixed viewport height + overflow-hidden, so the LIST scrolls instead of
+         the document. Scoped to THIS page via className -- ChromeShell is
+         min-h-dvh (document-scroll) and PageShell backs 67 pages, so neither
+         can be constrained globally without changing scrolling app-wide.
+         dvh, not vh: matches ChromeShell and survives the mobile URL bar. */
+      className="flex h-dvh flex-col overflow-hidden"
+    >
       {/* No scrollbar on this page — it scrolls by touchpad, wheel and keys. */}
       <HidePageScrollbar />
       <AllocationHero title="All Participants" blurb="Every participant across the module, PS and BSS included." />
@@ -82,11 +90,15 @@ export default async function AllParticipantsPage() {
         ))}
       </section>
 
-      <ParticipantsTable
-        participants={participants}
-        canEdit={canEditParticipant(me)}
-        canDelete={canDeleteParticipant(me)}
-      />
+      {/* flex-1 min-h-0: hands the table every pixel the hero and cards did not
+          take, and nothing more. min-h-0 is the load-bearing half. */}
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ParticipantsTable
+          participants={participants}
+          canEdit={canEditParticipant(me)}
+          canDelete={canDeleteParticipant(me)}
+        />
+      </div>
     </PageShell>
   );
 }
