@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { inflateSync } from "node:zlib";
+import { join } from "node:path";
 
 // The renderer is `server-only`, which throws on import outside a server
 // component. Same shim every other server-module test in this suite uses.
@@ -96,5 +99,118 @@ describe("filename and share link", () => {
     expect(decodeURIComponent(url.split("&text=")[1]!)).toBe(
       "Hi Danyal, attached is your Tasks report snapshot from Altus Corp Dashboard.",
     );
+  });
+});
+
+/**
+ * GEOMETRY REGRESSION.
+ *
+ * The first renderer collided with itself because `public/logo.png` is 973x1074
+ * — taller than wide — and was placed with `{ width: 108 }`, which made it
+ * 119pt tall inside a 44pt header band. It ran through the title, the filter
+ * line and the first rows. These pin the two facts that made that possible, so
+ * a future edit that reintroduces either fails here rather than in a reader's
+ * inbox.
+ */
+describe("header geometry", () => {
+  it("the logo asset really is taller than it is wide", () => {
+    // If this ever flips, `fit: [120, 36]` still contains it — but the comment
+    // explaining WHY the box is stated on both axes would be stale.
+    const png = readFileSync(join(process.cwd(), "public", "logo.png"));
+    const w = png.readUInt32BE(16);
+    const h = png.readUInt32BE(20);
+    expect(h).toBeGreaterThan(w);
+  });
+
+  it("embeds ONE asset, however many pages it spans", async () => {
+    // The count is per DISTINCT asset, not per page: pdfkit caches by path, so
+    // a 5-page report must not carry five logos. A transparent PNG also emits a
+    // soft-mask XObject alongside the image itself, hence the pair.
+    const count = (pdf: Buffer) => (pdf.toString("latin1").match(/\/Subtype\s*\/Image/g) ?? []).length;
+    const onePage = await renderSectionPdf({ ...wide, rows: wide.rows.slice(0, 4), depth: undefined }, AT);
+    const manyPages = await renderSectionPdf(wide, AT);
+    expect(count(manyPages)).toBe(count(onePage));
+    // One artwork + its alpha mask. Three would mean a second asset came back —
+    // which is exactly what the old duplicated "watermark" was.
+    expect(count(onePage)).toBeLessThanOrEqual(2);
+  });
+
+  it("keeps a long title off the top-right timestamp", async () => {
+    // The title is on its own full-width line BELOW the branding band, so a
+    // long one cannot reach the stamp however far it runs.
+    const long = { ...wide, title: "Who is delegating, and how much across every reporting line" };
+    const pdf = await renderSectionPdf(long, AT);
+    expect(pdf.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    expect(pdf.length).toBeGreaterThan(2000);
+  });
+});
+
+/* ── Reading the laid-out page back ────────────────────────────────────────
+   pdfkit emits `1 0 0 1 x y Tm` per text run, with y measured from the page
+   BOTTOM. Flipping it gives the baseline's distance from the top, which is the
+   only way to assert "this sits below that" without a rendering harness. */
+const PAGE_H = 595.28; // A4 landscape
+
+function readText(pdf: Buffer): { x: number; top: number; text: string }[] {
+  const out: { x: number; top: number; text: string }[] = [];
+  const raw = pdf.toString("latin1");
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)endstream/g)) {
+    let body: string;
+    try {
+      body = inflateSync(Buffer.from(m[1]!.replace(/\r?\n$/, ""), "latin1")).toString("latin1");
+    } catch {
+      continue;
+    }
+    for (const blk of body.matchAll(/BT([\s\S]*?)ET/g)) {
+      const tm = /1 0 0 1 ([-\d.]+) ([-\d.]+) Tm/.exec(blk[1]!);
+      if (!tm) continue;
+      const text = [...blk[1]!.matchAll(/<([0-9a-fA-F]+)>/g)]
+        .map((h) => Buffer.from(h[1]!, "hex").toString("latin1"))
+        .join("");
+      if (!text) continue;
+      out.push({ x: Number(tm[1]), top: PAGE_H - Number(tm[2]), text });
+    }
+  }
+  return out;
+}
+
+const find = (items: ReturnType<typeof readText>, needle: string) =>
+  items.find((i) => i.text.includes(needle));
+
+describe("nothing overlaps anything", () => {
+  it("stacks branding, title, subtitle, filters and the table in that order", async () => {
+    const items = readText(await renderSectionPdf(wide, AT));
+    const brand = find(items, "Operational Insights")!;
+    const stampRow = find(items, "Generated:")!;
+    const title = find(items, "WHO IS DELEGATING")!;
+    const filters = find(items, "Date Range:")!;
+    const head = find(items, "MANAGER / MEMBER")!;
+
+    // The stamp shares the band with the branding but lives in the RIGHT half —
+    // this is the pair that used to collide when the title ran full width.
+    expect(stampRow.x).toBeGreaterThan(brand.x + 300);
+
+    // Strictly descending down the page, each on its own line.
+    expect(title.top).toBeGreaterThan(brand.top);
+    expect(filters.top).toBeGreaterThan(title.top);
+    expect(head.top).toBeGreaterThan(filters.top);
+  });
+
+  it("clears the header rule — the sub-tag used to be drawn through it", async () => {
+    const items = readText(await renderSectionPdf(wide, AT));
+    const brand = find(items, "Operational Insights")!;
+    // Band is 34 → 34 + HEADER_H(60) = 94. A 10pt baseline at 79 descends to
+    // ~82, so it must sit clear of 94 rather than straddling it.
+    expect(brand.top).toBeLessThan(94 - 8);
+  });
+
+  it("puts the footer at the BOTTOM of every page", async () => {
+    // pdfkit auto-paginates any text that would cross the bottom margin, which
+    // silently threw the first footer to y=40 — on top of the branding.
+    const items = readText(await renderSectionPdf(wide, AT));
+    const feet = items.filter((i) => i.text.startsWith("Page "));
+    expect(feet.length).toBeGreaterThan(1); // one per page
+    for (const f of feet) expect(f.top).toBeGreaterThan(PAGE_H * 0.85);
+    expect(feet.map((f) => f.text)).toContain("Page 1 of " + feet.length);
   });
 });

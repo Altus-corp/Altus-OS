@@ -277,12 +277,16 @@ export function PerformanceByPersonTable({
       columns: [
         { label: "Person", weight: 3, align: "left" },
         { label: "On-time rate", weight: 1.4, align: "right" },
+        // `tone: "count"` — the age buckets read crimson when they are
+        // carrying something and quiet at zero, matching the web view's own
+        // emphasis rather than printing every figure at the same weight.
         ...SPREAD_COLS.map((c) => ({
           label: `${c.label} late`,
           weight: 1,
           align: "right" as const,
+          tone: "count" as const,
         })),
-        { label: "Late", weight: 1, align: "right" },
+        { label: "Late", weight: 1, align: "right", tone: "count" as const },
       ],
       rows: rows.map((p) => [
         p.employeeName,

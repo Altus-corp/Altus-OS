@@ -37,6 +37,15 @@ export interface ReportColumn {
   /** Relative width. Columns are laid out in proportion to these. */
   weight?: number;
   align?: ReportAlign;
+  /**
+   * `count` renders the cell bold crimson when it is carrying something and
+   * quiet at zero — the same emphasis the web view gives an overdue tally, so
+   * the printed copy and the screen agree about what matters.
+   *
+   * A hint, not a colour: the renderer owns the palette, so a section cannot
+   * introduce a fifth red by describing one.
+   */
+  tone?: "count";
 }
 
 /** One line of the PDF header's filter block — "Date Range: Last 7 Days". */

@@ -435,6 +435,7 @@ export function AgingHeatmap({
           label: b.label,
           weight: 1,
           align: "right" as const,
+          tone: "count" as const,
         })),
         { label: "Total", weight: 1, align: "right" },
       ],

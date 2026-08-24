@@ -2,53 +2,96 @@ import "server-only";
 import PDFDocument from "pdfkit";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { SectionReport } from "./section-report";
+import type { SectionReport, ReportColumn } from "./section-report";
 
 /**
  * ONE RENDERER FOR EVERY DASHBOARD SECTION.
  *
- * pdfkit, not a client-side canvas — the same stack the payslip and the weekly
- * goals report already use, so a reader gets the same paper from every corner
- * of this app. See the header of section-report.ts for why the section sends
- * its rows rather than a screenshot.
+ * ── WHAT WENT WRONG THE FIRST TIME, SO IT CANNOT RECUR ───────────────────
+ * The first cut collided with itself in four ways, and every one traced back
+ * to a layout that let content decide where it went:
  *
- * The renderer knows nothing about goals, tasks or managers. It lays out a
- * title, a filter block, a table and a footer — which is exactly why one
- * function can serve nine sections that share no data shape at all.
+ *   1. `public/logo.png` is 973x1074 — TALLER than it is wide. It was placed
+ *      with `{ width: 108 }`, so pdfkit scaled the height to 119pt inside a
+ *      header that had reserved 44. The logo ran 75pt past its band, straight
+ *      through the title, the filter line and into the first table rows.
+ *      Every image is placed with `fit: [w, h]` now, which is `object-fit:
+ *      contain` — it constrains BOTH axes, so an asset can never decide the
+ *      height of the box it sits in.
+ *
+ *   2. `logo-mark.png` is byte-for-byte the same artwork as `logo.png`, so the
+ *      "watermark" was a second copy of the header logo — drawn at 300pt wide,
+ *      which on that aspect is 331pt tall, centred over the table. It is gone.
+ *      A watermark that obscures the numbers is worth less than the numbers.
+ *
+ *   3. The title was drawn with `lineBreak: false` and no width, and the
+ *      generated-on stamp was right-aligned across the FULL content width at
+ *      the same y. A long title simply ran under the stamp. Every text box is
+ *      now given an explicit x, y and width that cannot overlap its neighbour's.
+ *
+ *   4. Vertical position was read back out of `doc.y` after absolutely
+ *      positioned writes, which is only sometimes what you think it is. Layout
+ *      runs off an explicit `cursor` this module owns.
+ *
+ * pdfkit, not @react-pdf/renderer: the payslip, the weekly-goals report and the
+ * Vasa report all render through pdfkit here, and the faults above were bad
+ * geometry rather than a bad library — a new dependency would have carried the
+ * same four mistakes into a different API.
  */
 
 const LOGO_PATH = path.join(process.cwd(), "public", "logo.png");
-const MARK_PATH = path.join(process.cwd(), "public", "logo-mark.png");
 
 const COLORS = {
   brand: "#E10600",
-  brandDeep: "#A80400",
+  brandSoft: "#fee2e2",
+  brandInk: "#dc2626",
+  headBg: "#0f172a",
   ink: "#0f172a",
   inkSoft: "#475569",
   inkFaint: "#94a3b8",
   rule: "#e2e8f0",
+  ruleBrand: "#fecaca",
   zebra: "#f8fafc",
-  headBg: "#f1f5f9",
+  nest: "#f1f5f9",
 };
+
+/* ── The layout grid, stated once ─────────────────────────────────────────
+   Every number the renderer positions against lives here. Scattered magic
+   offsets are how the first version drifted into collision. */
+// 60pt is 80px at 96dpi — the `h-20` band the brief asks for, and it is the
+// height the CONTENT actually needs: the logo box runs 34→70, the sub-tag sits
+// at 72 and descends to ~84 at 10pt, so a 46pt band put the rule at 80 and drew
+// it straight through the words "Operational Insights". Measured, not guessed.
+const HEADER_H = 60; // branding band
+const HEADER_GAP = 14; // rule → title
+const TITLE_H = 20;
+const SUBTITLE_H = 16;
+const META_H = 14;
+const ROW_H = 17;
+const NEST_ROW_H = 15;
+const HEAD_ROW_H = 22;
+const FOOTER_H = 30;
 
 type Doc = InstanceType<typeof PDFDocument>;
 
-function fmtStamp(d: Date): string {
-  // IST, because every other date on this dashboard is IST and a report that
-  // disagrees with the screen about what day it is looks like stale data.
-  return d.toLocaleString("en-IN", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Asia/Kolkata",
-  });
+/** `24 Aug 2026, 06:42 PM` — IST, like every other date on the dashboard. */
+function stamp(d: Date): string {
+  return d
+    .toLocaleString("en-GB", {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "Asia/Kolkata",
+    })
+    .replace(/\s?(am|pm)/i, (m) => m.toUpperCase());
 }
 
 /** Column x-offsets and widths, in proportion to each column's weight. */
-function layout(report: SectionReport, width: number): { x: number[]; w: number[] } {
-  const weights = report.columns.map((c) => c.weight ?? 1);
+function layout(columns: ReportColumn[], width: number): { x: number[]; w: number[] } {
+  const weights = columns.map((c) => c.weight ?? 1);
   const total = weights.reduce((s, n) => s + n, 0) || 1;
   const w = weights.map((n) => (n / total) * width);
   const x: number[] = [];
@@ -60,120 +103,197 @@ function layout(report: SectionReport, width: number): { x: number[]; w: number[
   return { x, w };
 }
 
-function masthead(doc: Doc, report: SectionReport, left: number, width: number, now: Date): void {
-  if (existsSync(MARK_PATH)) {
-    try {
-      const wm = 300;
-      doc.save().opacity(0.04);
-      doc.image(MARK_PATH, doc.page.width / 2 - wm / 2, doc.page.height / 2 - wm / 2, {
-        width: wm,
-      });
-      doc.opacity(1).restore();
-    } catch {
-      /* missing/corrupt asset — the report is still readable without it */
-    }
-  }
+function alignOf(col: ReportColumn, i: number): "left" | "right" | "center" {
+  return col.align ?? (i === 0 ? "left" : "right");
+}
 
-  doc.save().rect(0, 0, doc.page.width, 5).fill(COLORS.brand).restore();
-  doc.save().rect(0, 5, doc.page.width, 1.2).fill(COLORS.brandDeep).restore();
+/**
+ * The branding band and the title block.
+ *
+ * Two fixed columns that split the content width in half, so the left-hand
+ * branding and the right-hand metadata cannot reach each other however long
+ * either grows. Returns the y the table should start at.
+ */
+function header(doc: Doc, report: SectionReport, left: number, width: number, now: Date): number {
+  const top = doc.page.margins.top;
+  const half = width / 2 - 12;
+  const rightX = left + width - half;
 
-  const top = doc.page.margins.top + 2;
-  let textX = left;
+  // LEFT — logo in a fixed 120x36 box, contained. `fit` constrains both axes;
+  // `width` alone is what let a 973x1074 asset become 119pt tall.
+  let brandTextY = top;
   if (existsSync(LOGO_PATH)) {
     try {
-      doc.image(LOGO_PATH, left, top, { width: 108 });
-      textX = left + 108 + 16;
+      // `fit` alone — left/top is pdfkit's default anchor, and its types only
+      // accept center/right and center/bottom for the overrides.
+      doc.image(LOGO_PATH, left, top, { fit: [120, 36] });
+      brandTextY = top + 36 + 2;
     } catch {
-      /* text-only masthead */
+      /* missing or corrupt asset — the band still renders as text */
     }
   }
-
   doc
     .font("Helvetica-Bold")
-    .fontSize(16)
+    .fontSize(10)
+    .fillColor(COLORS.inkSoft)
+    .text("Altus Corp · Operational Insights", left, brandTextY, {
+      width: half,
+      lineBreak: false,
+      ellipsis: true,
+    });
+
+  // RIGHT — metadata, right-aligned inside its own half.
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(9)
     .fillColor(COLORS.ink)
-    .text(report.title.toUpperCase(), textX, top + 2, {
-      characterSpacing: 0.5,
+    .text(`Generated: ${stamp(now)}`, rightX, top + 2, {
+      width: half,
+      align: "right",
       lineBreak: false,
     });
-  if (report.subtitle) {
-    doc
-      .font("Helvetica")
-      .fontSize(9)
-      .fillColor(COLORS.inkSoft)
-      .text(report.subtitle, textX, doc.y + 2, { width: width - (textX - left), height: 22 });
-  }
   doc
     .font("Helvetica")
     .fontSize(8.5)
     .fillColor(COLORS.inkFaint)
-    .text(`Generated ${fmtStamp(now)}`, left, top + 4, {
-      width,
+    .text("Filter: Active View Snapshot", rightX, top + 15, {
+      width: half,
       align: "right",
       lineBreak: false,
     });
 
-  doc.y = Math.max(doc.y, top + 44) + 10;
+  // The band's closing rule, at a FIXED offset — not wherever the text ended.
+  const ruleY = top + HEADER_H;
+  doc.save().moveTo(left, ruleY).lineTo(left + width, ruleY).lineWidth(1).stroke(COLORS.ruleBrand).restore();
 
-  // The filter block — what the reader had applied when they exported. Without
-  // it a printed table is a set of numbers with no stated scope, which is worse
-  // than no export at all.
+  let cursor = ruleY + HEADER_GAP;
+
+  // TITLE — its own full-width line, below the band. This is what stops it
+  // running under the timestamp: the two are no longer on the same row.
+  doc
+    .font("Helvetica-Bold")
+    .fontSize(15)
+    .fillColor(COLORS.ink)
+    .text(report.title.toUpperCase(), left, cursor, {
+      width,
+      lineBreak: false,
+      ellipsis: true,
+      characterSpacing: 0.6,
+    });
+  cursor += TITLE_H;
+
+  // SUBTITLE, with the record-count pill INLINE after it — measured, never
+  // floated, so it cannot land on top of the branding above.
+  if (report.subtitle || report.summary) {
+    const subtitle = report.subtitle ?? "";
+    doc.font("Helvetica").fontSize(8.5).fillColor(COLORS.inkSoft);
+    const subW = subtitle ? Math.min(doc.widthOfString(subtitle), width * 0.7) : 0;
+    if (subtitle) {
+      doc.text(subtitle, left, cursor + 3, { width: subW + 2, lineBreak: false, ellipsis: true });
+    }
+    if (report.summary) {
+      doc.font("Helvetica-Bold").fontSize(8);
+      const pillW = doc.widthOfString(report.summary) + 16;
+      const pillX = subtitle ? left + subW + 10 : left;
+      doc
+        .save()
+        .roundedRect(pillX, cursor, pillW, 15, 7.5)
+        .fill(COLORS.brandSoft)
+        .restore();
+      doc
+        .fillColor(COLORS.brandInk)
+        .text(report.summary, pillX, cursor + 4, {
+          width: pillW,
+          align: "center",
+          lineBreak: false,
+        });
+    }
+    cursor += SUBTITLE_H;
+  }
+
+  // FILTER LINE — what the reader had applied. Without it a printed table is a
+  // set of numbers with no stated scope.
   if (report.meta.length > 0) {
-    const line = report.meta.map((m) => `${m.label}: ${m.value}`).join("   ·   ");
-    doc.font("Helvetica").fontSize(9).fillColor(COLORS.inkSoft).text(line, left, doc.y, { width });
-    doc.y += 4;
-  }
-  if (report.summary) {
     doc
-      .font("Helvetica-Bold")
-      .fontSize(9)
-      .fillColor(COLORS.ink)
-      .text(report.summary, left, doc.y + 2, { width });
+      .font("Helvetica")
+      .fontSize(8.5)
+      .fillColor(COLORS.inkFaint)
+      .text(report.meta.map((m) => `${m.label}: ${m.value}`).join("   ·   "), left, cursor + 2, {
+        width,
+        lineBreak: false,
+        ellipsis: true,
+      });
+    cursor += META_H;
   }
-  doc.y += 8;
-  doc.save().moveTo(left, doc.y).lineTo(left + width, doc.y).lineWidth(1).stroke(COLORS.rule).restore();
-  doc.y += 8;
+
+  return cursor + 6;
 }
 
+/** The dark header row. Returns the y beneath it. */
 function tableHead(
   doc: Doc,
-  report: SectionReport,
+  columns: ReportColumn[],
   left: number,
   width: number,
   cols: { x: number[]; w: number[] },
-): void {
-  const y = doc.y;
-  const h = 20;
-  doc.save().rect(left, y, width, h).fill(COLORS.headBg).restore();
-  doc.font("Helvetica-Bold").fontSize(8).fillColor(COLORS.ink);
-  report.columns.forEach((c, i) => {
-    doc.text(c.label.toUpperCase(), left + cols.x[i]! + 4, y + 6, {
-      width: cols.w[i]! - 8,
-      align: c.align ?? (i === 0 ? "left" : "right"),
+  y: number,
+): number {
+  doc.save().roundedRect(left, y, width, HEAD_ROW_H, 4).fill(COLORS.headBg).restore();
+  doc.font("Helvetica-Bold").fontSize(7.5).fillColor("#ffffff");
+  columns.forEach((c, i) => {
+    doc.text(c.label.toUpperCase(), left + cols.x[i]! + 6, y + 7.5, {
+      width: cols.w[i]! - 12,
+      align: alignOf(c, i),
       lineBreak: false,
-      characterSpacing: 0.3,
+      ellipsis: true,
+      characterSpacing: 0.4,
     });
   });
-  doc.y = y + h;
+  return y + HEAD_ROW_H;
 }
 
 /**
- * Assemble the PDF. Resolves with the finished buffer rather than streaming,
- * because both callers need the whole thing in hand: one to attach it to an
- * email, the other to hand it to the browser as a download.
+ * Left "Confidential", right "Page X of Y", above a hairline.
+ *
+ * THE BOTTOM MARGIN IS DROPPED FOR THE DURATION, and that is not a flourish:
+ * pdfkit's `text()` checks whether the line would cross `page.maxY()` and, if
+ * it would, silently starts a new page and resets the cursor to the TOP margin.
+ * A footer is by definition drawn below that line, so the first version was
+ * bounced to y=40 on every page and printed straight through the branding band.
+ * Zeroing the margin for the two writes is the documented way to opt out of
+ * that check; it is restored immediately so nothing else inherits it.
+ */
+function footer(doc: Doc, left: number, width: number, page: number, total: number): void {
+  const keep = doc.page.margins.bottom;
+  doc.page.margins.bottom = 0;
+  const y = doc.page.height - keep - FOOTER_H + 12;
+  doc.save().moveTo(left, y).lineTo(left + width, y).lineWidth(0.6).stroke(COLORS.rule).restore();
+  doc.font("Helvetica").fontSize(9).fillColor(COLORS.inkFaint);
+  doc.text("Confidential — Internal Altus Corp Report", left, y + 8, {
+    width,
+    align: "left",
+    lineBreak: false,
+  });
+  doc.text(`Page ${page} of ${total}`, left, y + 8, { width, align: "right", lineBreak: false });
+  doc.page.margins.bottom = keep;
+}
+
+/**
+ * Assemble the PDF. Resolves with the finished buffer rather than streaming:
+ * one caller attaches it to an email, the other hands it to the browser, and
+ * both need the whole thing in hand.
  */
 export function renderSectionPdf(report: SectionReport, now: Date = new Date()): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: "A4",
-      // Landscape: these are wide tables — eleven columns on the delegation
-      // board — and portrait would either clip them or shrink the type past
-      // reading size.
+      // Landscape: these tables run to eleven columns, and portrait would
+      // either clip them or shrink the type past reading size.
       layout: "landscape",
-      margins: { top: 36, bottom: 44, left: 36, right: 36 },
-      // REQUIRED for the footer pass below: without it pdfkit flushes each page
-      // as it is finished and `switchToPage` throws, so "Page 1 of N" — which
-      // cannot be known until the body is laid out — would be unwritable.
+      margins: { top: 34, bottom: 34, left: 34, right: 34 },
+      // REQUIRED for the footer pass: "Page 1 of N" cannot be written until the
+      // body is laid out, and without buffering pdfkit has already flushed the
+      // page by then.
       bufferPages: true,
       info: { Title: report.title, Author: "Altus Corp Dashboard" },
     });
@@ -185,18 +305,20 @@ export function renderSectionPdf(report: SectionReport, now: Date = new Date()):
 
     const left = doc.page.margins.left;
     const width = doc.page.width - doc.page.margins.left - doc.page.margins.right;
-    const bottom = doc.page.height - doc.page.margins.bottom;
-    const cols = layout(report, width);
+    // The last y a row may START at. Reserving the footer here is what keeps
+    // the final row of a page off the page number.
+    const floor = doc.page.height - doc.page.margins.bottom - FOOTER_H;
+    const cols = layout(report.columns, width);
 
-    masthead(doc, report, left, width, now);
-    tableHead(doc, report, left, width, cols);
+    let y = header(doc, report, left, width, now);
+    y = tableHead(doc, report.columns, left, width, cols, y);
 
     if (report.rows.length === 0) {
       doc
         .font("Helvetica-Oblique")
         .fontSize(10)
         .fillColor(COLORS.inkFaint)
-        .text("No rows matched the filters in force when this was exported.", left, doc.y + 14, {
+        .text("No rows matched the filters in force when this was exported.", left, y + 18, {
           width,
           align: "center",
         });
@@ -204,68 +326,50 @@ export function renderSectionPdf(report: SectionReport, now: Date = new Date()):
 
     report.rows.forEach((row, r) => {
       const depth = report.depth?.[r] ?? 0;
-      const rowH = depth > 0 ? 15 : 17;
-      // Page break BEFORE drawing, and the header is redrawn on the new page —
-      // a continuation sheet of bare numbers under no column labels is not a
-      // report, it is a puzzle.
-      if (doc.y + rowH > bottom) {
+      const rowH = depth > 0 ? NEST_ROW_H : ROW_H;
+
+      // Break BEFORE drawing, and redraw both the header band and the column
+      // labels — a continuation sheet of bare numbers under no headings is a
+      // puzzle, not a report.
+      if (y + rowH > floor) {
         doc.addPage();
-        masthead(doc, report, left, width, now);
-        tableHead(doc, report, left, width, cols);
+        y = header(doc, report, left, width, now);
+        y = tableHead(doc, report.columns, left, width, cols, y);
       }
-      const y = doc.y;
-      if (depth > 0) {
-        doc.save().rect(left, y, width, rowH).fill(COLORS.zebra).restore();
-      } else if (r % 2 === 1) {
-        doc.save().rect(left, y, width, rowH).fill("#fcfdfe").restore();
-      }
+
+      const bg = depth > 0 ? COLORS.nest : r % 2 === 1 ? COLORS.zebra : null;
+      if (bg) doc.save().rect(left, y, width, rowH).fill(bg).restore();
 
       row.forEach((cell, i) => {
         if (i >= report.columns.length) return;
         const col = report.columns[i]!;
+        const align = alignOf(col, i);
         const indent = i === 0 ? depth * 12 : 0;
+        // A `count` column reads crimson and bold when it is carrying
+        // something, and stays quiet at zero — the same emphasis the web view
+        // gives it, so the two do not disagree about what matters.
+        const hot = col.tone === "count" && cell !== "0" && cell !== "" && cell !== "—";
         doc
-          .font(depth === 0 && i === 0 ? "Helvetica-Bold" : "Helvetica")
+          .font(hot || (depth === 0 && i === 0) ? "Helvetica-Bold" : "Helvetica")
           .fontSize(depth > 0 ? 7.5 : 8.5)
-          .fillColor(depth > 0 ? COLORS.inkSoft : COLORS.ink)
-          .text(cell, left + cols.x[i]! + 4 + indent, y + (rowH - 9) / 2, {
-            width: cols.w[i]! - 8 - indent,
-            align: col.align ?? (i === 0 ? "left" : "right"),
+          .fillColor(hot ? COLORS.brandInk : depth > 0 ? COLORS.inkSoft : COLORS.ink)
+          .text(cell, left + cols.x[i]! + 6 + indent, y + (rowH - 9) / 2, {
+            width: cols.w[i]! - 12 - indent,
+            align,
             lineBreak: false,
             ellipsis: true,
           });
       });
 
-      doc.y = y + rowH;
-      doc
-        .save()
-        .moveTo(left, doc.y)
-        .lineTo(left + width, doc.y)
-        .lineWidth(0.4)
-        .stroke(COLORS.rule)
-        .restore();
+      y += rowH;
+      doc.save().moveTo(left, y).lineTo(left + width, y).lineWidth(0.4).stroke(COLORS.rule).restore();
     });
 
-    // Footers LAST, over every page: pdfkit only knows the page count once the
-    // body is done, so "Page 2 of 5" cannot be written on the way through.
+    // Footers LAST: the page count is only known once the body is laid out.
     const range = doc.bufferedPageRange();
     for (let i = 0; i < range.count; i += 1) {
       doc.switchToPage(range.start + i);
-      const y = doc.page.height - doc.page.margins.bottom + 12;
-      doc
-        .font("Helvetica")
-        .fontSize(7.5)
-        .fillColor(COLORS.inkFaint)
-        .text(`Altus Corp  ·  Private & Confidential  ·  ${fmtStamp(now)}`, left, y, {
-          width,
-          align: "left",
-          lineBreak: false,
-        });
-      doc.text(`Page ${i + 1} of ${range.count}`, left, y, {
-        width,
-        align: "right",
-        lineBreak: false,
-      });
+      footer(doc, left, width, i + 1, range.count);
     }
 
     doc.end();
