@@ -2802,17 +2802,39 @@ export function GoalTableView(props: GoalTableViewProps) {
             err = res.error;
           }
         }
+        const labels = keys.map((k) => cl.targets.find((t) => t.key === k)?.label ?? k);
+        const dest = labels.length <= 2 ? labels.join(" and ") : `${labels.length} ${cl.childNoun}s`;
+
+        // Nothing landed and nothing was a duplicate ⇒ it genuinely failed.
         if (copied === 0 && skipped === 0) {
           fireToast({ message: err || "Nothing was copied.", type: "error" });
           return;
         }
+
+        // Everything was already there. That is not a failure, but calling it a
+        // success would be a lie — nothing changed, and the reason matters more
+        // than the outcome here.
+        if (copied === 0) {
+          fireToast({
+            message: `Already in ${dest} — nothing to copy.`,
+            type: "info",
+          });
+          clearSelection();
+          return;
+        }
+
         scheduleRefresh();
         clearSelection();
-        const labels = keys.map((k) => cl.targets.find((t) => t.key === k)?.label ?? k);
-        const dest = labels.length <= 2 ? labels.join(" and ") : `${labels.length} ${cl.childNoun}s`;
         const noun = `${LEVEL_ADJ[level]} Goal${copied === 1 ? "" : "s"}`;
-        let msg = copied > 0 ? `${copied} ${noun} copied to ${dest}.` : "";
-        if (skipped > 0) msg += `${msg ? " " : ""}${skipped} duplicate${skipped === 1 ? "" : "s"} skipped.`;
+        let msg = `${copied} ${noun} copied to ${dest}.`;
+        if (skipped > 0) msg += ` ${skipped} already there, skipped.`;
+        // A partial failure must not read as a clean success: some destinations
+        // took the copy and at least one refused, and the refusal is the half
+        // the user has to act on.
+        if (err) {
+          fireToast({ message: `${msg} Some copies failed: ${err}`, type: "error" });
+          return;
+        }
         fireToast({ message: msg, type: "success" });
       });
     },

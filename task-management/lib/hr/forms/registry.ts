@@ -65,6 +65,17 @@ export interface HrFormDef {
  */
 export const HR_FORMS: HrFormDef[] = [
   {
+    // The joining-data intake every employee fills. It was missing from this
+    // list, so `submitOnboarding` had nothing to index against and a submitted
+    // onboarding form never reached My/All Filled Forms — the HR module read it
+    // as "not filled" however many times the employee had actually sent it.
+    key: "onboarding",
+    name: "Onboarding Form",
+    section: "pre-joining",
+    href: "/dossier/onboarding",
+    sourceTable: "onboarding_submissions",
+  },
+  {
     key: "exit-interview",
     name: "Exit Interview",
     section: "exit",

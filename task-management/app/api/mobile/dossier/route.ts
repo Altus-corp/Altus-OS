@@ -46,7 +46,12 @@ export async function GET(req: Request) {
   if (!dossierEnabled()) {
     return NextResponse.json({ error: "module-disabled" }, { status: 403, headers: MOBILE_CORS });
   }
-  const access: DossierAccess = { me, isAdmin: me.isAdmin || isSuperAdmin(me.email) };
+  // `isHr` widens ONLY the onboarding form (canManageEmployeeOnboarding); this
+  // route serves dossier DOCUMENTS, which stay admin-managed. Mirroring isAdmin
+  // here keeps the literal honest without granting the mobile client anything
+  // new — every check below still reads `canAccessEmployeeDossier`.
+  const admin = me.isAdmin || isSuperAdmin(me.email);
+  const access: DossierAccess = { me, isAdmin: admin, isHr: admin };
 
   const url = new URL(req.url);
   const employeeId = url.searchParams.get("employeeId");

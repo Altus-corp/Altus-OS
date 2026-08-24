@@ -59,6 +59,10 @@ export interface GoalPolicy {
  *  the same sentence, so the tooltip never promises what the action refuses. */
 export const POLICY_REASONS = {
   rehomeLevel: "Only an admin or the owner's manager can move a goal across levels.",
+  /** COPYING a goal into another level is deliberately a LOWER bar than moving
+   *  it: the source stays put and the copy is an independent row the owner could
+   *  create by hand anyway. Only someone with no write access at all is refused. */
+  copyLevel: "You can only copy goals you own or manage.",
   autoDivide: "Only an admin or the owner's manager can auto-divide a goal.",
   rebalance: "Only an admin or the owner's manager can apply a rebalance.",
   cascadedTargets: "Cascaded targets are set by an admin or the owner's manager.",

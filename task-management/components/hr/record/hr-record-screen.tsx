@@ -648,7 +648,11 @@ export function HrRecordScreen({
                 title="Records"
                 sub="The details this person has already filled — their onboarding form and candidate interview."
               >
-                <RecordsPanel records={records} loading={recordsLoading} />
+                <RecordsPanel
+                  records={records}
+                  loading={recordsLoading}
+                  employeeId={workflow?.employeeId ?? null}
+                />
               </RecordCard>
             </section>
           </div>
@@ -965,6 +969,22 @@ function PendingSummary({
   );
 }
 
+/**
+ * The onboarding form for a SPECIFIC employee.
+ *
+ * The page at /dossier/onboarding reads `?emp=` and falls back to the signed-in
+ * user when it is absent — correct for an employee opening their own form, and
+ * exactly wrong for HR opening someone else's. Both links below go through here
+ * so neither can lose the parameter again.
+ *
+ * A null id (the person has not been linked to an employee account yet) yields
+ * the bare path; there is no one to point at, and the card that renders it is
+ * already showing the "unlinked" state.
+ */
+function onboardingHref(employeeId: string | null): Route {
+  return (employeeId ? `/dossier/onboarding?emp=${employeeId}` : "/dossier/onboarding") as Route;
+}
+
 /** The onboarding-form status body — the gating dependency for email + assets. */
 function OnboardingCard({ workflow, loading }: { workflow: WorkflowStatus | null; loading: boolean }) {
   if (loading) return <StepSpinner />;
@@ -989,7 +1009,10 @@ function OnboardingCard({ workflow, loading }: { workflow: WorkflowStatus | null
       </p>
       {!submitted && (
         <Link
-          href={"/dossier/onboarding" as Route}
+          // `?emp=` IS THE FIX: without it the onboarding page falls back to the
+          // SIGNED-IN user, so HR opening someone's record landed on their own
+          // form — and any edit saved against HR instead of the employee.
+          href={onboardingHref(workflow.employeeId)}
           className="mt-3 inline-flex items-center gap-1.5 rounded-pill border border-hairline-strong bg-white px-3.5 py-2 text-[12.5px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
         >
           Open onboarding form <ArrowUpRight size={13} />
@@ -1145,7 +1168,16 @@ function fmtDay(iso: string): string {
  * (collapsible sections); when a form isn't on file, a gentle empty state with a
  * jump-to-fill button takes its place.
  */
-function RecordsPanel({ records, loading }: { records: PersonRecords | null; loading: boolean }) {
+function RecordsPanel({
+  records,
+  loading,
+  employeeId,
+}: {
+  records: PersonRecords | null;
+  loading: boolean;
+  /** The person whose record is on screen — never the viewer. */
+  employeeId: string | null;
+}) {
   if (loading) return <StepSpinner />;
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -1157,7 +1189,7 @@ function RecordsPanel({ records, loading }: { records: PersonRecords | null; loa
         sections={records?.onboarding?.sections ?? null}
         emptyHint="This person hasn't filled their onboarding joining form yet."
         fillLabel="Fill Onboarding Form"
-        fillHref="/dossier/onboarding"
+        fillHref={onboardingHref(employeeId)}
         openLabel="Open onboarding form"
       />
       <FormRecordBlock

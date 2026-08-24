@@ -13,6 +13,8 @@ import { sendOnboardingInviteEmail } from "@/lib/email/onboarding-email";
 import { siteUrl } from "@/lib/site-url";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { getSupabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/supabase/admin";
+import { recordHrFormSubmission } from "@/lib/hr/forms/record";
+import { onboardingResponses } from "@/lib/dossier/onboarding-responses";
 import {
   ONB_TEXT_FIELDS,
   ONB_FILE_KEYS,
@@ -48,12 +50,37 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
 
   const employeeId = String(form.get("employeeId") ?? "");
   if (!z.string().uuid().safeParse(employeeId).success) return { ok: false, error: "Missing employee." };
-  if (!isAdmin(me) && employeeId !== me.id) return { ok: false, error: "Forbidden" };
+  // WHOSE form is decided by the posted `employeeId`, never by the session — the
+  // whole point is that HR fills and corrects OTHER people's forms. The session
+  // only decides whether they are ALLOWED to, and HR staff now count: collecting
+  // and correcting joining data is their job, and gating it on the DB `is_admin`
+  // flag left them able to open a colleague's form but not save it.
+  if (employeeId !== me.id && !isAdmin(me) && !(await isHrStaff(me).catch(() => false))) {
+    return { ok: false, error: "Forbidden" };
+  }
 
   const emp = await db.query.employees.findFirst({ where: eq(employees.id, employeeId) });
   if (!emp) return { ok: false, error: "Employee not found." };
 
-  const status = String(form.get("status") ?? "submitted") === "draft" ? "draft" : "submitted";
+  // What is already on file for THIS employee. Read once, up front: it decides
+  // the status rule below and supplies the file refs to merge onto later.
+  const existing = await db.query.onboardingSubmissions.findFirst({
+    where: eq(onboardingSubmissions.employeeId, employeeId),
+  });
+  const wasSubmitted = existing?.status === "submitted";
+
+  // ── A SUBMITTED FORM IS NEVER DEMOTED BY AN EDIT (Sir) ──────────────────
+  // "Save Draft" on an ALREADY-SUBMITTED form used to write status='draft',
+  // which silently un-submitted it: the employee dropped back to "not filled",
+  // the invite list picked them up again, and the post-joining steps that unlock
+  // on submission re-locked. Correcting a phone number is not a retraction.
+  //
+  // So once submitted, it stays submitted; Save Draft on such a form is simply
+  // an update. A form that has never been submitted keeps the old behaviour and
+  // can still be saved as a draft.
+  const requestedStatus =
+    String(form.get("status") ?? "submitted") === "draft" ? "draft" : "submitted";
+  const status = wasSubmitted ? "submitted" : requestedStatus;
 
   // 1) text/select/repeater answers (repeaters stored as normalised JSON strings)
   const fields: Record<string, string> = {};
@@ -85,7 +112,7 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
   }
 
   // 3) files — merge onto whatever already exists so a re-submit keeps prior uploads
-  const existing = await db.query.onboardingSubmissions.findFirst({ where: eq(onboardingSubmissions.employeeId, employeeId) });
+  // (read above as `existing`).
   const files: Record<string, OnboardingFileRef> = { ...((existing?.files as Record<string, OnboardingFileRef>) ?? {}) };
   const admin = getSupabaseAdmin();
   const uploadedPaths: string[] = [];
@@ -133,15 +160,16 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
     }
   }
 
+  let rowId: string | undefined;
   try {
-    await db
+    const [saved] = await db
       .insert(onboardingSubmissions)
       .values({
         employeeId,
         fields,
         files,
         status,
-        submittedAt: status === "submitted" ? new Date() : existing?.submittedAt ?? null,
+        submittedAt: status === "submitted" ? existing?.submittedAt ?? new Date() : existing?.submittedAt ?? null,
         createdById: existing?.createdById ?? me.id,
         updatedById: me.id,
         updatedAt: new Date(),
@@ -152,17 +180,49 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
           fields,
           files,
           status,
-          submittedAt: status === "submitted" ? new Date() : onboardingSubmissions.submittedAt,
+          // Keep the FIRST submission's timestamp. An edit is not a new
+          // submission, and restamping it every save made "submitted on" read as
+          // the date HR last touched the record.
+          submittedAt:
+            status === "submitted" ? existing?.submittedAt ?? new Date() : onboardingSubmissions.submittedAt,
           updatedById: me.id,
           updatedAt: new Date(),
         },
-      });
+      })
+      .returning({ id: onboardingSubmissions.id });
+    rowId = saved?.id;
   } catch (err) {
     if (uploadedPaths.length) await admin.storage.from(DOCUMENTS_BUCKET).remove(uploadedPaths).catch(() => {});
     return { ok: false, error: `DB: ${err instanceof Error ? err.message : String(err)}` };
   }
 
+  // ── INDEX IT FOR THE HR FORMS LIST ────────────────────────────────────
+  // `onboarding_submissions` stays the source of truth; this is the uniform
+  // index My/All Filled Forms read. Written AFTER the real save, exactly as
+  // recordHrFormSubmission documents: if the index write fails the form is still
+  // saved and the next save repairs the row — the reverse order would advertise
+  // a submission that was never stored.
+  //
+  // Non-fatal by design. An index hiccup must not turn a successful save into an
+  // error the employee sees, or they will fill the form again.
+  if (rowId) {
+    try {
+      await recordHrFormSubmission({
+        formKey: "onboarding",
+        employeeId, // the SUBJECT — not `me.id`, which may be the HR filler
+        submittedById: me.id,
+        status,
+        responses: onboardingResponses(fields, files),
+        sourceId: rowId,
+      });
+    } catch {
+      /* index-only; the submission itself is already committed above */
+    }
+  }
+
   revalidatePath("/dossier");
+  revalidatePath("/hr/my-forms");
+  revalidatePath("/hr/all-forms");
   return { ok: true, status };
 }
 

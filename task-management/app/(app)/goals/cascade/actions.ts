@@ -1734,12 +1734,35 @@ export async function copyGoalToPeriod(
   const src = loaded.row;
   if (src.archived) return { ok: false, error: "That goal is archived." };
 
-  // Crossing a level (incl. week/day, always cross-table) is a STRUCTURE op —
-  // same gate as move/convert. A same-level copy needs only the ordinary manage
-  // right the owner/manager already holds to add a goal there.
+  // A COPY IS NOT A RE-HOME (Sir — "Copy to week" did nothing for anyone but an
+  // admin).
+  //
+  // This used to demand `canRehomeLevel` for every cross-level copy, which is
+  // `isAdmin || isManagerOfOwner` and — by design (lib/goals/policy.ts) — NEVER
+  // true for the bare owner. So an employee opening their OWN Monthly Goals,
+  // selecting their OWN goal and pressing "Copy to week" was refused with "Only
+  // an admin or the owner's manager can move a goal across levels."
+  //
+  // Re-homing is structural because the goal LEAVES its level. Copying is not:
+  // the source stays exactly where it is, no roll-up edge is created, and the
+  // new weekly row is one the owner could type by hand on the Weekly board with
+  // no gate at all. Gating it harder than the thing it is equivalent to only
+  // removed a shortcut.
+  //
+  // The exception is `asChild`, which DOES create a parent→child roll-up edge —
+  // that is structure, and keeps the original bar.
   if (targetLevel !== src.period) {
     const pol = await policyGate({ id: me.id, isAdmin }, src.employeeId);
-    if (pol && !pol.canRehomeLevel) return { ok: false, error: POLICY_REASONS.rehomeLevel };
+    if (pol) {
+      if (parsed.data.asChild) {
+        if (!pol.canRehomeLevel) return { ok: false, error: POLICY_REASONS.rehomeLevel };
+      } else if (!pol.canCreateOwnChildren) {
+        // Reachable only for a viewer who is neither the owner, their manager,
+        // nor an admin — `loadWritableGoalRow` above has already turned away
+        // anyone who may not write this goal at all.
+        return { ok: false, error: POLICY_REASONS.copyLevel };
+      }
+    }
   }
 
   try {
@@ -1812,6 +1835,33 @@ export async function copyGoalToPeriod(
           teamInvolved: src.teamInvolved,
           teamDependencyPct: src.teamDependencyPct,
           weight: src.weight,
+          // ── CARRY THE REST OF THE GOAL ACROSS (Sir) ────────────────────
+          // Every field below exists on BOTH tables and was silently dropped,
+          // so a copied goal landed on the week stripped of the detail that
+          // made it actionable. `delegatedTo` is the one that mattered most:
+          // it is the DOER, and losing it handed the week a goal with nobody
+          // on it.
+          delegatedTo: src.delegatedTo,
+          shareWithTeam: src.shareWithTeam,
+          goalType: src.goalType,
+          targetDate: src.targetDate,
+          // "Part of Project?" travels as a SET (migration 0184) — the answer
+          // plus the two ids that are only meaningful when it is yes.
+          isProject: src.isProject,
+          projectNodeId: src.projectNodeId,
+          vendorId: src.vendorId,
+          // Incentive crosses a TYPE boundary: goals.incentive_amount is
+          // numeric(14,2) (a string in drizzle) while weekly_goals.incentive_amount
+          // is a NOT-NULL integer. Round through Number and floor at 0 rather
+          // than handing the driver a string it would reject.
+          incentive: src.incentiveEnabled,
+          incentiveAmount: Math.max(0, Math.round(Number(src.incentiveAmount ?? 0)) || 0),
+          incentiveType: src.incentiveKind,
+          // NOT copied, deliberately: actualQty/actualAmount/pctDone/status are
+          // reset above (a copy is fresh work, not a record of work already
+          // done), and evidenceUrl/acceptPct/reviewNotes belong to the source's
+          // own review trail. `priority` has no counterpart on `goals` at all,
+          // so the weekly row keeps its column default.
           pctDone: 0,
           status: "not_started",
           monthGoalId: null, // independent — no roll-up
@@ -1837,7 +1887,6 @@ export async function copyGoalToPeriod(
         detail: `copied ${src.period} ${src.periodKey} → week ${weekStart}`,
       }, me.id);
       revalidateGoals(src.periodKey);
-      revalidatePath("/goals/weekly");
       revalidatePath("/goals/weekly");
       return { ok: true, kind: "weekly", weeklyId: weeklyRow.id };
     }
@@ -2496,9 +2545,11 @@ const BulkCopySchema = z.object({
   targetLevel: z.enum(["year", "quarter", "month", "week", "day"]),
   targetKey: z.string().min(4).max(16),
   /** Collision policy when the destination already holds a same-title goal:
-   *  · undefined / "keep-both" — copy anyway (PHASE 2: true field-level merge)
+   *  · undefined — SKIP (the safe default; see the note in the body)
    *  · "skip"    — don't copy the colliding source goals
-   *  · "replace" — clear the destination's matching goals first, then copy. */
+   *  · "replace" — clear the destination's matching goals first, then copy
+   *  · "keep-both" — copy anyway, duplicates and all. Must be asked for
+   *    EXPLICITLY, so a duplicate is only ever created on purpose. */
   onDuplicate: z.enum(["skip", "replace", "keep-both"]).optional(),
 });
 
@@ -2535,7 +2586,18 @@ export async function bulkCopyGoalsToPeriod(
   let copyIds = d.ids;
   let skipped = 0;
 
-  if (d.onDuplicate === "skip" || d.onDuplicate === "replace") {
+  // NO ACCIDENTAL DUPLICATES (Sir). An unspecified policy now means SKIP, not
+  // "copy anyway".
+  //
+  // The client detects collisions first and only omits the policy when it found
+  // none — but that is a SEPARATE round trip, so a double-click, two open tabs,
+  // or anything added to the destination in between could still land the same
+  // goal on the same week twice. Re-checking here inside the write closes that
+  // window; when the client was right it finds nothing and costs one query.
+  // A deliberate duplicate is still possible — it just has to say "keep-both".
+  const dupPolicy = d.onDuplicate ?? "skip";
+
+  if (dupPolicy === "skip" || dupPolicy === "replace") {
     const employeeId = srcRows[0]?.employeeId;
     if (employeeId) {
       const existing = new Set(
@@ -2543,7 +2605,7 @@ export async function bulkCopyGoalsToPeriod(
           t.trim().toLowerCase(),
         ),
       );
-      if (d.onDuplicate === "skip") {
+      if (dupPolicy === "skip") {
         const keep = srcRows.filter((r) => !existing.has(r.title.trim().toLowerCase()));
         copyIds = keep.map((r) => r.id);
         skipped = d.ids.length - copyIds.length;
