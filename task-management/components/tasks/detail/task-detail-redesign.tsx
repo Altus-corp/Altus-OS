@@ -7,7 +7,6 @@ import Link from "next/link";
 import { formatDate } from "@/lib/format";
 import {
   ChevronLeft,
-  ChevronRight,
   Pencil,
   Copy,
   MoreHorizontal,
@@ -185,34 +184,39 @@ export function TaskDetailRedesign(props: Props) {
         time={timePanel?.state ?? null}
         canOperate={Boolean(timePanel?.canOperate)}
         locked={locked}
+        /* Back arrow ONLY. `WMS > Tasks > #2762` was three pieces of chrome
+           that told the reader nothing they needed: the module never changes,
+           "Tasks" is where the arrow already goes, and the hash is an internal
+           row id — the task's own title sits two lines below in 20px black.
+           What replaces it is the one control that strip really was: a way
+           back. The status pill the band renders right after this is now the
+           first thing the eye lands on. */
         breadcrumb={
-          <nav className="flex items-center gap-1.5 text-[13px] font-semibold text-ink-muted">
-            <Link href="/tasks" className="grid h-7 w-7 place-items-center rounded-lg border border-hairline bg-white text-ink-muted hover:text-ink-strong">
-              <ChevronLeft size={15} />
-            </Link>
-            <span>WMS</span>
-            <ChevronRight size={13} className="text-ink-subtle" />
-            <Link href="/tasks" className="hover:text-ink-strong">Tasks</Link>
-            <ChevronRight size={13} className="text-ink-subtle" />
-            <span className="font-black text-ink-strong">#{task.taskNo ?? "—"}</span>
-          </nav>
+          <Link
+            href="/tasks"
+            aria-label="Back to tasks"
+            title="Back to tasks"
+            className="grid h-8 w-8 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
+          >
+            <ChevronLeft size={16} strokeWidth={2.6} />
+          </Link>
         }
         actions={
           <>
 
           {canEdit && (
-            <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-hairline bg-white px-3.5 py-2 text-[13px] font-bold text-ink-strong hover:bg-surface-soft">
+            <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-[13px] font-bold text-white transition-colors hover:bg-white/20">
               <Pencil size={14} /> Edit Task
             </button>
           )}
           <button
             onClick={() => run(async () => { const r = await duplicateTask(task.id); if (r.ok) router.push(`/tasks/${r.id}`); return r; })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-hairline bg-white px-3.5 py-2 text-[13px] font-bold text-ink-strong hover:bg-surface-soft"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-[13px] font-bold text-white transition-colors hover:bg-white/20"
           >
             <Copy size={14} /> Duplicate
           </button>
           <div className="relative">
-            <button onClick={() => setMenuOpen((v) => !v)} className="grid h-9 w-9 place-items-center rounded-lg border border-hairline bg-white text-ink-muted hover:bg-surface-soft">
+            <button onClick={() => setMenuOpen((v) => !v)} className="grid h-9 w-9 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20">
               <MoreHorizontal size={16} />
             </button>
             {menuOpen && (
@@ -235,7 +239,7 @@ export function TaskDetailRedesign(props: Props) {
             <button
               disabled={pending}
               onClick={() => run(() => (timePanel ? markDoneAction(task.id) : setTaskStatus(task.id, "done", expectedUpdatedAt)))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#6d28d9] px-4 py-2 text-[13px] font-bold text-white hover:bg-[#5b21b6] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#B80D22] shadow-xs transition-colors hover:bg-white/90 disabled:opacity-50"
             >
               {pending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark as Done
             </button>
@@ -282,14 +286,17 @@ export function TaskDetailRedesign(props: Props) {
                 chip stays: the band shows it inside a single meta LINE, where a
                 chip is the thing that makes it scannable. */}
             {task.subject && (
-              <span className="inline-block rounded-lg bg-[color-mix(in_srgb,#6d28d9_9%,white)] px-3 py-1 text-[12.5px] font-bold text-[#6d28d9]">
+              <span className="inline-block rounded-lg bg-[color-mix(in_srgb,#B80D22_9%,white)] px-3 py-1 text-[12.5px] font-bold text-[#B80D22]">
                 {task.subject}
               </span>
             )}
           </div>
 
-          {/* Meta row */}
-          <div className="mb-6 grid grid-cols-4 gap-3 rounded-2xl border border-hairline bg-surface-card p-4 max-md:grid-cols-2">
+          {/* Meta row — four separate pills, not four cells sharing one slab.
+              Each fact gets its own hairline card so the eye can grab just the
+              one it came for; the gap between them does the work the internal
+              dividers used to. */}
+          <div className="mb-6 grid grid-cols-4 gap-3 max-md:grid-cols-2">
             <Meta icon={<Building2 size={16} />} label="Client" value={task.client ?? "—"} />
             <MetaPerson label="Created By" name={task.creatorName} url={task.creatorAvatarUrl} sub={formatDate(task.createdAt)} />
             <MetaPerson label="Assigned To" name={task.doerName} url={task.doerAvatarUrl} dot />
@@ -372,11 +379,21 @@ export function TaskDetailRedesign(props: Props) {
 
 function TabBtn({ active, onClick, icon, label, count }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count?: number }) {
   return (
-    <button onClick={onClick} className={`relative inline-flex items-center gap-1.5 px-3.5 py-2.5 text-[13.5px] font-bold transition-colors ${active ? "text-altus-red-deep" : "text-ink-muted hover:text-ink-strong"}`}>
+    // The active line is a real `border-b-2` on the button, not an absolutely
+    // positioned span: the strip sits on the row's own bottom border, so the
+    // two now share a baseline instead of the indicator floating a pixel off
+    // it. `-mb-px` pulls it over that border rather than stacking under it.
+    <button
+      onClick={onClick}
+      className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-[13.5px] transition-colors ${
+        active
+          ? "border-[#B80D22] font-bold text-[#B80D22]"
+          : "border-transparent font-bold text-ink-muted hover:text-ink-strong"
+      }`}
+    >
       {icon}
       {label}
       {count != null && count > 0 && <span className="rounded-full bg-surface-soft px-1.5 py-0.5 text-[10.5px] font-bold text-ink-muted">{count}</span>}
-      {active && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded-full bg-altus-red" />}
     </button>
   );
 }
@@ -390,9 +407,14 @@ function Card({ title, children, flush }: { title: string; children: React.React
   );
 }
 
+/** One metadata pill — CLIENT / DUE DATE. Shares its shell with
+ *  <MetaPerson> via META_PILL so the four never drift apart. */
+const META_PILL =
+  "flex items-center gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs dark:border-slate-800 dark:bg-slate-900";
+
 function Meta({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className={META_PILL}>
       <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-surface-soft text-ink-muted">{icon}</span>
       <div className="min-w-0">
         <div className="text-[11px] font-bold uppercase tracking-wide text-ink-subtle">{label}</div>
@@ -404,7 +426,7 @@ function Meta({ icon, label, value }: { icon: React.ReactNode; label: string; va
 
 function MetaPerson({ label, name, url, sub, dot }: { label: string; name: string | null; url?: string | null; sub?: string; dot?: boolean }) {
   return (
-    <div className="flex items-center gap-2.5">
+    <div className={META_PILL}>
       <Avatar name={name} url={url} size={36} />
       <div className="min-w-0">
         <div className="text-[11px] font-bold uppercase tracking-wide text-ink-subtle">{label}</div>
@@ -450,7 +472,7 @@ function TaskDetailsCard({ task, totalActiveSeconds, canEdit, onEstimate }: { ta
           label="Tags"
           value={
             <span className="flex flex-wrap justify-end gap-1">
-              {(task.tags ?? []).length > 0 ? (task.tags ?? []).map((t) => <span key={t} className="rounded-md bg-[color-mix(in_srgb,#6d28d9_9%,white)] px-2 py-0.5 text-[11.5px] font-bold text-[#6d28d9]">{t}</span>) : <span className="text-[13px] text-ink-subtle">—</span>}
+              {(task.tags ?? []).length > 0 ? (task.tags ?? []).map((t) => <span key={t} className="rounded-md bg-[color-mix(in_srgb,#B80D22_9%,white)] px-2 py-0.5 text-[11.5px] font-bold text-[#B80D22]">{t}</span>) : <span className="text-[13px] text-ink-subtle">—</span>}
             </span>
           }
         />

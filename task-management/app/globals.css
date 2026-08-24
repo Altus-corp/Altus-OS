@@ -2596,6 +2596,26 @@ html {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-ink-subtle) 35%, transparent) transparent;
 }
+/* The board surface is a canvas you can grab and throw sideways. The cursor
+   says so everywhere EXCEPT on things that do their own thing when clicked
+   (buttons, links, inputs) - cards keep their own `cursor-grab` utility. While
+   a pan is in flight the grabbing cursor wins over every child, so the hand
+   doesn't flicker back to a pointer as it sweeps across the columns. */
+.kanban-board-container {
+  cursor: grab;
+}
+.kanban-board-container :is(button, a, input, textarea, select) {
+  cursor: pointer;
+}
+.kanban-board-container :is(input, textarea) {
+  cursor: text;
+}
+.kanban-board-container.is-panning,
+.kanban-board-container.is-panning * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 .kanban-scroll::-webkit-scrollbar {
   height: 10px;
   width: 10px;

@@ -156,7 +156,10 @@ export function TaskTimePanel(props: Props) {
                   type="button"
                   disabled={pending}
                   onClick={() => act(() => startWorkAction(taskId))}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-4 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-black disabled:opacity-50"
+                  // Start Work is the timer's primary CTA on every surface it appears
+                  // on (hero band, rail, this panel), so it wears the brand
+                  // crimson here too instead of a neutral near-black.
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#B80D22] px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#960B1C] disabled:opacity-50"
                 >
                   {pending ? (
                     <Loader2 size={15} className="animate-spin" />

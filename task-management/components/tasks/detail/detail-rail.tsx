@@ -65,8 +65,10 @@ function RailCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-hairline bg-surface-card p-5">
-      <div className="mb-4 flex items-center gap-2">
+    <section className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      {/* `space-y-3` owns the gap to the body, so no `mb-*` here — two sources
+          of the same spacing is how the three cards drifted apart before. */}
+      <div className="flex items-center gap-2">
         <Icon size={16} className="text-altus-red" />
         <h2 className="text-[14px] font-black text-ink-strong">{title}</h2>
         {action && <div className="ml-auto">{action}</div>}
@@ -239,7 +241,7 @@ export function TimeSpentCard({
             <button
               type="button"
               onClick={() => run(false, () => pauseWorkAction(taskId))}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-[12.5px] font-bold text-white transition-colors hover:bg-amber-600"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-amber-600"
             >
               <Pause size={14} /> Stop
             </button>
@@ -247,7 +249,7 @@ export function TimeSpentCard({
             <button
               type="button"
               onClick={() => run(true, () => startWorkAction(taskId))}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[12.5px] font-bold text-white transition-colors hover:bg-emerald-700"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#B80D22] px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#960B1C]"
             >
               <Play size={14} /> {r.sessionCount > 0 ? "Resume" : "Start Work"}
             </button>
@@ -257,7 +259,7 @@ export function TimeSpentCard({
               type="button"
               onClick={() => setConfirmRestart(true)}
               title="Reset this session's elapsed time to zero"
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-hairline bg-white px-3 py-2 text-[12.5px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-[12.5px] font-semibold text-ink-strong transition-colors hover:bg-surface-soft"
             >
               <RotateCcw size={14} /> Restart
             </button>
