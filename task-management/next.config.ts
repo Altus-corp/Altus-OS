@@ -20,7 +20,11 @@ const CSP = [
   "object-src 'none'",
   "frame-ancestors 'self'",
   "form-action 'self'",
-  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:",
+  // va.vercel-scripts.com is named because app/layout.tsx renders
+  // <SpeedInsights />, whose script is served from there. Without it the policy
+  // blocked the very script the app asks for, logging a CSP violation on every
+  // page load. Named explicitly rather than widening script-src to https:.
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://va.vercel-scripts.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
