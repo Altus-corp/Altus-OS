@@ -30,6 +30,8 @@ import {
   SectionSearchBox,
 } from "@/components/dashboard/section-chrome";
 import { AgingTaskDrawer } from "@/components/dashboard/aging-task-drawer";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 
 /**
@@ -406,6 +408,43 @@ export function AgingHeatmap({
   const maxTotal = Math.max(...top12.map((r) => r.total), 1);
 
   const totalAging = enriched.reduce((s, r) => s + r.total, 0);
+
+  /* Exports the TWELVE LANES ON SCREEN, in the order they are sorted, not the
+     whole roster — `top12` is what the section renders and what the reader is
+     asking to send. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Aging Heatmap",
+      subtitle: "Pending tasks by how long they have been open",
+      meta: [
+        { label: "Sort by", value: sortMode },
+        ...(ageFilter
+          ? [
+              {
+                label: "Age filter",
+                value: AGE_BUCKETS.find((b) => b.id === ageFilter)?.label ?? ageFilter,
+              },
+            ]
+          : []),
+        ...(localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : []),
+      ],
+      summary: `${enriched.length} ${enriched.length === 1 ? "person" : "people"} · ${totalAging} pending`,
+      columns: [
+        { label: "Person", weight: 3, align: "left" },
+        ...DISPLAY_BUCKETS.map((b) => ({
+          label: b.label,
+          weight: 1,
+          align: "right" as const,
+        })),
+        { label: "Total", weight: 1, align: "right" },
+      ],
+      rows: top12.map((r) => [
+        r.employeeName,
+        ...DISPLAY_BUCKETS.map((b) => String(r.buckets[b.id] ?? 0)),
+        String(r.total),
+      ]),
+    };
+  }, [top12, enriched.length, totalAging, sortMode, ageFilter, localQuery]);
   const criticalTotal = enriched.reduce(
     (s, r) => s + CRITICAL_BUCKETS.reduce((acc, k) => acc + r.buckets[k], 0),
     0,
@@ -448,6 +487,7 @@ export function AgingHeatmap({
         }
         actions={
           <>
+            <SectionDispatch report={buildReport} />
             {/* The shared section search box, not a hand-rolled input: it is
                 already the debounced, Esc-to-clear control the two delegation
                 boards use, so all three toolbars read as one system. Sits left

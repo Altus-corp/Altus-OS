@@ -34,7 +34,9 @@ import {
   nextSortConfig,
   type SortConfig,
 } from "./workload-cell";
-import { PeriodRangePicker } from "./period-range-picker";
+import { PeriodRangePicker, periodLabel } from "./period-range-picker";
+import { SectionDispatch } from "../section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import {
   CollapseToggle,
   CollapsibleBody,
@@ -854,8 +856,102 @@ export function ManagerActivityTable({
   // A fragment, not a nested flex: DashboardSectionHeader's actions slot is
   // already the flex row, and wrapping again put this section's gutter under
   // its own control rather than the dashboard's.
+  /* THE EXPORT SNAPSHOT — built when the button is pressed, never before.
+     It walks `rows`, which is the SORTED, SEARCHED list actually on screen, and
+     descends into the members and their five categories, so the PDF carries the
+     reader's whole view rather than a fresh unfiltered query. */
+  const buildReport = React.useCallback((): SectionReport => {
+    const out: SectionReport = {
+      title: "Who is delegating, and how much",
+      subtitle: targets
+        ? `Targets for this window: ${targets.goals} goals · ${targets.tasks} tasks · ${targets.commitments} commitments`
+        : undefined,
+      meta: [
+        { label: "Date Range", value: periodLabel(period, custom) },
+        ...(targets
+          ? [
+              {
+                label: "Working days",
+                value: `${targets.workingDays} of ${targets.calendarDays}`,
+              },
+            ]
+          : []),
+        ...(query.trim() ? [{ label: "Search", value: query.trim() }] : []),
+      ],
+      summary: `${rows.length} ${rows.length === 1 ? "manager" : "managers"}`,
+      columns: [
+        { label: "Manager / Member", weight: 3, align: "left" },
+        ...WORKLOAD_FAMILIES.flatMap((f) => [
+          { label: `${f.label} — Self`, weight: 1.4, align: "right" as const },
+          { label: `${f.label} — Out`, weight: 1.4, align: "right" as const },
+          { label: f.totalLabel, weight: 1.3, align: "right" as const },
+        ]),
+        { label: "Grand Total", weight: 1.2, align: "right" },
+      ],
+      rows: [],
+      depth: [],
+    };
+    const push = (cells: string[], depth: number) => {
+      out.rows.push(cells);
+      out.depth!.push(depth);
+    };
+    for (const row of rows) {
+      const line = WORKLOAD_FAMILIES.flatMap((f) => {
+        const { actual, headcount } = rosterTotals(row, f.key);
+        return ["—", "—", `${actual} / ${targets ? targets[f.key] * headcount : 0}`];
+      });
+      push(
+        [
+          `${row.managerName} (${row.directReports} direct ${row.directReports === 1 ? "report" : "reports"})`,
+          ...line,
+          String(row.members.reduce((s, m) => s + m.createdTotal, 0)),
+        ],
+        0,
+      );
+      // Members and their categories only when the reader had them OPEN — the
+      // export is a snapshot of the view, not of everything behind it.
+      if (!openIds.has(row.managerId)) continue;
+      for (const mem of row.members) {
+        push(
+          [
+            mem.isSelf ? `Self — ${mem.employeeName}` : mem.employeeName,
+            ...WORKLOAD_FAMILIES.flatMap((f) => {
+              const split = mem.created[f.key];
+              const selfT = cellTarget(targets!, f.key, "self", mem.directReports);
+              const outT = cellTarget(targets!, f.key, "downward", mem.directReports);
+              return [
+                selfT != null ? `${split.self} / ${selfT}` : String(split.self),
+                outT != null ? `${delegatedOut(split)} / ${outT}` : String(delegatedOut(split)),
+                String(split.total),
+              ];
+            }),
+            String(mem.createdTotal),
+          ],
+          1,
+        );
+        if (!openMembers.has(mem.employeeId)) continue;
+        for (const rel of WORKLOAD_RELATIONS) {
+          push(
+            [
+              rel.label,
+              ...WORKLOAD_FAMILIES.flatMap((f) => {
+                const v = mem.created[f.key][rel.key];
+                const t = cellTarget(targets!, f.key, rel.key, mem.directReports);
+                return ["", t != null ? `${v} / ${t}` : String(v), ""];
+              }),
+              "",
+            ],
+            2,
+          );
+        }
+      }
+    }
+    return out;
+  }, [rows, targets, period, custom, query, openIds, openMembers]);
+
   const controls = (
     <>
+      <SectionDispatch report={buildReport} />
       <SectionSearchBox
         query={query}
         onQuery={setQuery}

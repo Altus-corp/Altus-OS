@@ -13,6 +13,8 @@ import {
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 import { useReducedMotion } from "@/lib/motion-utils";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import {
   SectionPagination,
   SectionSearchBox,
@@ -261,6 +263,35 @@ export function PerformanceByPersonTable({
   // pager is the control the header slot was built for: it reads "1–8 of 14"
   // beside the fold button, and the card is exactly as tall as one page.
   const paged = usePagedRows(rows, PAGE);
+
+  /* `rows`, not `people`: the search and the sort the reader applied are what
+     this section is showing, and the export has to be that — not the roster it
+     started from. The whole list goes in, not just the current PAGE: a reader
+     sending "the overdue report" means the report, not sheet 2 of 4. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Overdue Tasks by Person",
+      subtitle: "On-time rate and late spread · heaviest overdue burden first",
+      meta: query.trim() ? [{ label: "Search", value: query.trim() }] : [],
+      summary: `${rows.length} ${rows.length === 1 ? "person" : "people"}`,
+      columns: [
+        { label: "Person", weight: 3, align: "left" },
+        { label: "On-time rate", weight: 1.4, align: "right" },
+        ...SPREAD_COLS.map((c) => ({
+          label: `${c.label} late`,
+          weight: 1,
+          align: "right" as const,
+        })),
+        { label: "Late", weight: 1, align: "right" },
+      ],
+      rows: rows.map((p) => [
+        p.employeeName,
+        p.done > 0 ? `${Math.round((p.onTime / p.done) * 100)}%` : "—",
+        ...SPREAD_COLS.map((c) => String(p.lateSpread[c.key])),
+        String(p.late),
+      ]),
+    };
+  }, [rows, query]);
   const visible = paged.visible;
 
   // Re-sorting reshuffles who is on which page, so staying on page 3 would show
@@ -303,6 +334,7 @@ export function PerformanceByPersonTable({
           {/* `rows`, not `people` — the dispatch list is what this section is
               currently SHOWING, so "select all" means the filtered set the
               reader is looking at rather than the whole roster. */}
+          <SectionDispatch report={buildReport} />
           <SectionSearchBox
             query={query}
             onQuery={setQuery}

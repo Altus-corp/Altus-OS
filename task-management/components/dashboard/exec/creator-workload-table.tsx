@@ -31,7 +31,9 @@ import {
   nextSortConfig,
   type SortConfig,
 } from "./workload-cell";
-import { PeriodRangePicker } from "./period-range-picker";
+import { PeriodRangePicker, periodLabel } from "./period-range-picker";
+import { SectionDispatch } from "../section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import {
   CollapseToggle,
   CollapsibleBody,
@@ -315,8 +317,67 @@ export function CreatorWorkloadTable({
   // A fragment, not a nested flex: DashboardSectionHeader's actions slot is
   // already the flex row, and wrapping again put this section's gutter under
   // its own control rather than the dashboard's.
+  /* Built on press, off the sorted+searched `rows` actually on screen. The
+     five-category sub-rows are included only for the employees the reader had
+     expanded, so the PDF is the view rather than the whole dataset. */
+  const buildReport = React.useCallback((): SectionReport => {
+    const out: SectionReport = {
+      title: "Who is creating how much work",
+      subtitle: targets
+        ? `Targets for this window: ${targets.goals} goals · ${targets.tasks} tasks · ${targets.commitments} commitments`
+        : undefined,
+      meta: [
+        { label: "Date Range", value: periodLabel(period, custom) },
+        ...(targets
+          ? [
+              {
+                label: "Working days",
+                value: `${targets.workingDays} of ${targets.calendarDays}`,
+              },
+            ]
+          : []),
+        ...(query.trim() ? [{ label: "Search", value: query.trim() }] : []),
+      ],
+      summary: `${rows.length} ${rows.length === 1 ? "person" : "people"}`,
+      columns: [
+        { label: "Employee", weight: 3, align: "left" },
+        ...WORKLOAD_FAMILIES.map((f) => ({
+          label: f.label,
+          weight: 1.6,
+          align: "right" as const,
+        })),
+        { label: "Grand Total", weight: 1.2, align: "right" },
+      ],
+      rows: [],
+      depth: [],
+    };
+    for (const row of rows) {
+      out.rows.push([
+        row.employeeName,
+        ...WORKLOAD_FAMILIES.map((f) => String(splitOf(row, f.key).total)),
+        String(row.grandTotal),
+      ]);
+      out.depth!.push(0);
+      if (!openIds.has(row.employeeId) || !targets) continue;
+      for (const rel of WORKLOAD_RELATIONS) {
+        out.rows.push([
+          rel.label,
+          ...WORKLOAD_FAMILIES.map((f) => {
+            const v = splitOf(row, f.key)[rel.key];
+            const t = cellTarget(targets, f.key, rel.key, row.directReports);
+            return t != null ? `${v} / ${t}` : String(v);
+          }),
+          "",
+        ]);
+        out.depth!.push(1);
+      }
+    }
+    return out;
+  }, [rows, targets, period, custom, query, openIds]);
+
   const controls = (
     <>
+      <SectionDispatch report={buildReport} />
       <SectionSearchBox query={query} onQuery={setQuery} placeholder="Search employee..." />
       <PeriodRangePicker
         period={period}

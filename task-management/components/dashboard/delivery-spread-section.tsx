@@ -11,6 +11,8 @@ import {
   DASHBOARD_CARD_PADDED,
 } from "@/components/dashboard/section-chrome";
 import { PageShell } from "@/components/layout/page-shell";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 
 /**
  * DELIVERY VS DUE DATE — the 12-bucket spread.
@@ -41,6 +43,29 @@ export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) 
   // stacked at the top of the card, which put a second, larger masthead
   // directly under the section's actual one.
   const rate = dist.dated > 0 ? Math.round((dist.onTime / dist.dated) * 100) : 0;
+
+  /* A distribution, not a roster — so the report's rows are the BUCKETS, which
+     is the only thing this section actually shows. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Delivery vs Due Date",
+      subtitle: "How far before or after the due date completed work landed",
+      meta: [{ label: "On-time rate", value: `${rate}%` }],
+      summary: `${dist.onTime} on or before · ${dist.late} late · ${dist.dated} dated`,
+      columns: [
+        { label: "Band", weight: 3, align: "left" },
+        { label: "Tasks", weight: 1, align: "right" },
+        { label: "Share", weight: 1, align: "right" },
+      ],
+      // `key` IS the label here — FINE_AGING_BUCKETS is a union of the written
+      // band names ("4 to 7 days overdue"), not of slugs.
+      rows: dist.buckets.map((b) => [
+        b.key,
+        String(b.count),
+        dist.dated > 0 ? `${Math.round((b.count / dist.dated) * 100)}%` : "—",
+      ]),
+    };
+  }, [dist, rate]);
 
   return (
     <PageShell as="section" width="full" py={false} aria-label="Delivery vs due date">
@@ -73,6 +98,7 @@ export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) 
                 <span className="tabular-nums text-ink-strong">{dist.late}</span> Late
               </span>
             </span>
+            <SectionDispatch report={buildReport} />
             <CollapseToggle
               expanded={open}
               onToggle={() => setOpen((v) => !v)}

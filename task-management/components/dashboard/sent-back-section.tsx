@@ -16,6 +16,8 @@ import {
   SectionSearchBox,
 } from "@/components/dashboard/section-chrome";
 import { matchesSearch } from "@/lib/client/section-search";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import { PageShell } from "@/components/layout/page-shell";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 
@@ -72,6 +74,28 @@ export function SentBackSection({
   // the roster and the privacy rule already are.
   const [query, setQuery] = React.useState("");
 
+  /* Mirrors the panel below: the same privacy filter, then the same search.
+     Duplicating the RULE would be a bug waiting to happen, so both sides run
+     the identical two expressions in the identical order. */
+  const buildReport = React.useCallback((): SectionReport => {
+    const all = byPerson ?? [];
+    const permitted = isAdmin ? all : all.filter((p) => p.employeeId === meId);
+    const people = query.trim()
+      ? permitted.filter((p) => matchesSearch(query, p.employeeName))
+      : permitted;
+    return {
+      title: "Sent-back Work",
+      subtitle: "Tasks an Admin declined and returned, by who is carrying them",
+      meta: query.trim() ? [{ label: "Search", value: query.trim() }] : [],
+      summary: `${people.length} ${people.length === 1 ? "person" : "people"} · ${total} sent back`,
+      columns: [
+        { label: "Person", weight: 3, align: "left" },
+        { label: "Sent back", weight: 1, align: "right" },
+      ],
+      rows: people.map((p) => [p.employeeName, String(p.count ?? 0)]),
+    };
+  }, [byPerson, isAdmin, meId, query, total]);
+
   return (
     <PageShell as="section" width="full" py={false} aria-label="Sent-back work">
       <DashboardSectionHeader
@@ -84,6 +108,7 @@ export function SentBackSection({
         subtitle="Tasks an Admin declined and returned. Left: who is carrying them · Right: aged against each task's effective due date (red = overdue)."
         actions={
           <>
+          <SectionDispatch report={buildReport} />
           <SectionSearchBox
             query={query}
             onQuery={setQuery}

@@ -3,6 +3,8 @@ import * as React from "react";
 import { ChevronRight, Crown, Inbox, Trophy } from "lucide-react";
 import type { TopPerformer } from "@/lib/types";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import { useCountUp } from "@/lib/use-count-up";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
@@ -144,6 +146,31 @@ export function TopPerformersSection({
     [performers, sectionQuery, localQuery],
   );
 
+  /* Exports the leaderboard AS FILTERED — `visible`, not the raw `performers`
+     — so a search narrows the PDF the same way it narrows the screen. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Top Performers",
+      subtitle: "Completed tasks, and how many landed on or before the due date",
+      meta: localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : [],
+      summary: `${visible.length} ${visible.length === 1 ? "person" : "people"}`,
+      columns: [
+        { label: "Rank", weight: 0.7, align: "right" },
+        { label: "Person", weight: 3, align: "left" },
+        { label: "Department", weight: 2, align: "left" },
+        { label: "Completed", weight: 1.2, align: "right" },
+        { label: "On time", weight: 1.2, align: "right" },
+      ],
+      rows: visible.map((p) => [
+        `#${p.rank}`,
+        p.employeeName,
+        p.department ?? "—",
+        String(p.doneCount),
+        `${p.completedOnTime} / ${p.datedCompletions}`,
+      ]),
+    };
+  }, [visible, localQuery]);
+
   // CAPPED HERE TOO, not just server-side. The query sends
   // TOP_PERFORMER_COUNT, but this view slices blind — `rest` was "everything
   // after the third", so whatever the payload happened to hold became the list
@@ -169,6 +196,7 @@ export function TopPerformersSection({
         subtitle="Ranked by completed tasks — click any member to view their completed task list."
         actions={
           <>
+          <SectionDispatch report={buildReport} />
           <SectionSearchBox
             query={localQuery}
             onQuery={setLocalQuery}

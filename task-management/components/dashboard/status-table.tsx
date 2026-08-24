@@ -24,6 +24,8 @@ import {
   ArrowLeftRight,
 } from "lucide-react";
 import type { EmployeeStatusRow, StatusCellBucket, ViewMode } from "@/lib/types";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import { StatusCellPopover } from "./status-cell-popover";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
 import { useKpiFocus, setKpiFocus } from "@/lib/client/kpi-focus";
@@ -498,6 +500,33 @@ export function StatusTable({
     focusColumns !== null;
 
   // Page the already-sorted TanStack rows. Keyed off the row model (not
+  /* `filtered` — the rows the table is actually showing after its search, its
+     department picker and any KPI focus. Exporting the raw roster instead would
+     hand back a document that contradicts the screen it came from. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Status by Doer",
+      subtitle: "Open work per person, by status",
+      meta: [
+        { label: "View", value: view === "doer" ? "By doer" : "By initiator" },
+        ...(query.trim() ? [{ label: "Search", value: query.trim() }] : []),
+        ...(selectedDepts.length > 0
+          ? [{ label: "Department", value: selectedDepts.join(", ") }]
+          : [{ label: "Department", value: "All" }]),
+        ...(kpiFocus ? [{ label: "Focused on", value: kpiFocus }] : []),
+      ],
+      summary: `${filtered.length} ${filtered.length === 1 ? "person" : "people"}`,
+      columns: [
+        { label: "Person", weight: 2.6, align: "left" },
+        ...STATUS_COLUMNS.map((c) => ({ label: c.label, weight: 1, align: "right" as const })),
+      ],
+      rows: filtered.map((r) => [
+        r.employeeName,
+        ...STATUS_COLUMNS.map((c) => String(r[c.key] ?? 0)),
+      ]),
+    };
+  }, [filtered, query, selectedDepts, kpiFocus, view]);
+
   // `filtered`) so paging follows the table's own sort order.
   const pagedRows = usePagedRows(table.getRowModel().rows, PAGE);
 
@@ -564,6 +593,7 @@ export function StatusTable({
           <div className="flex items-center gap-1.5 max-md:flex-wrap">
             {/* `filtered`, so the dispatch list follows the table's own search,
                 department picker and KPI focus rather than the raw roster. */}
+            <SectionDispatch report={buildReport} />
             <SectionSearchBox query={query} onQuery={setQuery} />
             {departments.length > 0 && (
               <DepartmentSelect

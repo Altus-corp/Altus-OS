@@ -5,6 +5,8 @@ import { CalendarCheck } from "lucide-react";
 import type { DoneOnTime } from "@/lib/types";
 import { Gauge } from "./viz/gauge";
 import { DashboardSectionHeader } from "@/components/dashboard/section-header";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import {
   CollapseToggle,
   CollapsibleBody,
@@ -59,6 +61,29 @@ export function OnTimeGauge({ data }: { data: DoneOnTime }) {
   const active = data[BASIS];
   const hasData = active.dated > 0 && active.onTime + active.late > 0;
 
+  /* A gauge, not a roster: the export carries the same four figures the cards
+     show, plus the late spread the reader can break them down into. */
+  const buildReport = React.useCallback((): SectionReport => {
+    const rate = active.dated > 0 ? Math.round((active.onTime / active.dated) * 100) : 0;
+    return {
+      title: "Delivered on Time",
+      subtitle: "Completed tasks delivered on or before the due date",
+      meta: [{ label: "Basis", value: BASIS === "revised" ? "Revised due date" : "Original due date" }],
+      summary: `${rate}% on time · ${active.onTime} of ${active.dated} dated completions`,
+      columns: [
+        { label: "Measure", weight: 3, align: "left" },
+        { label: "Tasks", weight: 1, align: "right" },
+        { label: "Share", weight: 1, align: "right" },
+      ],
+      rows: [
+        ["On time", String(active.onTime), `${rate}%`],
+        ["Late", String(active.late), active.dated > 0 ? `${100 - rate}%` : "—"],
+        ["Dated completions", String(active.dated), "100%"],
+        ["Undated (no due date)", String(active.undated), "—"],
+      ],
+    };
+  }, [active]);
+
   return (
     <div className="flex min-w-0 flex-col">
       {/* Header ABOVE this card — see components/dashboard/section-header.tsx. */}
@@ -79,11 +104,14 @@ export function OnTimeGauge({ data }: { data: DoneOnTime }) {
         /* Collapse only. The Original/Revised segmented toggle that used to sit
            to its left is gone — see BASIS above. */
         actions={
+          <>
+          <SectionDispatch report={buildReport} />
           <CollapseToggle
             expanded={sectionOpen}
             onToggle={() => setSectionOpen((v) => !v)}
             label="the On-time rate"
           />
+          </>
         }
       />
       <CollapsibleBody expanded={sectionOpen}>
