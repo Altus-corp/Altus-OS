@@ -181,7 +181,10 @@ export function SectionDispatch({ report }: { report: () => SectionReport }) {
           onClick={() => openWith("email")}
           title="Auto-Send PDF via Email"
           aria-label="Auto-Send PDF via Email"
-          className={`${ICON_BTN} text-blue-600 hover:bg-blue-50`}
+          // Brand crimson, not the generic blue it shipped as. WhatsApp keeps
+          // its green: that one is the SERVICE's colour and a reader finds it
+          // by that, whereas the mail icon has no brand of its own to borrow.
+          className={`${ICON_BTN} text-[#B80D22] hover:bg-red-50`}
         >
           <Mail className="size-4" strokeWidth={2.4} />
         </button>
