@@ -39,6 +39,7 @@ import {
 import { acknowledgeWeek, getWeekReportState } from "@/lib/attendance/week-report";
 import { reportedWeekFor, weekLabel } from "@/lib/attendance/week-loss";
 import { isDayClosedOut } from "@/lib/queries/daily-checklist";
+import { hasCheckedOutOn } from "@/lib/queries/attendance";
 import { assertMonthEditable } from "@/lib/reports/attendance-freeze";
 import { weekCommitSatisfied, managerApproveSatisfied } from "@/lib/goals/gates-predicates";
 import { isSaturdayIST, isWeekdayIST } from "@/lib/goals/gate-day";
@@ -60,6 +61,29 @@ import { withTimeout } from "@/lib/db/with-timeout";
 type ActionResult<T = unknown> =
   | ({ ok: true } & T)
   | { ok: false; error: string };
+
+/**
+ * The close-out redirect contract, shared by the gate below and the Attendance
+ * page's punch card.
+ *
+ * WHY A STRUCTURED FIELD AND NOT A STRING MATCH: the punch card already routes
+ * two other ritual gates by sniffing the error text for "Goals › Commit" /
+ * "Goals › Approve". That works until someone rewords a message, at which point
+ * the deep-link silently stops happening and nobody notices. This gate returns
+ * the destination explicitly so a copy edit can never break the navigation.
+ *
+ * `redirectTo` is OPTIONAL on the failure branch — every other refusal in this
+ * file keeps returning a plain `{ ok: false, error }` and every existing caller
+ * that only reads `.ok` / `.error` is unaffected.
+ */
+export const CLOSEOUT_REDIRECT_TO = "/my-day";
+export const CLOSEOUT_BLOCK_MESSAGE =
+  "Please finish your day before checking out. Review your day and click Finish My Day to complete checkout.";
+
+/** `punchAttendance`'s result: the shared shape plus the optional redirect hint. */
+type PunchActionResult =
+  | { ok: true; date: string }
+  | { ok: false; error: string; redirectTo?: string };
 
 const PunchSchema = z
   .object({
@@ -103,7 +127,7 @@ export async function punchAttendance(input: {
   kind: "in" | "out";
   note?: string;
   location?: { lat: number; lng: number; accuracyM: number };
-}): Promise<ActionResult<{ date: string }>> {
+}): Promise<PunchActionResult> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
@@ -163,14 +187,42 @@ export async function punchAttendance(input: {
     }
   }
 
-  // ── Close-out gate (NEW, default OFF) — Sir's checkout ORDER ─────────
+  // ── Close-out gate — Sir's checkout ORDER ────────────────────────────
   // At clock-OUT you first close out today's commitments (mark done / 0-100%),
   // THEN DCC (below), THEN the punch writes. Sits ABOVE the DCC block so the
-  // order is enforced. FAIL-OPEN; honors CHECKOUT_CLOSEOUT_GATE_ON (default off).
+  // order is enforced.
+  //
+  // ON BY DEFAULT, killed with CHECKOUT_CLOSEOUT_GATE_OFF=true — see
+  // checkoutCloseoutGateOn(). (The old "(NEW, default OFF)" note here was left
+  // over from when the gate shipped dark; it has been live since the daily loop
+  // was restored, and the env var is the recovery path if checkout ever jams.)
+  //
+  // Refusing here sends the employee to Daily Goals & Commitments (/my-day)
+  // rather than leaving them stuck on a button that will not work: "Finish My
+  // Day" there closes the day and fires the SAME check-out automatically
+  // (autoPunch("out") → syncDayPunch → this action, with the day now closed).
+  // That ordering is what makes the gate a detour and not a dead end.
   if (kind === "out" && checkoutCloseoutGateOn()) {
-    const closed = await isDayClosedOut(me.id, today).catch(() => true);
+    // ALREADY CHECKED OUT ⇒ nothing left to gate. Someone who has clocked out
+    // must never be bounced to the planner again, whatever state their plan is
+    // in: there is no checkout left to permit, and the duplicate punch is
+    // refused a few lines down with the honest "You already checked out today."
+    // Without this guard, a second click on a day that was never closed out
+    // would redirect them into a ritual that cannot change the outcome.
+    // FAIL-OPEN like every other read on this path: on error we assume NOT
+    // checked out, which leaves the gate below to make the decision exactly as
+    // it did before — a read hiccup can never skip the rule.
+    const alreadyOut = await hasCheckedOutOn(me.id, today).catch(() => false);
+    const closed = alreadyOut ? true : await isDayClosedOut(me.id, today).catch(() => true);
     if (!closed) {
-      return { ok: false, error: "Mark your today's commitment before you clock out — open Goals › Plan my day, then Finish day." };
+      // The refusal now carries WHERE to send them. The Attendance page's punch
+      // card navigates to it; the mobile route and any other caller that only
+      // reads `.error` behave exactly as before.
+      return {
+        ok: false,
+        error: CLOSEOUT_BLOCK_MESSAGE,
+        redirectTo: CLOSEOUT_REDIRECT_TO,
+      };
     }
   }
 
