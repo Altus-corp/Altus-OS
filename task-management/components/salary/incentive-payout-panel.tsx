@@ -8,6 +8,11 @@ import { formatInr } from "@/lib/format";
 import { fireToast } from "@/lib/toast";
 import type { IncentivePayoutBoard, IncentivePayoutRow } from "@/lib/queries/incentive-payout";
 import { payIncentivesWithRun } from "@/app/(app)/salary/incentive-payout/actions";
+import {
+  ReorderableTh,
+  useColumnOrder,
+  type ColumnOrderControl,
+} from "@/components/ui/reorderable-columns";
 
 const GREEN = "#E10600";
 const GREEN_DEEP = "#A80400";
@@ -20,6 +25,56 @@ const AMBER = "#d97706";
  * kill-switch is off the action is a server-side no-op, so the button is
  * disabled and the panel shows a clear disabled banner.
  */
+/**
+ * The payout board columns. `header` carries the icon + text run the design
+ * uses; `label` is the plain accessible name for the drag handle, which cannot
+ * read a name out of JSX. The trailing Action rail is anchored to the right
+ * edge where the pay button belongs.
+ */
+const PAYOUT_COLUMNS: {
+  id: string;
+  label: string;
+  header: React.ReactNode;
+  align?: "right";
+}[] = [
+  { id: "person", label: "Person", header: "Person" },
+  {
+    id: "booked",
+    label: "Booked",
+    align: "right",
+    header: (
+      <span className="inline-flex items-center gap-1">
+        <HandCoins size={13} style={{ color: AMBER }} /> Booked
+      </span>
+    ),
+  },
+  {
+    id: "accrued",
+    label: "Accrued",
+    align: "right",
+    header: (
+      <span className="inline-flex items-center gap-1">
+        <Wallet size={13} style={{ color: GREEN }} /> Accrued
+      </span>
+    ),
+  },
+  { id: "payable", label: "Payable", align: "right", header: "Payable" },
+  {
+    id: "paid",
+    label: "Paid",
+    align: "right",
+    header: (
+      <span className="inline-flex items-center gap-1">
+        <BadgeCheck size={13} style={{ color: GREEN_DEEP }} /> Paid
+      </span>
+    ),
+  },
+  { id: "remainder", label: "Remainder", align: "right", header: "Remainder" },
+  { id: "action", label: "Action", align: "right", header: "Action" },
+];
+
+const PAYOUT_COLUMN_IDS = PAYOUT_COLUMNS.map((c) => c.id);
+
 export function IncentivePayoutPanel({
   board,
   enabled,
@@ -27,6 +82,14 @@ export function IncentivePayoutPanel({
   board: IncentivePayoutBoard;
   enabled: boolean;
 }) {
+  // Drag-to-reorder, remembered for THIS user across sessions and devices.
+  const cols = useColumnOrder({
+    tableKey: "accounts.salary.incentive-payout",
+    columns: PAYOUT_COLUMN_IDS,
+    pinned: ["action"],
+  });
+  const orderedColumns = cols.ordered(PAYOUT_COLUMNS, (c) => c.id);
+
   const router = useRouter();
   const [pendingKey, setPendingKey] = React.useState<string | null>(null);
 
@@ -75,25 +138,11 @@ export function IncentivePayoutPanel({
         <table className="w-full border-collapse text-[13.5px]">
           <thead>
             <tr className="text-left text-ink-subtle" style={{ background: "var(--color-surface-sunken)" }}>
-              <Th>Person</Th>
-              <Th align="right">
-                <span className="inline-flex items-center gap-1">
-                  <HandCoins size={13} style={{ color: AMBER }} /> Booked
-                </span>
-              </Th>
-              <Th align="right">
-                <span className="inline-flex items-center gap-1">
-                  <Wallet size={13} style={{ color: GREEN }} /> Accrued
-                </span>
-              </Th>
-              <Th align="right">Payable</Th>
-              <Th align="right">
-                <span className="inline-flex items-center gap-1">
-                  <BadgeCheck size={13} style={{ color: GREEN_DEEP }} /> Paid
-                </span>
-              </Th>
-              <Th align="right">Remainder</Th>
-              <Th align="right">Action</Th>
+              {orderedColumns.map((c) => (
+                <Th key={c.id} id={c.id} ctl={cols} label={c.label} align={c.align}>
+                  {c.header}
+                </Th>
+              ))}
             </tr>
           </thead>
           <tbody>
@@ -109,70 +158,78 @@ export function IncentivePayoutPanel({
                 const canPay = enabled && !!row.salaryRunId && row.remainder > 0;
                 return (
                   <tr key={row.key} className="border-t border-hairline align-middle">
-                    <td className="px-5 py-3">
-                      <div className="flex items-center gap-2.5">
-                        <EmployeeAvatar name={row.name} size="sm" />
-                        <div className="min-w-0">
-                          <div className="truncate font-bold text-ink-strong">{row.name}</div>
-                          <div className="text-[11.5px] font-medium text-ink-subtle">
-                            {row.salaryRunId ? (
-                              <>
-                                {row.designationName ?? "—"}
-                                {row.payingEntityName ? ` · ${row.payingEntityName}` : ""}
-                              </>
-                            ) : (
-                              <span style={{ color: AMBER }}>no salary run this month</span>
-                            )}
+                    {orderedColumns.map((c) => {
+                      if (c.id === "person") return (
+                        <td key={c.id} className="px-5 py-3">
+                          <div className="flex items-center gap-2.5">
+                            <EmployeeAvatar name={row.name} size="sm" />
+                            <div className="min-w-0">
+                              <div className="truncate font-bold text-ink-strong">{row.name}</div>
+                              <div className="text-[11.5px] font-medium text-ink-subtle">
+                                {row.salaryRunId ? (
+                                  <>
+                                    {row.designationName ?? "—"}
+                                    {row.payingEntityName ? ` · ${row.payingEntityName}` : ""}
+                                  </>
+                                ) : (
+                                  <span style={{ color: AMBER }}>no salary run this month</span>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                        </div>
-                      </div>
-                    </td>
-                    <Td align="right" muted>{row.booked ? formatInr(row.booked) : "—"}</Td>
-                    <Td align="right">{row.accrued ? formatInr(row.accrued) : "—"}</Td>
-                    <Td align="right" strong>{formatInr(row.payable)}</Td>
-                    <Td align="right">{formatInr(row.paid)}</Td>
-                    <td className="px-4 py-3 text-right tabular-nums">
-                      {row.nils ? (
-                        <span
-                          className="inline-flex items-center gap-1 font-bold"
-                          style={{ color: GREEN_DEEP }}
-                        >
-                          <CheckCircle2 size={14} strokeWidth={2.5} /> nil
-                        </span>
-                      ) : (
-                        <span className="font-bold" style={{ color: AMBER }}>
-                          {formatInr(row.remainder)}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={!canPay || busy}
-                        onClick={() => pay(row)}
-                        className="wg-btn inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
-                        style={{
-                          background: `linear-gradient(135deg, ${GREEN}, ${GREEN_DEEP})`,
-                          boxShadow: `0 8px 20px -12px color-mix(in srgb, ${GREEN_DEEP} 70%, transparent), inset 0 1px 0 rgba(255,255,255,0.25)`,
-                        }}
-                        title={
-                          !enabled
-                            ? "Payouts are turned off"
-                            : !row.salaryRunId
-                              ? "Generate this person's salary run first"
-                              : row.remainder <= 0
-                                ? "Already settled"
-                                : "Record this incentive payout against the salary run"
-                        }
-                      >
-                        {busy ? (
-                          <Loader2 size={13} className="animate-spin" />
-                        ) : (
-                          <HandCoins size={13} strokeWidth={2.5} />
-                        )}
-                        {busy ? "Paying…" : "Pay with Salary"}
-                      </button>
-                    </td>
+                        </td>
+                      );
+                      if (c.id === "booked") return <Td key={c.id} align="right" muted>{row.booked ? formatInr(row.booked) : "—"}</Td>;
+                      if (c.id === "accrued") return <Td key={c.id} align="right">{row.accrued ? formatInr(row.accrued) : "—"}</Td>;
+                      if (c.id === "payable") return <Td key={c.id} align="right" strong>{formatInr(row.payable)}</Td>;
+                      if (c.id === "paid") return <Td key={c.id} align="right">{formatInr(row.paid)}</Td>;
+                      if (c.id === "remainder") return (
+                        <td key={c.id} className="px-4 py-3 text-right tabular-nums">
+                          {row.nils ? (
+                            <span
+                              className="inline-flex items-center gap-1 font-bold"
+                              style={{ color: GREEN_DEEP }}
+                            >
+                              <CheckCircle2 size={14} strokeWidth={2.5} /> nil
+                            </span>
+                          ) : (
+                            <span className="font-bold" style={{ color: AMBER }}>
+                              {formatInr(row.remainder)}
+                            </span>
+                          )}
+                        </td>
+                      );
+                      return (
+                        <td key={c.id} className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            disabled={!canPay || busy}
+                            onClick={() => pay(row)}
+                            className="wg-btn inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40"
+                            style={{
+                              background: `linear-gradient(135deg, ${GREEN}, ${GREEN_DEEP})`,
+                              boxShadow: `0 8px 20px -12px color-mix(in srgb, ${GREEN_DEEP} 70%, transparent), inset 0 1px 0 rgba(255,255,255,0.25)`,
+                            }}
+                            title={
+                              !enabled
+                                ? "Payouts are turned off"
+                                : !row.salaryRunId
+                                  ? "Generate this person's salary run first"
+                                  : row.remainder <= 0
+                                    ? "Already settled"
+                                    : "Record this incentive payout against the salary run"
+                            }
+                          >
+                            {busy ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <HandCoins size={13} strokeWidth={2.5} />
+                            )}
+                            {busy ? "Paying…" : "Pay with Salary"}
+                          </button>
+                        </td>
+                      );
+                    })}
                   </tr>
                 );
               })
@@ -201,13 +258,29 @@ export function IncentivePayoutPanel({
   );
 }
 
-function Th({ children, align }: { children: React.ReactNode; align?: "right" }) {
+function Th({
+  id,
+  ctl,
+  label,
+  children,
+  align,
+}: {
+  id: string;
+  ctl: ColumnOrderControl;
+  /** Accessible column name — the header itself is an icon + text run. */
+  label: string;
+  children: React.ReactNode;
+  align?: "right";
+}) {
   return (
-    <th
+    <ReorderableTh
+      id={id}
+      ctl={ctl}
+      label={label}
       className={`px-4 py-2.5 text-[11px] font-bold uppercase tracking-[0.1em] ${align === "right" ? "text-right" : ""}`}
     >
       {children}
-    </th>
+    </ReorderableTh>
   );
 }
 

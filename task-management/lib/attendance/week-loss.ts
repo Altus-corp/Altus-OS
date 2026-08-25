@@ -70,6 +70,13 @@ export interface WeekLossPay {
   hourlyRate: number;
   /** hourly: the weekly hours target the pay is prorated against, in minutes. */
   weeklyTargetMinutes: number;
+  /**
+   * What ONE attendance day is worth in minutes for this employee (9h full-time,
+   * 4.5h part-time). Optional so existing callers still compile; when absent the
+   * full-time day is assumed. Supplying it is what stops a part-timer's complete
+   * week being priced as a multi-day shortfall.
+   */
+  dailyTargetMinutes?: number;
 }
 
 export interface WeekLoss {
@@ -158,12 +165,16 @@ export function computeWeekLoss(
     }
   }
 
-  const earnedDays = daysFromMinutes(ordinaryMinutes, expectedDays);
+  // `dayMinutes` is THIS employee's day, not a fixed 9h — see daysFromMinutes.
+  const dayMinutes = pay.dailyTargetMinutes && pay.dailyTargetMinutes > 0
+    ? pay.dailyTargetMinutes
+    : FULL_DAY_MINUTES;
+  const earnedDays = daysFromMinutes(ordinaryMinutes, expectedDays, dayMinutes);
   const hoursShortfallDays = roundHalf(Math.max(0, expectedDays - earnedDays));
   unpaidLeaveDays = roundHalf(unpaidLeaveDays);
   const daysLost = roundHalf(hoursShortfallDays + unpaidLeaveDays);
 
-  const targetMinutes = expectedDays * FULL_DAY_MINUTES;
+  const targetMinutes = expectedDays * dayMinutes;
   const shortMinutes = Math.max(0, targetMinutes - ordinaryMinutes);
 
   const { moneyLost, priced, payUnaffected } = priceLoss(

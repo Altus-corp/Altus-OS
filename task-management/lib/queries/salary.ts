@@ -208,6 +208,9 @@ export interface SalaryRunRow {
   netPayable: number;
   disbursed: boolean;
   disbursedAmount: number | null;
+  /** Hours paid beyond target, and the ₹ for them (0 for most worker types). */
+  overtimeHours: number;
+  overtimeAmount: number;
   source: string;
   createdAt: Date;
 }
@@ -231,6 +234,8 @@ function mapRun(r: {
   advances: string;
   pendingBalanceIn: string;
   netPayable: string;
+  overtimeHours?: string | null;
+  overtimeAmount?: string | null;
   disbursed: boolean;
   disbursedAmount: string | null;
   source: string;
@@ -257,6 +262,8 @@ function mapRun(r: {
     netPayable: Number(r.netPayable),
     disbursed: r.disbursed,
     disbursedAmount: r.disbursedAmount == null ? null : Number(r.disbursedAmount),
+    overtimeHours: Number(r.overtimeHours ?? 0),
+    overtimeAmount: Number(r.overtimeAmount ?? 0),
     source: r.source,
     createdAt: r.createdAt,
   };
@@ -281,6 +288,8 @@ const RUN_SELECT = {
   advances: salaryRuns.advances,
   pendingBalanceIn: salaryRuns.pendingBalanceIn,
   netPayable: salaryRuns.netPayable,
+  overtimeHours: salaryRuns.overtimeHours,
+  overtimeAmount: salaryRuns.overtimeAmount,
   disbursed: salaryRuns.disbursed,
   disbursedAmount: salaryRuns.disbursedAmount,
   source: salaryRuns.source,
@@ -297,6 +306,30 @@ export async function listRunsForMonth(month: string): Promise<SalaryRunRow[]> {
     .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
     .where(eq(salaryRuns.month, month))
     .orderBy(asc(employees.name));
+
+  return rows.map(mapRun);
+}
+
+/**
+ * ONE employee's own salary runs, newest month first.
+ *
+ * The self-service read behind /my-salary. Scoped to a single `employeeId` by
+ * construction — the caller passes their own id and there is no filter to widen,
+ * which is what keeps "an employee can only ever see their own pay" true here
+ * rather than depending on the page remembering to check.
+ *
+ * Same `RUN_SELECT` + `mapRun` as the admin readers, so the figures an employee
+ * sees are the identical row the payslip renders, overtime included.
+ */
+export async function myRuns(employeeId: string): Promise<SalaryRunRow[]> {
+  const rows = await db
+    .select(RUN_SELECT)
+    .from(salaryRuns)
+    .innerJoin(employees, eq(salaryRuns.employeeId, employees.id))
+    .leftJoin(designations, eq(employees.designationId, designations.id))
+    .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
+    .where(eq(salaryRuns.employeeId, employeeId))
+    .orderBy(desc(salaryRuns.month));
 
   return rows.map(mapRun);
 }

@@ -1,15 +1,24 @@
+// A client component ONLY so the comparison columns can be dragged into a
+// per-user order. It stays purely presentational — the server parent passes
+// plain serializable analytics and no query moves client-side.
+"use client";
+
 import { HandCoins, Clock, Sunrise, LogOut, ScrollText } from "lucide-react";
-import {
-  headlineRatios,
-  type AttendanceAnalytics,
-  type AdjustmentRemark,
+// TYPE-ONLY, so this statement is erased at compile time and the server-only
+// query module never reaches the client bundle. The runtime helper it used to
+// pull from there (`headlineRatios`) now lives in the pure metrics module below.
+import type {
+  AttendanceAnalytics,
+  AdjustmentRemark,
 } from "@/lib/queries/salary-attendance-analytics";
 import {
   fmtPct,
   fmtRatio,
+  headlineRatios,
   type AttendanceMetrics,
   type Ratio,
 } from "@/lib/salary/attendance-metrics";
+import { ReorderableTh, useColumnOrder } from "@/components/ui/reorderable-columns";
 
 // WS-5 Salary — presentational attendance-analytics block (server component,
 // no client state). Renders the discipline matrix (X/N + %) across
@@ -36,11 +45,21 @@ const METRICS: Metric[] = [
 ];
 
 export function AttendanceAnalyticsBlock({ data }: { data: AttendanceAnalytics }) {
-  const cols: { label: string; sub: string; m: AttendanceMetrics }[] = [
-    { label: "This Month", sub: "selected", m: data.thisMonth },
-    { label: "Last 3 Months", sub: "rolling", m: data.last3Months },
-    { label: "Year to Date", sub: data.fyLabel, m: data.ytd },
+  // These three comparison windows are SCHEMA, not a rolling series: there are
+  // always exactly three and their ids are stable, so unlike the week/month
+  // grids elsewhere they are safe to reorder. Only the leading Metric column is
+  // pinned — it labels the row, so nothing may sit to the left of it.
+  const cols: { id: string; label: string; sub: string; m: AttendanceMetrics }[] = [
+    { id: "thisMonth", label: "This Month", sub: "selected", m: data.thisMonth },
+    { id: "last3Months", label: "Last 3 Months", sub: "rolling", m: data.last3Months },
+    { id: "ytd", label: "Year to Date", sub: data.fyLabel, m: data.ytd },
   ];
+  const colOrder = useColumnOrder({
+    tableKey: "accounts.salary.attendance-analytics",
+    columns: ["metric", ...cols.map((c) => c.id)],
+    pinned: ["metric"],
+  });
+  const orderedCols = colOrder.ordered(cols, (c) => c.id);
 
   return (
     <section
@@ -87,18 +106,29 @@ export function AttendanceAnalyticsBlock({ data }: { data: AttendanceAnalytics }
         <table className="w-full min-w-[520px] border-collapse">
           <thead>
             <tr>
-              <th className="w-[38%] pb-2 pr-3 text-left align-bottom">
+              <ReorderableTh
+                id="metric"
+                ctl={colOrder}
+                label="Metric"
+                className="w-[38%] pb-2 pr-3 text-left align-bottom"
+              >
                 <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-ink-subtle">
                   Metric
                 </span>
-              </th>
-              {cols.map((c) => (
-                <th key={c.label} className="pb-2 px-2 text-right align-bottom">
+              </ReorderableTh>
+              {orderedCols.map((c) => (
+                <ReorderableTh
+                  key={c.id}
+                  id={c.id}
+                  ctl={colOrder}
+                  label={c.label}
+                  className="pb-2 px-2 text-right align-bottom"
+                >
                   <div className="text-[12.5px] font-bold text-ink-strong">{c.label}</div>
                   <div className="text-[10.5px] font-semibold uppercase tracking-[0.1em] text-ink-subtle">
                     {c.sub}
                   </div>
-                </th>
+                </ReorderableTh>
               ))}
             </tr>
           </thead>
@@ -115,10 +145,10 @@ export function AttendanceAnalyticsBlock({ data }: { data: AttendanceAnalytics }
                     {metric.label}
                   </span>
                 </td>
-                {cols.map((c) => {
+                {orderedCols.map((c) => {
                   const r = headlineRatios(c.m)[metric.key];
                   return (
-                    <td key={c.label} className="py-3 px-2 text-right">
+                    <td key={c.id} className="py-3 px-2 text-right">
                       <RatioCell r={r} goodHigh={metric.goodHigh} />
                     </td>
                   );

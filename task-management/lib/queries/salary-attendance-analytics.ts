@@ -130,16 +130,10 @@ export async function loadAttendanceAnalytics(
 }
 
 /** Convenience: the four headline ratios for a metrics window. */
-export function headlineRatios(m: AttendanceMetrics): {
-  late: Ratio;
-  lateWaived: Ratio;
-  startedEarly: Ratio;
-  leftEarly: Ratio;
-} {
-  return {
-    late: ratio(m.lateDays, m.attendedDays),
-    lateWaived: ratio(m.lateWaivedDays, m.attendedDays),
-    startedEarly: ratio(m.startedEarlyDays, m.attendedDays),
-    leftEarly: ratio(m.leftEarlyDays, m.attendedDays),
-  };
-}
+/**
+ * Re-exported so every existing server caller keeps its import path. The
+ * implementation moved to the pure `lib/salary/attendance-metrics` module
+ * because the salary screen renders it from a client component, and importing
+ * it from here pulled `server-only` into the client bundle.
+ */
+export { headlineRatios } from "@/lib/salary/attendance-metrics";

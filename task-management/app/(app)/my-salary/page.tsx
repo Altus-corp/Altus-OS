@@ -2,22 +2,10 @@ import { redirect } from "next/navigation";
 import { DashboardHeader } from "@/components/layout/header";
 import { PageCommandBar } from "@/components/layout/page-command-bar";
 import { getCurrentEmployee, guardNotCandidate } from "@/lib/auth/current";
-import { mySalaryBreakup } from "@/lib/queries/salary-breakup";
-import { MySalaryView, type MySalaryMonth } from "@/components/salary/my-salary-view";
+import { loadMySalaryMonths } from "@/lib/salary/my-salary";
+import { MySalaryView } from "@/components/salary/my-salary-view";
 
 export const dynamic = "force-dynamic";
-
-const num = (v: string | null | undefined): number => (v == null ? 0 : Number(v) || 0);
-
-function monthLabel(ymd: string): string {
-  // `month` is a DATE column → 'YYYY-MM-DD'; label the month.
-  const [y, m] = ymd.split("-").map(Number);
-  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, 1)).toLocaleDateString("en-GB", {
-    month: "long",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}
 
 /**
  * My Salary — the employee's OWN pay, self-service. Any signed-in employee can
@@ -30,28 +18,10 @@ export default async function MySalaryPage() {
   if (!me) redirect("/login");
   guardNotCandidate(me);
 
-  const rows = await mySalaryBreakup(me.id);
-
-  const months: MySalaryMonth[] = rows.map((r) => ({
-    month: String(r.month).slice(0, 7),
-    label: monthLabel(String(r.month)),
-    designation: r.designation ?? null,
-    companyName: r.companyName ?? null,
-    monthlyCtc: num(r.monthlyCtc),
-    payableAfterLeave: num(r.payableAfterLeave),
-    pt: num(r.pt),
-    advance: num(r.advance),
-    previousPending: num(r.previousPending),
-    finalPayment: num(r.finalPayment),
-    salaryGiven: r.salaryGiven == null ? null : num(r.salaryGiven),
-    present: num(r.present),
-    absent: num(r.absent),
-    halfDay: num(r.halfDay),
-    finalWorkingDays: num(r.finalWorkingDays),
-    daysInMonth: num(r.daysInMonth),
-    paid: r.paid,
-    remarks: r.remarks ?? null,
-  }));
+  // The open month is computed live from the payroll engine; closed months come
+  // from their stored run; anything older falls back to the legacy breakup rows.
+  // See lib/salary/my-salary.ts for why the page no longer reads one table.
+  const months = await loadMySalaryMonths(me.id, me.workerType);
 
   return (
     <>

@@ -58,7 +58,9 @@ export function computeDayCode(
     if (inAt) {
       const worked = Math.max(0, (outAt ? toMin(outAt) : toMin(refNow)) - toMin(inAt));
       const late = toMin(inAt) > toMin(sched.lateAfter);
-      const leftEarly = outAt != null && toMin(outAt) <= toMin(sched.earlyBefore);
+      // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
+      // cutoff is on time, never early.
+      const leftEarly = outAt != null && toMin(outAt) < toMin(sched.earlyBefore);
       if (worked >= sched.halfDayMinutes) {
         return { code: "HP", dayValue: 2, late, leftEarly, lateWaived: false, workedMinutes: worked };
       }
@@ -90,14 +92,28 @@ export function computeDayCode(
     return { code: "H/D", dayValue: 0.5, late, leftEarly: false, lateWaived: false, workedMinutes: worked };
   }
 
-  // Sir's day rule: a FULL day needs the 9-hour target completed. Anything less —
-  // even 5–9h, which used to score a full day — is now a HALF-DAY (Sir #6/#7). A
-  // late arrival / early exit that STILL lands the full 9h is forgiven (lateWaived).
+  // THREE-TIER day rule. The cutoffs come from the employee's own resolved
+  // config (lib/attendance/effective-config.ts), which derives them as ratios of
+  // that person's daily target — so a full-timer grades at 7h/5h against a 9h
+  // day and a part-timer at 3.5h/2.5h against a 4.5h day. Neither can ever
+  // inherit the other's absolute hours.
+  //
+  //   ≥ fullDayMinutes → Full Day (P)
+  //   ≥ halfDayMinutes → Half Day (H/D)
+  //   below            → Absent   (A)  ← present but under the floor
+  //
+  // A late arrival / early exit that STILL lands a full day is forgiven
+  // (lateWaived) — the hours were made up, so the mark should not also bite.
   if (worked >= sched.fullDayMinutes) {
     const lateWaived = late || leftEarly;
     return { code: "P", dayValue: 1, late, leftEarly, lateWaived, workedMinutes: worked };
   }
-  return { code: "H/D", dayValue: 0.5, late, leftEarly, lateWaived: false, workedMinutes: worked };
+  if (worked >= sched.halfDayMinutes) {
+    return { code: "H/D", dayValue: 0.5, late, leftEarly, lateWaived: false, workedMinutes: worked };
+  }
+  // Under the half-day floor. The person punched in, so the marks stay visible
+  // and auditable (spec §5) even though the day itself credits nothing.
+  return { code: "A", dayValue: 0, late, leftEarly, lateWaived: false, workedMinutes: worked };
 }
 
 /**
@@ -133,7 +149,9 @@ export function decideCheckoutNotification(input: {
   if (!inAt || !outAt) return null;
   const worked = Math.max(0, toMin(outAt) - toMin(inAt));
   const late = toMin(inAt) > toMin(sched.lateAfter);
-  const leftEarly = toMin(outAt) <= toMin(sched.earlyBefore);
+  // Strict `<` — must agree with `computeDayCode`, or the notification would
+  // announce an early checkout the grader never recorded.
+  const leftEarly = toMin(outAt) < toMin(sched.earlyBefore);
   if (worked < sched.halfDayMinutes) return "attendance_half_day";
   if ((late || leftEarly) && worked >= sched.fullDayMinutes) {
     return "attendance_late_waived";

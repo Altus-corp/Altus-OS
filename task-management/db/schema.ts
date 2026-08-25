@@ -2323,6 +2323,14 @@ export const salaryRuns = pgTable(
     payType: text("pay_type").notNull().default("monthly_ctc").$type<PayBasis>(),
     workedHours: numeric("worked_hours", { precision: 8, scale: 2 }),
     hourlyRate: numeric("hourly_rate", { precision: 10, scale: 2 }),
+    // Overtime, frozen at issue time (migration 0191). Non-zero only for the
+    // hourly-graded worker types — a full-timer's surplus is credit, not cash.
+    overtimeHours: numeric("overtime_hours", { precision: 8, scale: 2 })
+      .notNull()
+      .default("0"),
+    overtimeAmount: numeric("overtime_amount", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
     disbursed: boolean("disbursed").notNull().default(false),
     disbursedAmount: numeric("disbursed_amount", { precision: 14, scale: 2 }),
     approvedById: uuid("approved_by_id").references(() => employees.id, { onDelete: "set null" }),
@@ -6677,6 +6685,43 @@ export const taskReminderRules = pgTable(
 );
 export type TaskReminderRule = typeof taskReminderRules.$inferSelect;
 export type NewTaskReminderRule = typeof taskReminderRules.$inferInsert;
+
+/**
+ * Per-user column ORDER for every data table in the app (migration 0188).
+ *
+ * One row per (employee, table). `columnOrder` is the ordered list of column
+ * ids as that user last arranged them. Absence of a row means "this user has
+ * never dragged this table" → it renders in the code-declared default order.
+ *
+ * Reconciliation (unknown ids dropped, new columns appended) happens on READ in
+ * `lib/table-prefs/core.ts`, never here — so a shipped/renamed/removed column
+ * can't strand anyone on a stale layout, and one user's arrangement is never
+ * visible to another.
+ */
+export const tableColumnPrefs = pgTable(
+  "table_column_prefs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    /** Stable, module-scoped table id, e.g. "sales.outstanding.contracts". */
+    tableKey: text("table_key").notNull(),
+    columnOrder: jsonb("column_order")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("table_column_prefs_employee_table_idx").on(t.employeeId, t.tableKey),
+    index("table_column_prefs_employee_idx").on(t.employeeId),
+  ],
+);
+export type TableColumnPref = typeof tableColumnPrefs.$inferSelect;
+export type NewTableColumnPref = typeof tableColumnPrefs.$inferInsert;
 
 // Migration 0189 — the Monday "what last week cost you" acknowledgement.
 //

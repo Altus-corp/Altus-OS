@@ -45,6 +45,7 @@ export function SalaryProfileList({
   return (
     <>
       <DataTable<SalaryProfileRow>
+        tableKey="admin.salary-profiles"
         rows={rows}
         getRowKey={(r) => r.employeeId}
         searchText={(r) =>

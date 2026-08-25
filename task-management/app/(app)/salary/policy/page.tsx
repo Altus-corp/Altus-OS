@@ -2,6 +2,7 @@ import { CheckCircle2, FileText } from "lucide-react";
 import { DashboardHeader } from "@/components/layout/header";
 import { PolicyUploadForm } from "@/components/salary/policy-upload-form";
 import { SignaturePad } from "@/components/salary/signature-pad";
+import { PolicyConsentTable } from "@/components/salary/policy-consent-table";
 import { requireUser } from "@/lib/auth/current";
 import { formatDate, formatTimeInTz, localDateString } from "@/lib/format";
 import {
@@ -131,45 +132,7 @@ export default async function SalaryPolicyPage() {
                       active employees have acknowledged {policy.version}.
                     </p>
                   </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-[14px]">
-                      <thead>
-                        <tr
-                          className="text-left text-[12px] uppercase tracking-[0.08em] text-ink-subtle font-bold border-b border-hairline"
-                          style={{ background: "var(--color-surface-soft)" }}
-                        >
-                          <th className="px-6 py-3.5">Employee</th>
-                          <th className="px-6 py-3.5 text-center">Consented</th>
-                          <th className="px-6 py-3.5 text-right">Signed at</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {consentStatus.map((r, i) => (
-                          <tr
-                            key={r.employeeId}
-                            className="border-b border-hairline last:border-b-0"
-                            style={{
-                              background: i % 2 === 1 ? "rgba(15, 23, 42, 0.012)" : undefined,
-                            }}
-                          >
-                            <td className="px-6 py-3 text-ink-strong font-medium">{r.name}</td>
-                            <td className="px-6 py-3 text-center">
-                              {r.consented ? (
-                                <span className="font-bold" style={{ color: "var(--color-altus-red)" }}>
-                                  ✓
-                                </span>
-                              ) : (
-                                <span className="text-ink-subtle">—</span>
-                              )}
-                            </td>
-                            <td className="px-6 py-3 text-right tabular-nums text-ink-soft">
-                              {r.signedAt ? fmtDate(r.signedAt) : "—"}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                  <PolicyConsentTable rows={consentStatus} />
                 </section>
               </>
             ) : null}

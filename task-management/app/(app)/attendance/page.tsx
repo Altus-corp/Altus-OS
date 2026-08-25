@@ -10,6 +10,7 @@ import {
   BarChart3,
   MonitorPlay,
   Smartphone,
+  CalendarHeart,
 } from "lucide-react";
 import { DashboardHeader } from "@/components/layout/header";
 import { PageShell } from "@/components/layout/page-shell";
@@ -20,6 +21,7 @@ import { RemoteCheckInTrigger } from "@/components/attendance/remote-checkin-tri
 import { TeamDatePicker } from "@/components/attendance/team-date-picker";
 import { LiveStatusPanel } from "@/components/attendance/live-status-panel";
 import { UpcomingHolidaysPanel } from "@/components/attendance/upcoming-holidays-panel";
+import { LeaveRequestsCallout } from "@/components/attendance/leave/leave-requests-callout";
 import {
   AttTeamRoster,
   type RosterPunch,
@@ -30,8 +32,11 @@ import { requireUser } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { hasStartedDay } from "@/lib/queries/daily-checklist";
 import { punchPlanGateOn, goalsCascadeEnabled } from "@/lib/goals/flag";
-import { asWorkerType } from "@/lib/attendance/worker-type";
-import { weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
+import { asWorkerType, isHourlyShift } from "@/lib/attendance/worker-type";
+import { weeklyTargetMinutesFor, weekKeyOf } from "@/lib/attendance/hours-rule";
+import { employeeEffectiveConfig } from "@/lib/queries/attendance-status";
+import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
+import { ScheduleSummary } from "@/components/attendance/schedule-summary";
 import { PartTimeWeekCard } from "@/components/attendance/part-time-week-card";
 import {
   listMyAttendance,
@@ -48,6 +53,11 @@ import { WeekLossDialog } from "@/components/attendance/week-loss-dialog";
 import { weekLossAckGateOn } from "@/lib/goals/flag";
 import { loadLiveStatus, type LiveStatus } from "@/lib/attendance/analytics/live-status";
 import { listUpcomingHolidays } from "@/lib/queries/upcoming-holidays";
+import {
+  countPendingLeaveForReview,
+  leaveReviewScopeFor,
+  listEmployeeLeaveForRange,
+} from "@/lib/queries/leave";
 import { withRetry } from "@/lib/db/with-timeout";
 import { formatTimeInTz, localDateString, formatDate } from "@/lib/format";
 
@@ -144,7 +154,9 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // Part-timers are paid hourly against a WEEKLY target (27h by default), so
   // their hours are their pay — surface the week's progress while it can still
   // be acted on, instead of only as a smaller payslip at month end.
-  const isPartTime = asWorkerType(me.workerType) === "part_time";
+  // Both hourly shifts live by their hours, so both get the weekly-progress
+  // panel — an afternoon-shift employee needs it exactly as much as a part-timer.
+  const isPartTime = isHourlyShift(asWorkerType(me.workerType));
   const partTimeTargetMinutes = weeklyTargetMinutesFor(me.weeklyTargetMinutes);
 
   // My last 14 calendar days.
@@ -173,17 +185,43 @@ export default async function AttendancePage({ searchParams }: PageProps) {
     ),
   ]);
 
-  // Live "who's where right now" snapshot for admins — one extra scoped read.
-  const liveStatus: LiveStatus | null = me.isAdmin
-    ? await withRetry(
-        () =>
-          loadLiveStatus(today, tz, {
-            lateAfter: settings.attLateAfter,
-            earlyBefore: settings.attEarlyBefore,
-          }),
-        { ...RETRY, label: "att-live" },
-      )
-    : null;
+  // ── PENDING LEAVE (spec §3) + the live board ─────────────────────────────
+  // The Employees module's front door is where a manager finds out that someone
+  // has asked for time off. Admins see every request, a manager sees their own
+  // downline, and anyone who manages nobody reads zero and renders nothing.
+  //
+  // The two leave reads are inherently sequential (the count needs the scope),
+  // but they owe nothing to the live-status snapshot — so the pair runs BESIDE
+  // it rather than in front of it. This is the app's hottest page; a notice
+  // strip must not add a round-trip to the critical path of reaching the clock.
+  //
+  // FAIL-SOFT: a bad read means "no notice", never a page that will not load —
+  // the same rule every other gate on this page follows.
+  const [pendingLeave, liveStatus] = await Promise.all([
+    (async () => {
+      const scope = await leaveReviewScopeFor(me).catch(() => ({
+        all: false,
+        ids: [] as string[],
+        canReview: false,
+      }));
+      if (!scope.canReview) return { requests: 0, employees: 0 };
+      return countPendingLeaveForReview(scope).catch(() => ({
+        requests: 0,
+        employees: 0,
+      }));
+    })(),
+    // Live "who's where right now" snapshot for admins — one extra scoped read.
+    me.isAdmin
+      ? withRetry(
+          () =>
+            loadLiveStatus(today, tz, {
+              lateAfter: settings.attLateAfter,
+              earlyBefore: settings.attEarlyBefore,
+            }),
+          { ...RETRY, label: "att-live" },
+        )
+      : Promise.resolve<LiveStatus | null>(null),
+  ]);
 
   // ── THE MONDAY REPORT (Sir) ──────────────────────────────────────────
   // On the first punch of a NEW WEEK, last week's attendance-lost + money-lost
@@ -246,6 +284,25 @@ export default async function AttendancePage({ searchParams }: PageProps) {
     new Date(Date.UTC(curYear, curMonth - 1, 1)),
   );
 
+  // APPROVED leave covering the roster's date, so a sanctioned day off is not
+  // shown as a bare "Absent" (spec §6). One scoped read over the people already
+  // on the board; fail-soft to "no leave known" rather than dropping the board.
+  const teamLeave: Map<string, "paid" | "unpaid"> = new Map();
+  if (team && team.length > 0) {
+    const approved = await listEmployeeLeaveForRange(
+      team.map((r) => r.employeeId),
+      teamDate,
+      teamDate,
+    ).catch(() => []);
+    for (const lv of approved) {
+      // Paid wins if (unusually) both cover the day — same precedence the
+      // grader applies in lib/queries/attendance-status.ts.
+      if (lv.kind === "paid" || !teamLeave.has(lv.employeeId)) {
+        teamLeave.set(lv.employeeId, lv.kind);
+      }
+    }
+  }
+
   // Serialize the team rows for the client roster (search lives client-side).
   const rosterRows: RosterRow[] | null = team
     ? team.map((r) => ({
@@ -255,6 +312,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
         in: toRosterPunch(r.in, tz),
         out: toRosterPunch(r.out, tz),
         note: [r.in?.note, r.out?.note].filter(Boolean).join(" · "),
+        leave: teamLeave.get(r.employeeId) ?? null,
       }))
     : null;
 
@@ -273,7 +331,56 @@ export default async function AttendancePage({ searchParams }: PageProps) {
     />
   );
   const wfhBox = <RemoteCheckInTrigger hasCheckedIn={!!todayRow?.in} hasCheckedOut={!!todayRow?.out} />;
-  const calendar = <MonthCalendar cells={monthCells} monthLabel={monthLabel} compact canEdit={isSA} employeeId={me.id} />;
+  // ── MY EFFECTIVE CONFIGURATION (spec §10) ────────────────────────────────
+  // Resolved from this employee's own row through the SAME resolver the grader
+  // and the salary engine use, so what is displayed cannot drift from what is
+  // graded. A part-timer sees 4.5h / 27h here; 54h is never shown to them.
+  const myConfig = employeeEffectiveConfig(me, settings);
+
+  // Weekly reconciliation for the CURRENT calendar month. This is a read-only
+  // second view over the already-graded days — it never rewrites them (§5).
+  const monthRecon = reconcileMonth(
+    monthStatus.days.map((d) => ({
+      date: d.logDate,
+      weekKey: weekKeyOf(d.logDate),
+      code: d.code,
+      dayValue: d.dayValue,
+      workedMinutes: d.workedMinutes,
+      late: d.late,
+      leftEarly: d.leftEarly,
+    })),
+    {
+      month: monthKeyOf(today),
+      weeklyTargetMinutes: myConfig.weeklyTargetMinutes,
+      waiverThresholdMinutes: myConfig.waiverThresholdMinutes,
+      workingDaysPerWeek: myConfig.workingDaysPerWeek,
+    },
+  );
+  const thisWeekKey = weekKeyOf(today);
+  const thisWeek = monthRecon.weeks.find((w) => w.weekKey === thisWeekKey);
+
+  const scheduleBox = (
+    <ScheduleSummary
+      workerType={myConfig.workerType}
+      officialStart={myConfig.officialStart}
+      officialEnd={myConfig.officialEnd}
+      dailyTargetMinutes={myConfig.dailyTargetMinutes}
+      weeklyTargetMinutes={myConfig.weeklyTargetMinutes}
+      thisWeekMinutes={thisWeek?.actualMinutes ?? 0}
+      hourBalanceMinutes={monthRecon.monthlyHourBalanceMinutes}
+    />
+  );
+
+  const calendar = (
+    <MonthCalendar
+      cells={monthCells}
+      monthLabel={monthLabel}
+      compact
+      canEdit={isSA}
+      employeeId={me.id}
+      weekTargetMinutes={myConfig.weeklyTargetMinutes}
+    />
+  );
   const liveBox = liveStatus ? <LiveStatusPanel status={liveStatus} /> : null;
   const holidays = <UpcomingHolidaysPanel holidays={upcomingHolidays} />;
   const teamBox = rosterRows ? (
@@ -324,6 +431,17 @@ export default async function AttendancePage({ searchParams }: PageProps) {
               Good to see you, {firstName}
             </h1>
           </div>
+          <div className="flex shrink-0 items-center gap-2 flex-wrap">
+            {/* Leave is an EVERYONE door, not an admin one — it is where a
+                person applies for time off, so it sits outside the admin
+                cluster below rather than inside it. */}
+            <a
+              href="/attendance/leave"
+              className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
+            >
+              <CalendarHeart size={15} strokeWidth={2.4} /> Leave
+            </a>
+          </div>
           {(me.isAdmin || isSA) && (
             <div className="flex shrink-0 items-center gap-2 flex-wrap">
               <a
@@ -358,6 +476,11 @@ export default async function AttendancePage({ searchParams }: PageProps) {
             </div>
           )}
         </header>
+
+        <LeaveRequestsCallout
+          requests={pendingLeave.requests}
+          employees={pendingLeave.employees}
+        />
 
         {/* ── Project / remote staff: starting a screen-share Work Session IS
              their check-in (session grading), so make it the headline action. ── */}
@@ -417,6 +540,11 @@ export default async function AttendancePage({ searchParams }: PageProps) {
         <div className="mb-5">
           <AttendanceKpiStrip data={selfSummary} />
         </div>
+
+        {/* What this employee is actually measured against. Hidden for
+            project/remote staff, who are graded on work sessions rather than a
+            daily/weekly hour schedule. */}
+        {myConfig.dayGraded ? <div className="mb-5">{scheduleBox}</div> : null}
 
         {/* ── Columns ── Super-admins get a Team-first layout (Team · Punch · Calendar);
              admins + employees get a compact, no-Team layout that fits one desktop screen. */}

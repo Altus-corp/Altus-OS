@@ -14,6 +14,7 @@ import {
 } from "@/lib/queries/attendance-summary";
 import { getLeaveBalance, type LeaveBalance } from "@/lib/queries/leave";
 import { listCompOff, type CompOffRow } from "@/lib/queries/comp-off";
+import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import {
   computeWorkforceHealth,
@@ -87,6 +88,8 @@ export interface EmployeeAttendanceAnalytics {
   month: number;
   monthLabel: string;
   targetHoursPerDay: number;
+  /** THIS employee's weekly requirement in minutes (27h part-time, 54h full). */
+  weeklyTargetMinutes: number;
 
   /** Graded per-day rows + raw tally for the viewed month. */
   days: DayRow[];
@@ -188,6 +191,18 @@ export async function loadEmployeeAttendanceAnalytics(
         id: employees.id,
         name: employees.name,
         department: employees.department,
+        // Schedule slice — the analytics page must measure this employee against
+        // THEIR OWN targets. It used to read the org-wide att_full_day_hours,
+        // which showed a part-timer a full-timer's 9h day.
+        workerType: employees.workerType,
+        weeklyOff: employees.weeklyOff,
+        attOfficialStart: employees.attOfficialStart,
+        attOfficialEnd: employees.attOfficialEnd,
+        attLateAfter: employees.attLateAfter,
+        attEarlyBefore: employees.attEarlyBefore,
+        attFullDayMinutes: employees.attFullDayMinutes,
+        attHalfDayMinutes: employees.attHalfDayMinutes,
+        weeklyTargetMinutes: employees.weeklyTargetMinutes,
       })
       .from(employees)
       .where(eq(employees.id, employeeId))
@@ -200,7 +215,16 @@ export async function loadEmployeeAttendanceAnalytics(
     listCompOff(employeeId),
   ]);
 
-  const targetHoursPerDay = Number(org.attFullDayHours ?? "9") || 9;
+  // Resolved through the SAME resolver the grader uses, so the dashboard can
+  // never show a target the engine is not actually grading against.
+  const cfg = resolveEffectiveConfig(emp ?? {}, {
+    attLateAfter: org.attLateAfter,
+    attEarlyBefore: org.attEarlyBefore,
+    attFullDayHours: org.attFullDayHours,
+    attHalfDayHours: org.attHalfDayHours,
+  });
+  const targetHoursPerDay = cfg.dailyTargetMinutes / 60;
+  const weeklyTargetMinutes = cfg.weeklyTargetMinutes;
   const monthLabel = `${MONTHS[month - 1]} ${year}`;
 
   const summary = status.summary;
@@ -268,6 +292,7 @@ export async function loadEmployeeAttendanceAnalytics(
     month,
     monthLabel,
     targetHoursPerDay,
+    weeklyTargetMinutes,
     days: status.days,
     summary,
     periods,
