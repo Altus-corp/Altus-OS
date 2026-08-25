@@ -91,7 +91,6 @@ function ProgressRing({ pct, size = 56 }: { pct: number; size?: number }) {
 
 export function TaskHeroBand({
   title,
-  metaLine,
   statusLabel,
   breadcrumb,
   actions,
@@ -102,9 +101,6 @@ export function TaskHeroBand({
   locked,
 }: {
   title: string;
-  /** `Altus Corp · Altus Ecosystem · Due 23 Aug 2026` — assembled by the caller,
-   *  which already has the client, subject and due date resolved. */
-  metaLine: React.ReactNode;
   statusLabel: string;
   breadcrumb: React.ReactNode;
   /** The existing Edit / Duplicate / More / Mark-as-Done cluster, passed in
@@ -148,10 +144,10 @@ export function TaskHeroBand({
   }
 
   const btn =
-    "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-bold transition-colors disabled:opacity-50";
+    "inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-3 text-[12.5px] font-bold transition-colors disabled:opacity-50";
 
   return (
-    <div className="mb-6 rounded-2xl bg-[#B80D22] p-4 text-white shadow-sm">
+    <div className="mb-5 rounded-2xl bg-[#B80D22] px-5 py-3 text-white shadow-sm">
       {/* Top row — breadcrumbs and the caller's own action cluster. */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold text-white/75">
@@ -174,13 +170,16 @@ export function TaskHeroBand({
       </div>
 
       {/* Body — ring + title on the left, the timer on the right. */}
-      <div className="mt-4 flex flex-wrap items-center gap-5">
-        <ProgressRing pct={progressPct} />
+      <div className="mt-2.5 flex flex-wrap items-center gap-4">
+        <ProgressRing pct={progressPct} size={44} />
+        {/* Title only. The `Altus Corp · App · Due 25 Aug 2026` line that sat
+            under it is gone: every one of those three facts is stated in the
+            4x3 field grid a short scroll below, and repeating them here cost
+            the banner a whole second line. */}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-[20px] font-black leading-tight text-white" title={title}>
+          <h1 className="truncate text-[18px] font-black leading-tight text-white" title={title}>
             {title}
           </h1>
-          <p className="mt-1 truncate text-[12.5px] font-medium text-white/75">{metaLine}</p>
         </div>
 
         {time && (
@@ -188,10 +187,10 @@ export function TaskHeroBand({
             <p className="text-[10.5px] font-bold uppercase tracking-wider text-white/70">
               Total task timer
             </p>
-            <p className="text-[26px] font-black leading-none tabular-nums text-white">
+            <p className="text-[22px] font-black leading-none tabular-nums text-white">
               {hms(total)}
             </p>
-            <div className="mt-2 flex items-center justify-end gap-2">
+            <div className="mt-1.5 flex items-center justify-end gap-2">
               {canOperate && !locked && (
                 <>
                   <button
@@ -235,7 +234,7 @@ export function TaskHeroBand({
                 </>
               )}
             </div>
-            <p className="mt-1.5 text-[11px] font-medium text-white/60">
+            <p className="mt-1 text-[10.5px] font-medium text-white/60">
               Runs until approved, cancelled or on hold.
             </p>
           </div>

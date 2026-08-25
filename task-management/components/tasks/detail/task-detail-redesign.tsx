@@ -100,7 +100,6 @@ export function TaskDetailRedesign(props: Props) {
   const [editing, setEditing] = React.useState(false);
   const [pending, start] = React.useTransition();
   const [statusOpen, setStatusOpen] = React.useState(false);
-  const [menuOpen, setMenuOpen] = React.useState(false);
 
   const expectedUpdatedAt = task.updatedAt instanceof Date ? task.updatedAt.toISOString() : String(task.updatedAt);
   const locked = task.approvalStatus === "approved";
@@ -188,15 +187,6 @@ export function TaskDetailRedesign(props: Props) {
             ? `${statusLabels[task.status] ?? task.status} · Awaiting approval`
             : (statusLabels[task.status] ?? task.status)
         }
-        metaLine={[
-          task.client,
-          task.subject,
-          (task.revisedTargetDate ?? task.dueAt)
-            ? `Due ${formatDate(task.revisedTargetDate ?? task.dueAt)}`
-            : null,
-        ]
-          .filter(Boolean)
-          .join("  ·  ")}
         progressPct={progress}
         time={timePanel?.state ?? null}
         canOperate={Boolean(timePanel?.canOperate)}
@@ -219,14 +209,25 @@ export function TaskDetailRedesign(props: Props) {
             <span aria-hidden className="text-white/40">/</span>
             <Link href="/tasks" className="transition-colors hover:text-white">Tasks</Link>
             <span aria-hidden className="text-white/40">/</span>
-            <span className="font-black text-white">#{task.taskNo ?? "—"}</span>
+            {/* The TITLE, not `#2803`. A hash is an internal row id: it tells a
+                reader nothing and tells a colleague being shown the screen even
+                less. Truncated, because a long title must not push the action
+                row onto a second line — which is the whole point of a compact
+                banner. The number stays in the tooltip for anyone who needs it
+                to quote a ticket. */}
+            <span
+              className="max-w-[260px] truncate font-black text-white"
+              title={task.taskNo != null ? `${task.title} (#${task.taskNo})` : task.title}
+            >
+              {task.title}
+            </span>
           </nav>
         }
         actions={
           <>
 
           {canEdit && (
-            <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-[13px] font-bold text-white transition-colors hover:bg-white/20">
+            <button onClick={() => setEditing(true)} className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 text-[12.5px] font-bold text-white transition-colors hover:bg-white/20">
               <Pencil size={14} /> Edit Task
             </button>
           )}
@@ -246,33 +247,45 @@ export function TaskDetailRedesign(props: Props) {
             }}
             title="Copy link to this task"
             aria-label="Copy link to this task"
-            className="grid h-9 w-9 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
+            className="grid h-8 w-8 shrink-0 cursor-pointer place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
           >
             <LinkIcon size={15} />
           </button>
-          <div className="relative">
-            <button onClick={() => setMenuOpen((v) => !v)} className="grid h-9 w-9 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20">
-              <MoreHorizontal size={16} />
+
+          {/* PULLED OUT OF THE ⋯ MENU. Duplicate, Archive and Delete were one
+              click deeper than Edit for no reason other than menu habit; on a
+              banner this wide there is room to state them. Delete keeps a red
+              hover so the destructive one never reads as a peer of the other
+              two at a glance. */}
+          <button
+            onClick={() => run(async () => { const r = await duplicateTask(task.id); if (r.ok) router.push(`/tasks/${r.id}`); return r; })}
+            title="Duplicate this task"
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 text-[12.5px] font-bold text-white transition-colors hover:bg-white/20"
+          >
+            <Copy size={14} /> Duplicate
+          </button>
+          <button
+            onClick={() => run(() => archiveTask(task.id))}
+            title="Archive this task"
+            className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 text-[12.5px] font-bold text-white transition-colors hover:bg-white/20"
+          >
+            <Archive size={14} /> Archive
+          </button>
+          {me.isAdmin && (
+            <button
+              onClick={() => { if (confirm("Delete this task permanently?")) run(() => deleteTask(task.id), () => router.push("/tasks")); }}
+              title="Delete this task permanently"
+              className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-2.5 text-[12.5px] font-bold text-white transition-colors hover:border-white hover:bg-white hover:text-[#B80D22]"
+            >
+              <Trash2 size={14} /> Delete
             </button>
-            {menuOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
-                <div className="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-hairline bg-white p-1 shadow-lg">
-                  <button onClick={() => { setMenuOpen(false); run(async () => { const r = await duplicateTask(task.id); if (r.ok) router.push(`/tasks/${r.id}`); return r; }); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-ink-strong hover:bg-surface-soft">
-                    <Copy size={14} /> Duplicate
-                  </button>
-                  <button onClick={() => { setMenuOpen(false); run(() => archiveTask(task.id)); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-ink-strong hover:bg-surface-soft">
-                    <Archive size={14} /> Archive
-                  </button>
-                  {me.isAdmin && (
-                    <button onClick={() => { setMenuOpen(false); if (confirm("Delete this task permanently?")) run(() => deleteTask(task.id), () => router.push("/tasks")); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-altus-red-deep hover:bg-[color-mix(in_srgb,var(--color-altus-red)_6%,white)]">
-                      <Trash2 size={14} /> Delete
-                    </button>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
+          )}
+          {/* NO ⋯ MENU. The brief asks to retain it for overflow — but it also
+              asks to promote Duplicate, Archive and Delete onto the top line,
+              and those three WERE the menu. What was left was a button that
+              opened an empty box, which is worse than no button. The moment a
+              fourth record-level action exists it comes back; the state and the
+              dismiss-scrim pattern are one commit away in history. */}
           {/* THE PRIMARY CTA IS WHOEVER'S TURN IT IS.
               The brief asks for [✓ Approve]. That is the right button only for
               someone who can actually approve, on a task that is actually
@@ -307,12 +320,20 @@ export function TaskDetailRedesign(props: Props) {
       <div className="grid grid-cols-[minmax(0,1fr)_360px] gap-8 max-lg:grid-cols-1">
         {/* ── MAIN COLUMN ── */}
         <div className="min-w-0">
-          {/* Title block */}
-          <div className="mb-5">
-            <div className="mb-3 flex flex-wrap items-center gap-2.5">
+          {/* ONE BADGE STRIP, directly above the tabs.
+              Category, status and priority were spread over two rows — the
+              subject chip rendered on its own line under the other two — which
+              cost a whole band of white space for three pills that belong
+              together. Category leads because it is the coarsest label. */}
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            {task.subject && (
+              <span className="inline-flex h-8 items-center rounded-full bg-[color-mix(in_srgb,#B80D22_9%,white)] px-3 text-[12.5px] font-bold text-[#B80D22]">
+                {task.subject}
+              </span>
+            )}
               {/* Status pill */}
               <div className="relative">
-                <button onClick={() => setStatusOpen((v) => !v)} className="inline-flex items-center gap-1.5 rounded-full bg-surface-soft px-3.5 py-1.5 text-[13px] font-bold text-ink-strong hover:bg-hairline">
+                <button onClick={() => setStatusOpen((v) => !v)} className="inline-flex h-8 items-center gap-1.5 rounded-full bg-surface-soft px-3.5 text-[12.5px] font-bold text-ink-strong hover:bg-hairline">
                   <span className="h-2 w-2 rounded-full bg-ink-subtle" /> {statusLabels[task.status] ?? task.status}
                   <ChevronDown size={13} />
                 </button>
@@ -331,21 +352,9 @@ export function TaskDetailRedesign(props: Props) {
                 )}
               </div>
               {/* Priority pill */}
-              <span className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[13px] font-bold" style={{ background: PRIORITY_TONE[task.priority]?.bg, color: PRIORITY_TONE[task.priority]?.fg }}>
+              <span className="inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[12.5px] font-bold" style={{ background: PRIORITY_TONE[task.priority]?.bg, color: PRIORITY_TONE[task.priority]?.fg }}>
                 <Flag size={13} /> {PRIORITY_LABELS[task.priority] ?? task.priority}
               </span>
-            </div>
-            {/* THE TITLE AND THE PROGRESS CARD MOVED INTO THE HERO BAND.
-                Both were rendered here as well, so leaving them would print the
-                task title twice and the completion figure twice — once as a
-                ring in the band, once as a bar six lines below it. The subject
-                chip stays: the band shows it inside a single meta LINE, where a
-                chip is the thing that makes it scannable. */}
-            {task.subject && (
-              <span className="inline-block rounded-lg bg-[color-mix(in_srgb,#B80D22_9%,white)] px-3 py-1 text-[12.5px] font-bold text-[#B80D22]">
-                {task.subject}
-              </span>
-            )}
           </div>
 
           {/* Tabs */}
@@ -437,7 +446,7 @@ export function TaskDetailRedesign(props: Props) {
           the page behind it. Sticky pins it to the bottom of the drawer's own
           scroll region, which is what "fixed footer" means here. */}
       <div className="sticky bottom-0 z-20 -mx-6 mt-6 border-t border-slate-200/80 bg-slate-50/95 px-6 py-3 backdrop-blur-sm max-md:-mx-4 max-md:px-4">
-        <CommentInput taskId={task.id} me={{ name: me.name, avatarUrl: me.avatarUrl }} />
+        <CommentInput taskId={task.id} me={{ name: me.name, avatarUrl: me.avatarUrl }} compact />
       </div>
     </div>
   );
