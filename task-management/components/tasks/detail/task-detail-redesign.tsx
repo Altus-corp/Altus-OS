@@ -16,17 +16,13 @@ import {
   ChevronDown,
   Loader2,
   Flag,
-  Layers,
-  Tag as TagIcon,
-  Clock3,
   Timer,
   Archive,
   Trash2,
-  MessageSquare,
   Paperclip,
   History as HistoryIcon,
   ListChecks,
-  Link2,
+  Link as LinkIcon,
 } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import type { TaskDetail as TaskDetailModel } from "@/lib/queries/tasks";
@@ -43,7 +39,7 @@ import {
 import { setTaskStatus, archiveTask, deleteTask } from "@/app/(app)/tasks/actions";
 import { duplicateTask } from "@/app/(app)/tasks/duplicate-action";
 import { setTaskEstimatedMinutes } from "@/app/(app)/tasks/estimate-action";
-import { markDoneAction } from "@/app/(app)/tasks/time-actions";
+import { markDoneAction, decideApprovalAction } from "@/app/(app)/tasks/time-actions";
 import { AuditFeed } from "@/components/tasks/audit-feed";
 import { CommentInput } from "@/components/tasks/comment-input";
 import { TaskEditForm } from "@/components/tasks/task-edit-form";
@@ -51,7 +47,13 @@ import { TaskTimePanel, type TaskTimePanelData } from "@/components/tasks/time/t
 import { TaskChecklist } from "@/components/tasks/detail/task-checklist";
 import { TaskHeroBand } from "@/components/tasks/detail/task-hero-band";
 import { TaskAttachments } from "@/components/tasks/detail/task-attachments";
-import { TaskTimelineRail, TimeSpentCard, AIInsightsCard } from "@/components/tasks/detail/detail-rail";
+import {
+  TaskTimelineRail,
+  TimeSpentCard,
+  AIInsightsCard,
+  TeamMembersCard,
+} from "@/components/tasks/detail/detail-rail";
+import { useElapsedSeconds } from "@/components/tasks/time/use-elapsed";
 
 type Me = { id: string; name: string; avatarUrl: string | null; department: string | null; isAdmin: boolean };
 
@@ -78,7 +80,11 @@ const PRIORITY_TONE: Record<string, { bg: string; fg: string }> = {
   not_imp_not_urgent: { bg: "var(--color-surface-soft)", fg: "var(--color-ink-muted)" },
 };
 
-type Tab = "overview" | "comments" | "attachments" | "history" | "timelog" | "related";
+/* Overview · Checklist · Files · Timeline · Activity.
+   `comments` is gone as a TAB because the comment box is a fixed footer now —
+   a composer you have to navigate to is a composer people stop using. The
+   audit feed it used to sit above is what Activity shows. */
+type Tab = "overview" | "checklist" | "files" | "timeline" | "activity";
 
 function Avatar({ name, url, size = 28 }: { name: string | null; url?: string | null; size?: number }) {
   // Shared <Avatar>: the local version returned a bare <img> with no onError,
@@ -106,6 +112,9 @@ export function TaskDetailRedesign(props: Props) {
   // (hold / approve / decline / cancel) live in the bulk "Mark Status" control
   // and, per-task, in this drawer's Edit form, which carries approvalStatus.
   const statusList: readonly TaskStatus[] = DOER_TASK_STATUSES;
+  // Submitted, not yet signed off, and this viewer is the one who signs off.
+  const awaitingApproval =
+    Boolean(timePanel?.canApprove) && task.status === "done" && task.approvalStatus !== "approved";
 
   function run(fn: () => Promise<{ ok?: boolean; error?: string; message?: string } | void>, after?: () => void) {
     start(async () => {
@@ -170,7 +179,15 @@ export function TaskDetailRedesign(props: Props) {
       <TaskHeroBand
         taskId={task.id}
         title={task.title}
-        statusLabel={statusLabels[task.status] ?? task.status}
+        /* `DONE · AWAITING APPROVAL` — two facts the reader needs together.
+           The status alone says "Done", which is exactly the moment someone
+           mistakes submitted for signed off. The suffix appears only while the
+           task really is sitting unapproved. */
+        statusLabel={
+          task.status === "done" && task.approvalStatus !== "approved"
+            ? `${statusLabels[task.status] ?? task.status} · Awaiting approval`
+            : (statusLabels[task.status] ?? task.status)
+        }
         metaLine={[
           task.client,
           task.subject,
@@ -184,22 +201,26 @@ export function TaskDetailRedesign(props: Props) {
         time={timePanel?.state ?? null}
         canOperate={Boolean(timePanel?.canOperate)}
         locked={locked}
-        /* Back arrow ONLY. `WMS > Tasks > #2762` was three pieces of chrome
-           that told the reader nothing they needed: the module never changes,
-           "Tasks" is where the arrow already goes, and the hash is an internal
-           row id — the task's own title sits two lines below in 20px black.
-           What replaces it is the one control that strip really was: a way
-           back. The status pill the band renders right after this is now the
-           first thing the eye lands on. */
+        /* THE PATH IS BACK. It was stripped a few iterations ago on the
+           reasoning that the module never changes and the hash is an internal
+           id; the current brief asks for `← WMS / Tasks / #2736`, so it
+           returns. The arrow and "Tasks" are both live links — a breadcrumb
+           whose segments do not navigate is decoration. */
         breadcrumb={
-          <Link
-            href="/tasks"
-            aria-label="Back to tasks"
-            title="Back to tasks"
-            className="grid h-8 w-8 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
-          >
-            <ChevronLeft size={16} strokeWidth={2.6} />
-          </Link>
+          <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white/75">
+            <Link
+              href="/tasks"
+              aria-label="Back to tasks"
+              className="grid h-7 w-7 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
+            >
+              <ChevronLeft size={15} strokeWidth={2.6} />
+            </Link>
+            <span>WMS</span>
+            <span aria-hidden className="text-white/40">/</span>
+            <Link href="/tasks" className="transition-colors hover:text-white">Tasks</Link>
+            <span aria-hidden className="text-white/40">/</span>
+            <span className="font-black text-white">#{task.taskNo ?? "—"}</span>
+          </nav>
         }
         actions={
           <>
@@ -209,11 +230,25 @@ export function TaskDetailRedesign(props: Props) {
               <Pencil size={14} /> Edit Task
             </button>
           )}
+          {/* COPY LINK, not Duplicate-as-a-word. The icon row is Edit · Link ·
+              More; duplication moves into the ⋯ menu with the other
+              record-level actions, where a destructive-adjacent verb belongs. */}
           <button
-            onClick={() => run(async () => { const r = await duplicateTask(task.id); if (r.ok) router.push(`/tasks/${r.id}`); return r; })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 bg-white/10 px-3.5 py-2 text-[13px] font-bold text-white transition-colors hover:bg-white/20"
+            onClick={() => {
+              const url = `${window.location.origin}/tasks/${task.id}`;
+              void navigator.clipboard
+                ?.writeText(url)
+                .then(() => fireToast({ message: "Link copied", type: "success" }))
+                // `clipboard` is undefined on an insecure origin and rejects
+                // when the document is not focused — say so rather than
+                // silently doing nothing.
+                .catch(() => fireToast({ message: "Couldn't copy the link", type: "error" }));
+            }}
+            title="Copy link to this task"
+            aria-label="Copy link to this task"
+            className="grid h-9 w-9 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20"
           >
-            <Copy size={14} /> Duplicate
+            <LinkIcon size={15} />
           </button>
           <div className="relative">
             <button onClick={() => setMenuOpen((v) => !v)} className="grid h-9 w-9 place-items-center rounded-lg border border-white/25 bg-white/10 text-white transition-colors hover:bg-white/20">
@@ -223,6 +258,9 @@ export function TaskDetailRedesign(props: Props) {
               <>
                 <div className="fixed inset-0 z-10" onClick={() => setMenuOpen(false)} />
                 <div className="absolute right-0 z-20 mt-1 w-44 rounded-xl border border-hairline bg-white p-1 shadow-lg">
+                  <button onClick={() => { setMenuOpen(false); run(async () => { const r = await duplicateTask(task.id); if (r.ok) router.push(`/tasks/${r.id}`); return r; }); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-ink-strong hover:bg-surface-soft">
+                    <Copy size={14} /> Duplicate
+                  </button>
                   <button onClick={() => { setMenuOpen(false); run(() => archiveTask(task.id)); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-ink-strong hover:bg-surface-soft">
                     <Archive size={14} /> Archive
                   </button>
@@ -235,14 +273,32 @@ export function TaskDetailRedesign(props: Props) {
               </>
             )}
           </div>
+          {/* THE PRIMARY CTA IS WHOEVER'S TURN IT IS.
+              The brief asks for [✓ Approve]. That is the right button only for
+              someone who can actually approve, on a task that is actually
+              waiting for it — otherwise it is a control that either does
+              nothing or is refused server-side. So: Approve for the approver
+              once the work is submitted, Mark as Done for the doer before that.
+              Both wear the same white-on-crimson pill, because from the
+              reader's side both are "the one thing to press here". */}
           {!locked && (
-            <button
-              disabled={pending}
-              onClick={() => run(() => (timePanel ? markDoneAction(task.id) : setTaskStatus(task.id, "done", expectedUpdatedAt)))}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#B80D22] shadow-xs transition-colors hover:bg-white/90 disabled:opacity-50"
-            >
-              {pending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark as Done
-            </button>
+            awaitingApproval ? (
+              <button
+                disabled={pending}
+                onClick={() => run(() => decideApprovalAction(task.id, "approved"))}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#B80D22] shadow-xs transition-colors hover:bg-white/90 disabled:opacity-50"
+              >
+                {pending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Approve
+              </button>
+            ) : (
+              <button
+                disabled={pending}
+                onClick={() => run(() => (timePanel ? markDoneAction(task.id) : setTaskStatus(task.id, "done", expectedUpdatedAt)))}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-[13px] font-bold text-[#B80D22] shadow-xs transition-colors hover:bg-white/90 disabled:opacity-50"
+              >
+                {pending ? <Loader2 size={15} className="animate-spin" /> : <CheckCircle2 size={15} />} Mark as Done
+              </button>
+            )
           )}
           </>
         }
@@ -292,97 +348,96 @@ export function TaskDetailRedesign(props: Props) {
             )}
           </div>
 
-          {/* Meta row — four separate pills, not four cells sharing one slab.
-              Each fact gets its own hairline card so the eye can grab just the
-              one it came for; the gap between them does the work the internal
-              dividers used to. */}
-          <div className="mb-6 grid grid-cols-4 gap-3 max-md:grid-cols-2">
-            <Meta icon={<Building2 size={16} />} label="Client" value={task.client ?? "—"} />
-            <MetaPerson label="Created By" name={task.creatorName} url={task.creatorAvatarUrl} sub={formatDate(task.createdAt)} />
-            <MetaPerson label="Assigned To" name={task.doerName} url={task.doerAvatarUrl} dot />
-            <Meta icon={<Calendar size={16} />} label="Due Date" value={formatDate(task.dueAt)} />
-          </div>
-
           {/* Tabs */}
           <div className="mb-5 flex flex-wrap gap-1 border-b border-hairline">
             <TabBtn active={tab === "overview"} onClick={() => setTab("overview")} icon={<ListChecks size={14} />} label="Overview" />
-            <TabBtn active={tab === "comments"} onClick={() => setTab("comments")} icon={<MessageSquare size={14} />} label="Comments" />
-            <TabBtn active={tab === "attachments"} onClick={() => setTab("attachments")} icon={<Paperclip size={14} />} label="Attachments" count={attachments.length} />
-            <TabBtn active={tab === "history"} onClick={() => setTab("history")} icon={<HistoryIcon size={14} />} label="History" />
-            <TabBtn active={tab === "timelog"} onClick={() => setTab("timelog")} icon={<Timer size={14} />} label="Time Log" />
-            <TabBtn active={tab === "related"} onClick={() => setTab("related")} icon={<Link2 size={14} />} label="Related" />
+            <TabBtn active={tab === "checklist"} onClick={() => setTab("checklist")} icon={<ListChecks size={14} />} label="Checklist" count={checklist.length} />
+            <TabBtn active={tab === "files"} onClick={() => setTab("files")} icon={<Paperclip size={14} />} label="Files" count={attachments.length} />
+            <TabBtn active={tab === "timeline"} onClick={() => setTab("timeline")} icon={<Timer size={14} />} label="Timeline" />
+            <TabBtn active={tab === "activity"} onClick={() => setTab("activity")} icon={<HistoryIcon size={14} />} label="Activity" />
           </div>
 
           {/* Tab content */}
+          {/* OVERVIEW reads top to bottom in one column: what the task IS, the
+              facts about it, the files that belong to it, then how the time on
+              it was actually spent. The old two-column split put the fields in
+              a 320px rail where a four-across grid could not breathe. */}
           {tab === "overview" && (
-            <div className="grid grid-cols-[minmax(0,1fr)_320px] gap-5 max-lg:grid-cols-1">
-              <div className="flex flex-col gap-5">
-                <Card title="Task Description">
-                  {task.description ? (
-                    <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-ink-strong">{task.description}</p>
-                  ) : (
-                    <p className="text-[13.5px] text-ink-muted">No description.</p>
-                  )}
-                </Card>
-                <Card title="Checklist" flush>
-                  <TaskChecklist taskId={task.id} items={checklist} canEdit={canManageContent} />
-                </Card>
-              </div>
-              {/* Task Details, then the attachment gallery directly beneath it.
-                  The gallery used to sit in the reading column between the
-                  checklist and nothing, wrapped in a <Card> that gave it a
-                  SECOND "Attachments" heading — the component renders its own.
-                  Here it reads as what it is: the files that belong to the
-                  facts above them. */}
-              <div className="flex min-w-0 flex-col gap-5">
-                <TaskDetailsCard task={task} totalActiveSeconds={timePanel?.state.rollup.totalActiveSeconds ?? 0} canEdit={canManageContent} onEstimate={(m) => run(() => setTaskEstimatedMinutes(task.id, m))} />
-                <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
-              </div>
-            </div>
-          )}
-          {tab === "comments" && (
-            <div className="flex flex-col gap-4">
-              <CommentInput taskId={task.id} me={{ name: me.name, avatarUrl: me.avatarUrl }} />
-              <AuditFeed events={events} statusLabels={statusLabels} me={me} />
-            </div>
-          )}
-          {tab === "attachments" && (
-            <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
-          )}
-          {tab === "history" && <AuditFeed events={events} statusLabels={statusLabels} me={me} />}
-          {tab === "timelog" && (
-            timePanel ? <TaskTimePanel taskId={task.id} {...timePanel} /> : <Card title="Time Log"><p className="text-[13.5px] text-ink-muted">Time tracking is disabled.</p></Card>
-          )}
-          {tab === "related" && (
-            <Card title="Related">
-              {task.projectNodeId ? (
-                <Link href={"/projects" as never} className="text-[13.5px] font-bold text-altus-red-deep hover:underline">Linked project ↗</Link>
-              ) : (
-                <p className="text-[13.5px] text-ink-muted">No related items.</p>
+            <div className="flex flex-col gap-5">
+              <section className="rounded-xl border border-slate-200/80 bg-white p-4">
+                <h2 className="mb-2 text-[14px] font-black text-ink-strong">Description</h2>
+                {task.description ? (
+                  <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-ink-strong">{task.description}</p>
+                ) : (
+                  <p className="text-[13.5px] text-ink-muted">No description.</p>
+                )}
+              </section>
+
+              <TaskFieldsGrid
+                task={task}
+                totalActiveSeconds={timePanel?.state.rollup.totalActiveSeconds ?? 0}
+                canEdit={canManageContent}
+                onEstimate={(m) => run(() => setTaskEstimatedMinutes(task.id, m))}
+              />
+
+              <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
+
+              {timePanel && (
+                <SessionHistory
+                  sessions={timePanel.state.sessions}
+                  liveStartedAt={timePanel.state.live?.startedAt ?? null}
+                  byName={task.doerName ?? "—"}
+                />
               )}
+            </div>
+          )}
+          {tab === "checklist" && (
+            <Card title="Checklist" flush>
+              <TaskChecklist taskId={task.id} items={checklist} canEdit={canManageContent} />
             </Card>
           )}
+          {tab === "files" && (
+            <TaskAttachments taskId={task.id} items={attachments} canEdit={canManageContent} />
+          )}
+          {tab === "timeline" && (
+            timePanel ? <TaskTimePanel taskId={task.id} {...timePanel} /> : <Card title="Timeline"><p className="text-[13.5px] text-ink-muted">Time tracking is disabled.</p></Card>
+          )}
+          {tab === "activity" && <AuditFeed events={events} statusLabels={statusLabels} me={me} />}
         </div>
 
-        {/* ── RIGHT RAIL ── */}
+        {/* ── RIGHT INSIGHT SIDEBAR ──
+            AI Insights is back in the rail (it spent an iteration as a
+            full-width strip at the foot) and now leads, because a rework
+            warning is the thing to read before anything else on the card. */}
         <aside className="flex flex-col gap-4">
+          <AIInsightsCard
+            insight={insight}
+            rejectionCount={timePanel?.state.rollup.rejectionCount ?? 0}
+          />
+          <TeamMembersCard
+            creatorName={task.creatorName}
+            creatorAvatarUrl={task.creatorAvatarUrl}
+            doerName={task.doerName}
+            doerAvatarUrl={task.doerAvatarUrl}
+            approverName={task.doerManagerName}
+            approverAvatarUrl={task.doerManagerAvatarUrl}
+          />
           {timePanel && (
             <>
               <TaskTimelineRail entries={timePanel.state.timeline} />
-              <TimeSpentCard taskId={task.id} state={timePanel.state} canOperate={timePanel.canOperate} locked={locked} onViewHistory={() => setTab("timelog")} />
+              <TimeSpentCard taskId={task.id} state={timePanel.state} canOperate={timePanel.canOperate} locked={locked} onViewHistory={() => setTab("timeline")} />
             </>
           )}
         </aside>
+      </div>
 
-        {/* ── AI ANALYSIS ──
-            Spans the full width at the foot of both panes rather than sitting
-            third in the rail. It is a read on the WHOLE task — the timeline,
-            the effort and the due date together — so it belongs under all of
-            them, not stacked below one of them in a 360px column where its two
-            sentences wrapped to five lines. */}
-        <div className="col-span-2 max-lg:col-span-1">
-          <AIInsightsCard insight={insight} />
-        </div>
+      {/* ── QUICK COMMENT ──
+          STICKY, not fixed. `position: fixed` is relative to the VIEWPORT, so
+          inside the task drawer the bar would escape the panel and sit across
+          the page behind it. Sticky pins it to the bottom of the drawer's own
+          scroll region, which is what "fixed footer" means here. */}
+      <div className="sticky bottom-0 z-20 -mx-6 mt-6 border-t border-slate-200/80 bg-slate-50/95 px-6 py-3 backdrop-blur-sm max-md:-mx-4 max-md:px-4">
+        <CommentInput taskId={task.id} me={{ name: me.name, avatarUrl: me.avatarUrl }} />
       </div>
     </div>
   );
@@ -421,92 +476,201 @@ function Card({ title, children, flush }: { title: string; children: React.React
   );
 }
 
-/** One metadata pill — CLIENT / DUE DATE. Shares its shell with
- *  <MetaPerson> via META_PILL so the four never drift apart. */
-const META_PILL =
-  "flex items-center gap-3 rounded-xl border border-[#E6E1D8] bg-[#F7F4EF] p-3 text-slate-800";
-/** Pill label / value — stated, not inherited: these sit on beige, where
- *  `text-ink-subtle` was washing the names out to near-illegible. */
-const META_LABEL = "text-[11px] font-bold uppercase tracking-wide text-slate-500";
-const META_VALUE = "truncate text-[13.5px] font-bold text-slate-800";
 
-function Meta({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+/* ── THE 4x3 FIELDS GRID ────────────────────────────────────────────────
+   Twelve facts, four across. Every one is read from the task row except the
+   two the schema has no home for:
+
+     MODULE     there is no module column. Every task in this database belongs
+                to WMS, so the constant is the truth here rather than a
+                placeholder — and it is stated once, not typed into a cell.
+     TASK TYPE  no column, no enum, no event. It is OMITTED rather than shown
+                as an em-dash: an empty field invites someone to go looking for
+                the setting that fills it, and there isn't one.
+
+   APPROVER is real, via the doer's manager — see the note on `doerManagerName`
+   in lib/queries/tasks.ts. This grid REPLACED the old "Task Details" rail card
+   and the four metadata pills above the tabs; all three showed overlapping
+   subsets of the same twelve facts. */
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className={META_PILL}>
-      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-[#E6E1D8] bg-white text-slate-600">{icon}</span>
-      <div className="min-w-0">
-        <div className={META_LABEL}>{label}</div>
-        <div className={META_VALUE}>{value}</div>
-      </div>
+    <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+      <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">{label}</div>
+      <div className="mt-1 truncate text-[13px] font-bold text-slate-800">{children}</div>
     </div>
   );
 }
 
-function MetaPerson({ label, name, url, sub, dot }: { label: string; name: string | null; url?: string | null; sub?: string; dot?: boolean }) {
-  return (
-    <div className={META_PILL}>
-      <Avatar name={name} url={url} size={36} />
-      <div className="min-w-0">
-        <div className={META_LABEL}>{label}</div>
-        <div className={`flex items-center gap-1.5 ${META_VALUE}`}>
-          {name ?? "—"}
-          {dot && <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />}
-          {sub && <span className="font-medium text-slate-500">· {sub}</span>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TaskDetailsCard({ task, totalActiveSeconds, canEdit, onEstimate }: { task: TaskDetailModel; totalActiveSeconds: number; canEdit: boolean; onEstimate: (m: number | null) => void }) {
+function TaskFieldsGrid({
+  task,
+  totalActiveSeconds,
+  canEdit,
+  onEstimate,
+}: {
+  task: TaskDetailModel;
+  totalActiveSeconds: number;
+  canEdit: boolean;
+  onEstimate: (m: number | null) => void;
+}) {
   const [editing, setEditing] = React.useState(false);
   const [val, setVal] = React.useState(task.estimatedMinutes ? String(task.estimatedMinutes) : "");
+  const tags = task.tags ?? [];
   return (
-    <section className="h-fit rounded-2xl border border-[#EBE7E0] bg-white p-4 shadow-xs">
-      <h2 className="mb-4 text-[14px] font-black text-ink-strong">Task Details</h2>
-      <div className="flex flex-col gap-3.5">
-        <Row icon={<Flag size={15} />} label="Priority" value={<span className="rounded-full px-2 py-0.5 text-[12px] font-bold" style={{ background: PRIORITY_TONE[task.priority]?.bg, color: PRIORITY_TONE[task.priority]?.fg }}>{PRIORITY_LABELS[task.priority] ?? task.priority}</span>} />
-        <Row icon={<Layers size={15} />} label="Category" value={<span className="text-[13.5px] font-bold text-ink-strong">{task.subject ?? "—"}</span>} />
-        <Row icon={<Building2 size={15} />} label="Module" value={<span className="text-[13.5px] font-bold text-ink-strong">WMS</span>} />
-        <Row
-          icon={<Clock3 size={15} />}
-          label="Estimated Time"
-          value={
-            editing ? (
-              <span className="flex items-center gap-1">
-                <input autoFocus value={val} onChange={(e) => setVal(e.target.value.replace(/[^0-9]/g, ""))} placeholder="min" className="w-16 rounded-md border border-hairline px-2 py-1 text-[12.5px] outline-none focus:border-altus-red" />
-                <button onClick={() => { onEstimate(val ? Number(val) : null); setEditing(false); }} className="rounded-md bg-ink-strong px-2 py-1 text-[11px] font-bold text-white">Save</button>
+    <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2 max-sm:grid-cols-1">
+      <Field label="Company">{task.client ?? "—"}</Field>
+      <Field label="Category">{task.subject ?? "—"}</Field>
+      <Field label="Module">WMS</Field>
+      <Field label="Priority">{PRIORITY_LABELS[task.priority] ?? task.priority}</Field>
+
+      <Field label="Start date">{task.startsAt ? formatDate(task.startsAt) : "—"}</Field>
+      <Field label="Due date">{formatDate(task.revisedTargetDate ?? task.dueAt)}</Field>
+      <Field label="Estimated">
+        {editing ? (
+          <span className="flex items-center gap-1">
+            <input
+              autoFocus
+              value={val}
+              onChange={(e) => setVal(e.target.value.replace(/[^0-9]/g, ""))}
+              placeholder="min"
+              className="w-16 rounded-md border border-hairline px-2 py-0.5 text-[12.5px] outline-none focus:border-altus-red"
+            />
+            <button
+              onClick={() => { onEstimate(val ? Number(val) : null); setEditing(false); }}
+              className="rounded-md bg-ink-strong px-2 py-0.5 text-[11px] font-bold text-white"
+            >
+              Save
+            </button>
+          </span>
+        ) : (
+          <button
+            disabled={!canEdit}
+            onClick={() => setEditing(true)}
+            className={canEdit ? "hover:text-altus-red-deep" : ""}
+          >
+            {formatEstimate(task.estimatedMinutes)}
+          </button>
+        )}
+      </Field>
+      <Field label="Actual">{formatMinutesLabel(totalActiveSeconds)}</Field>
+
+      <Field label="Recurring">{task.recurrence ? "Yes" : "No"}</Field>
+      <Field label="Tags">
+        {tags.length > 0 ? (
+          <span className="flex flex-wrap gap-1">
+            {tags.map((t) => (
+              <span
+                key={t}
+                className="rounded-md bg-[color-mix(in_srgb,#B80D22_9%,white)] px-1.5 py-0.5 text-[11px] font-bold text-[#B80D22]"
+              >
+                {t}
               </span>
-            ) : (
-              <button disabled={!canEdit} onClick={() => setEditing(true)} className={`text-[13.5px] font-bold text-ink-strong ${canEdit ? "hover:text-altus-red-deep" : ""}`}>
-                {formatEstimate(task.estimatedMinutes)}
-              </button>
-            )
-          }
-        />
-        <Row icon={<Timer size={15} />} label="Actual Time" value={<span className="text-[13.5px] font-bold text-ink-strong">{formatMinutesLabel(totalActiveSeconds)}</span>} />
-        <Row
-          icon={<TagIcon size={15} />}
-          label="Tags"
-          value={
-            <span className="flex flex-wrap justify-end gap-1">
-              {(task.tags ?? []).length > 0 ? (task.tags ?? []).map((t) => <span key={t} className="rounded-md bg-[color-mix(in_srgb,#B80D22_9%,white)] px-2 py-0.5 text-[11.5px] font-bold text-[#B80D22]">{t}</span>) : <span className="text-[13px] text-ink-subtle">—</span>}
-            </span>
-          }
-        />
-      </div>
-    </section>
+            ))}
+          </span>
+        ) : (
+          "—"
+        )}
+      </Field>
+      <Field label="Approver">{task.doerManagerName ?? "—"}</Field>
+      <Field label="Assignee">{task.doerName ?? "—"}</Field>
+    </div>
   );
 }
 
-function Row({ icon, label, value }: { icon: React.ReactNode; label: string; value: React.ReactNode }) {
+/* ── START / STOP HISTORY ──────────────────────────────────────────────
+   One row per work session, newest first, with the RUNNING one highlighted and
+   ticking. `BY` names the task's doer: sessions are recorded against the
+   assignee (lib/queries/task-time.ts carries no per-session employee), so the
+   column states that rather than inventing a per-row actor. */
+
+function hms(total: number): string {
+  const s = Math.max(0, Math.floor(total));
+  return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60]
+    .map((n) => String(n).padStart(2, "0"))
+    .join(":");
+}
+
+function LiveClock({ startedAt }: { startedAt: string }) {
+  const secs = useElapsedSeconds(startedAt);
+  return <span className="tabular-nums">{hms(secs)}</span>;
+}
+
+function stampOf(iso: string): string {
+  return new Date(iso).toLocaleString("en-IN", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+function SessionHistory({
+  sessions,
+  liveStartedAt,
+  byName,
+}: {
+  sessions: {
+    id: string;
+    startedAt: string;
+    endedAt: string | null;
+    durationSeconds: number | null;
+    live: boolean;
+  }[];
+  liveStartedAt: string | null;
+  byName: string;
+}) {
+  const rows = [...sessions].sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
   return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="flex items-center gap-2 text-[13px] font-semibold text-ink-muted">
-        <span className="text-ink-subtle">{icon}</span>
-        {label}
-      </span>
-      <div className="text-right">{value}</div>
-    </div>
+    <section className="overflow-hidden rounded-xl border border-slate-200/80 bg-white">
+      <h2 className="border-b border-slate-200/80 px-4 py-3 text-[14px] font-black text-ink-strong">
+        Start / Stop History
+      </h2>
+      {rows.length === 0 ? (
+        <p className="px-4 py-6 text-center text-[13px] text-ink-muted">No sessions yet.</p>
+      ) : (
+        <div className="max-h-[280px] overflow-y-auto">
+          <table className="min-w-full border-collapse">
+            <thead className="sticky top-0 bg-slate-50">
+              <tr>
+                {["Started", "Stopped", "Duration", "By"].map((h, i) => (
+                  <th
+                    key={h}
+                    className={`px-4 py-2 text-[10.5px] font-bold uppercase tracking-wider text-slate-500 ${
+                      i === 2 ? "text-right" : "text-left"
+                    }`}
+                  >
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr
+                  key={r.id}
+                  className={`border-t border-slate-100 ${
+                    r.live ? "bg-red-50/70 font-semibold text-red-600" : "text-slate-700"
+                  }`}
+                >
+                  <td className="px-4 py-2 text-[12.5px]">{stampOf(r.startedAt)}</td>
+                  <td className="px-4 py-2 text-[12.5px]">
+                    {r.live ? "Running…" : r.endedAt ? stampOf(r.endedAt) : "—"}
+                  </td>
+                  <td className="px-4 py-2 text-right text-[12.5px] tabular-nums">
+                    {r.live && liveStartedAt ? (
+                      <LiveClock startedAt={liveStartedAt} />
+                    ) : (
+                      hms(r.durationSeconds ?? 0)
+                    )}
+                  </td>
+                  <td className="px-4 py-2 text-[12.5px]">{byName}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

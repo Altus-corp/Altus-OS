@@ -936,12 +936,21 @@ export type TaskDetail = {
   estimatedMinutes: number | null;
   doerAvatarUrl: string | null;
   creatorAvatarUrl: string | null;
+  /* THE APPROVER — the doer's manager.
+     This app has no `approver_id` column, and it does not need one: approval is
+     hierarchical here (lib/auth/status-transitions.ts — a manager accepts their
+     report's work, the founder gives final sign-off), so the approver IS
+     `doer.manager`. Resolved by join rather than inferred in the UI, where two
+     screens would eventually infer it differently. */
+  doerManagerName: string | null;
+  doerManagerAvatarUrl: string | null;
 };
 
 export async function getTaskById(taskId: string): Promise<TaskDetail | null> {
   const doerEmp      = alias(employees, "doer_emp");
   const initEmp      = alias(employees, "init_emp");
   const creatorEmp   = alias(employees, "creator_emp");
+  const mgrEmp       = alias(employees, "mgr_emp");
 
   const [row] = await db
     .select({
@@ -981,11 +990,16 @@ export async function getTaskById(taskId: string): Promise<TaskDetail | null> {
       estimatedMinutes: tasks.estimatedMinutes,
       doerAvatarUrl: doerEmp.avatarUrl,
       creatorAvatarUrl: creatorEmp.avatarUrl,
+      doerManagerName: mgrEmp.name,
+      doerManagerAvatarUrl: mgrEmp.avatarUrl,
     })
     .from(tasks)
     .leftJoin(doerEmp,    eq(tasks.doerId,      doerEmp.id))
     .leftJoin(initEmp,    eq(tasks.initiatorId, initEmp.id))
     .leftJoin(creatorEmp, eq(tasks.createdById, creatorEmp.id))
+    // LEFT: a doer at the top of a reporting line has no manager, and the task
+    // still has to load — it simply has no approver to name.
+    .leftJoin(mgrEmp,     eq(doerEmp.managerId,  mgrEmp.id))
     .where(eq(tasks.id, taskId))
     .limit(1);
 

@@ -93,12 +93,12 @@ export function TaskDetailDrawer({
           phone and a readable measure on a 27" monitor instead of a 60vw slab
           that grew unbounded with the display. Maximize drops the ceiling. */}
       <aside
-        className={`relative flex h-screen w-full flex-col overflow-hidden bg-[#F9F7F4] shadow-2xl ${
+        className={`relative flex h-screen w-full flex-col overflow-hidden bg-slate-50 shadow-2xl ${
           full ? "" : "sm:max-w-4xl md:max-w-5xl lg:max-w-6xl xl:max-w-7xl"
         }`}
         style={{ animation: "drawerIn 180ms ease-out" }}
       >
-        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[#EBE7E0] bg-[#F9F7F4] px-4 py-2.5">
+        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-slate-200/80 bg-slate-50 px-4 py-2.5">
           <span className="text-[13px] font-black text-ink-strong">Task detail</span>
           <span className="ml-auto text-[11.5px] font-semibold text-ink-subtle max-md:hidden">
             Esc to close
@@ -128,7 +128,7 @@ export function TaskDetailDrawer({
             detail subtree, which renders unpadded on /tasks/[id] where the
             page's own <main> supplies the margins — without it the hero band
             and every card ran flush into the drawer's left and right edges. */}
-        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-5 max-sm:p-4">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-6 max-md:p-4">{children}</div>
       </aside>
     </div>
   );
