@@ -36,6 +36,7 @@ import {
   FileText,
   Contact,
   PenLine,
+  Eye,
   X,
 } from "lucide-react";
 import { fireToast } from "@/lib/toast";
@@ -62,6 +63,13 @@ import {
   type PersonRecords,
   type RecordSection,
 } from "@/app/(app)/hr/record/person-records";
+import { getPersonFiles } from "@/app/(app)/hr/record/person-files";
+import {
+  EMPTY_PERSON_FILES,
+  type FiledFormRow,
+  type LetterFileRow,
+  type PersonFiles,
+} from "@/app/(app)/hr/record/person-files-types";
 import { SkillMultiSelect, type SkillSelection } from "@/components/hr/candidate/skill-multiselect";
 import type { SkillLookupOptions } from "@/lib/hr/skills";
 import { formatDate } from "@/lib/format";
@@ -157,6 +165,8 @@ export function HrRecordScreen({
   const [assetsBusy, setAssetsBusy] = React.useState(false);
   const [records, setRecords] = React.useState<PersonRecords | null>(null);
   const [recordsLoading, setRecordsLoading] = React.useState(false);
+  const [files, setFiles] = React.useState<PersonFiles>(EMPTY_PERSON_FILES);
+  const [filesLoading, setFilesLoading] = React.useState(false);
   const [query, setQuery] = React.useState("");
 
   const maRef = React.useRef<ManagementAssessmentState | null>(null);
@@ -200,6 +210,7 @@ export function HrRecordScreen({
     setExit(null); setExitLoading(false);
     setWorkflow(null); setWorkflowLoading(false);
     setRecords(null); setRecordsLoading(false);
+    setFiles(EMPTY_PERSON_FILES); setFilesLoading(false);
     if (!id) return;
     setLoading(true);
     // Workflow status (onboarding gate + email/asset provisioning) loads in
@@ -226,6 +237,15 @@ export function HrRecordScreen({
       .then((res) => { if (cidRef.current === id) setRecords(res); })
       .catch(() => { if (cidRef.current === id) setRecords(null); })
       .finally(() => { if (cidRef.current === id) setRecordsLoading(false); });
+    // Saved forms + issued letters — the openable half of the record. Parallel
+    // and non-blocking like the rest; `cidRef` guards a late reply from a person
+    // the admin has already navigated away from, which would otherwise paint one
+    // employee's letters under another employee's name.
+    setFilesLoading(true);
+    void getPersonFiles(id)
+      .then((res) => { if (cidRef.current === id) setFiles(res); })
+      .catch(() => { if (cidRef.current === id) setFiles(EMPTY_PERSON_FILES); })
+      .finally(() => { if (cidRef.current === id) setFilesLoading(false); });
     try {
       const state = await getManagementAssessment(id);
       maRef.current = state;
@@ -489,8 +509,9 @@ export function HrRecordScreen({
                 n={4}
                 icon={<FileSignature size={18} />}
                 title="Letters"
-                sub="Compose a letter for this person — their name & gender are pre-filled."
+                sub="Open a letter already issued to this person, or compose a new one — their name & gender are pre-filled."
               >
+                <IssuedLetters letters={files.letters} loading={filesLoading} />
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   {RECORD_LETTERS.map((l) => (
                     <Link
@@ -528,19 +549,39 @@ export function HrRecordScreen({
                 title="Documents"
                 sub="Their secure document vault — appointment, CTC, IDs & more."
               >
-                <Link
-                  href={"/dossier" as Route}
-                  className="group flex items-center gap-3 rounded-xl border border-hairline bg-surface-card px-4 py-3.5 text-left transition-all hover:border-hairline-strong hover:shadow-md"
-                >
-                  <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white" style={{ background: "linear-gradient(135deg,#3f3f46,#18181b)" }}>
-                    <FolderLock size={18} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-[14.5px] font-bold text-ink-strong">Open Dossier</span>
-                    <span className="block text-[12.5px] font-medium text-ink-muted">Every document on file, in one secure place.</span>
-                  </span>
-                  <ArrowUpRight size={17} className="shrink-0 text-ink-subtle transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-                </Link>
+                {/* ── WHOSE VAULT ────────────────────────────────────────
+                    This used to link to a bare "/dossier". With no employee on
+                    the URL that route falls back to the VIEWER — so opening
+                    someone else's Documents card showed the admin their own
+                    file, captioned with the other person's name. The id is now
+                    always on the link.
+
+                    The vault itself stays ADMIN-ONLY (canAccessEmployeeDossier
+                    is admin-or-self by design), so HR staff who are not admins
+                    are told that plainly instead of being bounced to their own
+                    dossier — a silent redirect is how the wrong file gets read
+                    as the right one. */}
+                {isAdmin ? (
+                  <Link
+                    href={dossierHref(workflow?.employeeId ?? null)}
+                    className="group flex items-center gap-3 rounded-xl border border-hairline bg-surface-card px-4 py-3.5 text-left transition-all hover:border-hairline-strong hover:shadow-md"
+                  >
+                    <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-white" style={{ background: "linear-gradient(135deg,#3f3f46,#18181b)" }}>
+                      <FolderLock size={18} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[14.5px] font-bold text-ink-strong">
+                        {firstName(selected?.fullName) ? `Open ${firstName(selected?.fullName)}’s Dossier` : "Open Dossier"}
+                      </span>
+                      <span className="block text-[12.5px] font-medium text-ink-muted">Every document on file, in one secure place.</span>
+                    </span>
+                    <ArrowUpRight size={17} className="shrink-0 text-ink-subtle transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                  </Link>
+                ) : (
+                  <LockedNote>
+                    The document vault is admin-only. This person&rsquo;s letters and saved forms are still open to you elsewhere on this record.
+                  </LockedNote>
+                )}
                 {selected && (
                   <button
                     type="button"
@@ -646,12 +687,14 @@ export function HrRecordScreen({
                 n={9}
                 icon={<Contact size={18} />}
                 title="Records"
-                sub="The details this person has already filled — their onboarding form and candidate interview."
+                sub="Everything this person has filled — open it, read the actual answers, and correct them against their record."
               >
                 <RecordsPanel
                   records={records}
                   loading={recordsLoading}
                   employeeId={workflow?.employeeId ?? null}
+                  forms={files.forms}
+                  filesLoading={filesLoading}
                 />
               </RecordCard>
             </section>
@@ -985,6 +1028,30 @@ function onboardingHref(employeeId: string | null): Route {
   return (employeeId ? `/dossier/onboarding?emp=${employeeId}` : "/dossier/onboarding") as Route;
 }
 
+/** First name for a button label, or "" when there is nothing usable — a name
+ *  is display sugar here and must never produce "Open ’s Dossier". */
+function firstName(full: string | null | undefined): string {
+  return (full ?? "").trim().split(/\s+/)[0] ?? "";
+}
+
+/** This person's document vault. Same rule as the onboarding form: an id-less
+ *  /dossier resolves to whoever is LOOKING, so the id goes on the link. */
+function dossierHref(employeeId: string | null): Route {
+  return (employeeId ? `/dossier?emp=${employeeId}` : "/dossier") as Route;
+}
+
+/** Open and EDIT this candidate's own intake record.
+ *
+ *  `?draft=` resumes the saved row and `saveCandidateDraft` updates it in place
+ *  when an id is present — so an edit corrects the existing record instead of
+ *  filing a second one. The card used to point at `?new=1`, which opened a BLANK
+ *  wizard: "Open candidate form" produced an empty form for a person whose
+ *  answers were on screen directly above it, and finishing it created a
+ *  duplicate candidate. */
+function candidateFormHref(candidateRecordId: string | null): Route {
+  return (candidateRecordId ? `/hr/intake?draft=${candidateRecordId}` : "/hr/intake?new=1") as Route;
+}
+
 /** The onboarding-form status body — the gating dependency for email + assets. */
 function OnboardingCard({ workflow, loading }: { workflow: WorkflowStatus | null; loading: boolean }) {
   if (loading) return <StepSpinner />;
@@ -1162,47 +1229,200 @@ function fmtDay(iso: string): string {
 }
 
 /**
- * The "Records" body — the person's already-filled details from the two
- * self-service forms, side by side: the Onboarding Form and the Candidate
- * Interview. Each shows its status + date and the grouped, answered-only fields
- * (collapsible sections); when a form isn't on file, a gentle empty state with a
- * jump-to-fill button takes its place.
+ * The "Records" body — what this person has actually filled, and the two things
+ * an admin needs to do with it: read it and correct it.
+ *
+ * Two halves:
+ *   • The two self-service forms side by side (Onboarding, Candidate Interview),
+ *     each showing status + date, the grouped answered-only fields, and an
+ *     employee-scoped "Open & edit". A form that isn't on file shows a gentle
+ *     empty state with a jump-to-fill button instead.
+ *   • Everything the HR forms index holds for them, listed underneath — the
+ *     forms with no dedicated block up here (exit interview, handover) would
+ *     otherwise be invisible from a person's record.
+ *
+ * Onboarding appears in both, and that is deliberate: the block gives the live,
+ * editable form, the list row gives the frozen read-only submission behind it
+ * (with the PDF). They answer different questions.
  */
 function RecordsPanel({
   records,
   loading,
   employeeId,
+  forms,
+  filesLoading,
 }: {
   records: PersonRecords | null;
   loading: boolean;
   /** The person whose record is on screen — never the viewer. */
   employeeId: string | null;
+  /** Every indexed submission on file for that same person. */
+  forms: FiledFormRow[];
+  filesLoading: boolean;
 }) {
   if (loading) return <StepSpinner />;
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      <FormRecordBlock
-        icon={<ClipboardList size={15} />}
-        title="Onboarding Form"
-        status={records?.onboarding?.status ?? null}
-        submittedAt={records?.onboarding?.submittedAt ?? null}
-        sections={records?.onboarding?.sections ?? null}
-        emptyHint="This person hasn't filled their onboarding joining form yet."
-        fillLabel="Fill Onboarding Form"
-        fillHref={onboardingHref(employeeId)}
-        openLabel="Open onboarding form"
-      />
-      <FormRecordBlock
-        icon={<Contact size={15} />}
-        title="Candidate Record"
-        status={records?.candidate?.status ?? null}
-        submittedAt={records?.candidate?.submittedAt ?? null}
-        sections={records?.candidate?.sections ?? null}
-        emptyHint="No candidate interview form is on file for this person."
-        fillLabel="Fill Candidate Interview Form"
-        fillHref="/hr/intake?new=1"
-        openLabel="Open candidate form"
-      />
+    <div className="flex flex-col gap-4">
+      <div className="grid gap-4 lg:grid-cols-2">
+        <FormRecordBlock
+          icon={<ClipboardList size={15} />}
+          title="Onboarding Form"
+          status={records?.onboarding?.status ?? null}
+          submittedAt={records?.onboarding?.submittedAt ?? null}
+          sections={records?.onboarding?.sections ?? null}
+          emptyHint="This person hasn't filled their onboarding joining form yet."
+          fillLabel="Fill Onboarding Form"
+          fillHref={onboardingHref(employeeId)}
+          editHref={onboardingHref(employeeId)}
+          editHint="Address, phone, bank and ID details — saved onto this person's record."
+          /* With no resolved employee there is nothing to edit safely: an id-less
+             link opens the VIEWER's own onboarding form. */
+          editDisabled={!employeeId}
+        />
+        <FormRecordBlock
+          icon={<Contact size={15} />}
+          title="Candidate Record"
+          status={records?.candidate?.status ?? null}
+          submittedAt={records?.candidate?.submittedAt ?? null}
+          sections={records?.candidate?.sections ?? null}
+          emptyHint="No candidate interview form is on file for this person."
+          fillLabel="Fill Candidate Interview Form"
+          fillHref={"/hr/intake?new=1" as Route}
+          editHref={candidateFormHref(records?.candidate?.id ?? null)}
+          editHint="Resumes their saved interview record — it updates in place, no second copy."
+          editDisabled={!records?.candidate?.id}
+        />
+      </div>
+      <SavedFormsList forms={forms} loading={filesLoading} />
+    </div>
+  );
+}
+
+/**
+ * Every submission the HR forms index holds for this person, each openable.
+ *
+ * The index (`hr_form_submissions`) is keyed by employee, so a row here belongs
+ * to the selected person by construction — View follows the ROW id, never a
+ * module route that would re-resolve the employee from the session.
+ *
+ * Edit is offered only where the destination takes the employee's id (see
+ * employeeFormEditHref). Where it does not, the module link is labelled as a
+ * module link rather than dressed up as an edit link for this person.
+ */
+function SavedFormsList({ forms, loading }: { forms: FiledFormRow[]; loading: boolean }) {
+  if (loading) {
+    return (
+      <div className="rounded-xl border border-hairline bg-surface-card px-4 py-6">
+        <StepSpinner />
+      </div>
+    );
+  }
+  if (forms.length === 0) return null;
+
+  return (
+    <div className="rounded-xl border border-hairline bg-surface-card p-4">
+      <div className="mb-3 flex items-center gap-2.5">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-white" style={{ background: `linear-gradient(135deg, ${RED}, ${RED_DEEP})` }}>
+          <FileText size={15} />
+        </span>
+        <h3 className="text-[14.5px] font-black text-ink-strong" style={{ fontFamily: "var(--font-display), system-ui, sans-serif", letterSpacing: "-0.01em" }}>
+          All Saved Forms
+        </h3>
+        <span className="ml-auto inline-flex items-center rounded-pill px-2.5 py-1 text-[11.5px] font-bold tabular-nums" style={{ background: "color-mix(in srgb, var(--color-altus-red) 10%, white)", color: RED_DEEP }}>
+          {forms.length}
+        </span>
+      </div>
+
+      <p className="mb-2.5 text-[11.5px] font-medium leading-relaxed text-ink-subtle">
+        Every submission on file for this person. <strong className="font-bold text-ink-muted">View</strong> opens
+        the saved answers read-only (with a PDF); <strong className="font-bold text-ink-muted">Edit</strong> opens
+        their own copy of the form.
+      </p>
+      <ul className="flex flex-col gap-2">
+        {forms.map((f) => {
+          const tone = recordStatusTone(f.status);
+          return (
+            <li key={f.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-hairline bg-white px-3 py-2.5">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13.5px] font-bold text-ink-strong">{f.formName}</span>
+                <span className="block text-[11.5px] font-semibold text-ink-subtle">
+                  {f.sectionLabel}
+                  {f.dateIso ? ` · ${f.status === "submitted" ? "Submitted" : "Last saved"} ${fmtDay(f.dateIso)}` : ""}
+                </span>
+              </span>
+              <span className="inline-flex items-center rounded-pill px-2.5 py-1 text-[11.5px] font-bold" style={{ background: tone.bg, color: tone.fg }}>
+                {tone.label}
+              </span>
+              <Link
+                href={f.viewHref as Route}
+                className="inline-flex items-center gap-1.5 rounded-pill border border-hairline-strong bg-white px-3 py-1.5 text-[12px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
+              >
+                <Eye size={13} /> View
+              </Link>
+              {f.editHref ? (
+                <Link
+                  href={f.editHref as Route}
+                  className="inline-flex items-center gap-1.5 rounded-pill px-3 py-1.5 text-[12px] font-bold text-white transition-opacity hover:opacity-95"
+                  style={{ background: `linear-gradient(135deg, ${RED}, ${RED_DEEP})` }}
+                >
+                  <PenLine size={13} /> Edit
+                </Link>
+              ) : f.moduleHref ? (
+                <Link
+                  href={f.moduleHref as Route}
+                  className="inline-flex items-center gap-1.5 rounded-pill border border-hairline-strong bg-white px-3 py-1.5 text-[12px] font-bold text-ink-muted transition-colors hover:bg-surface-soft"
+                  title="Opens the module this form lives in — pick the person there."
+                >
+                  Open module <ArrowUpRight size={13} />
+                </Link>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * Letters already ISSUED to this person, newest first, opened straight from
+ * their signed storage URL. Renders nothing when there are none, so the Letters
+ * card looks exactly as it does today for anyone with no letters yet.
+ */
+function IssuedLetters({ letters, loading }: { letters: LetterFileRow[]; loading: boolean }) {
+  if (loading || letters.length === 0) return null;
+  return (
+    <div className="mb-3 rounded-xl border border-hairline bg-surface-soft p-3">
+      <p className="mb-2 text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-soft">
+        Issued to this person · {letters.length}
+      </p>
+      <ul className="flex flex-col gap-1.5">
+        {letters.map((l) => (
+          <li key={l.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-white px-3 py-2">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-bold text-ink-strong">{l.title}</span>
+              <span className="block text-[11.5px] font-semibold text-ink-subtle">
+                {l.label}
+                {l.dateIso ? ` · ${fmtDay(l.dateIso)}` : ""}
+              </span>
+            </span>
+            {l.signedUrl ? (
+              <a
+                href={l.signedUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-pill border border-hairline-strong bg-white px-3 py-1.5 text-[12px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
+              >
+                <Eye size={13} /> Open
+              </a>
+            ) : (
+              // The row exists but its storage path would not sign. Saying so
+              // beats a dead button that reads as "the file is missing".
+              <span className="text-[11.5px] font-semibold text-ink-subtle">Link unavailable</span>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -1216,10 +1436,25 @@ function recordStatusTone(status: string): { bg: string; fg: string; label: stri
   return { bg: "var(--color-surface-soft)", fg: "var(--color-ink-subtle)", label: status };
 }
 
-/** One filled-form block — status header, collapsible answered sections, and a
- *  jump-to-fill empty state when nothing is on file. */
+/**
+ * One filled-form block — the status header, the ACTUAL ANSWERS in collapsible
+ * sections, and the two things an admin came here to do: open the form and
+ * correct it.
+ *
+ * ── OPEN & EDIT IS ONE BUTTON, NOT TWO ─────────────────────────────────────
+ * These forms have no separate read-only page of their own: the form IS the
+ * viewer, pre-filled with what was saved. Offering "View" and "Edit" as two
+ * links to the same route would only suggest a safe read that does not exist.
+ * The answers ARE readable without leaving — that is what the sections below
+ * are — so the link says exactly what following it does.
+ *
+ * `editDisabled` covers the case where the person did not resolve to a record:
+ * the button becomes an explanation instead of a link, because the link would
+ * silently fall back to the viewer's own form.
+ */
 function FormRecordBlock({
-  icon, title, status, submittedAt, sections, emptyHint, fillLabel, fillHref, openLabel,
+  icon, title, status, submittedAt, sections, emptyHint, fillLabel, fillHref,
+  editHref, editHint, editDisabled,
 }: {
   icon: React.ReactNode;
   title: string;
@@ -1228,8 +1463,13 @@ function FormRecordBlock({
   sections: RecordSection[] | null;
   emptyHint: string;
   fillLabel: string;
-  fillHref: string;
-  openLabel: string;
+  fillHref: Route;
+  /** Employee-scoped editor for THIS person's copy of the form. */
+  editHref: Route;
+  /** One line under the button saying what editing actually changes. */
+  editHint: string;
+  /** True when the subject could not be resolved — no safe link exists. */
+  editDisabled: boolean;
 }) {
   const exists = status !== null;
   const filled = sections ?? [];
@@ -1258,7 +1498,7 @@ function FormRecordBlock({
             {emptyHint}
           </p>
           <Link
-            href={fillHref as Route}
+            href={fillHref}
             className="mt-3 inline-flex items-center gap-2 rounded-pill px-3.5 py-2 text-[12.5px] font-bold text-white transition-opacity hover:opacity-95"
             style={{ background: `linear-gradient(135deg, ${RED}, ${RED_DEEP})`, boxShadow: "0 10px 22px -14px rgba(168,4,0,0.8)" }}
           >
@@ -1283,12 +1523,26 @@ function FormRecordBlock({
               ))}
             </div>
           )}
-          <Link
-            href={fillHref as Route}
-            className="mt-3 inline-flex items-center gap-1.5 self-start rounded-pill border border-hairline-strong bg-white px-3 py-1.5 text-[12px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
-          >
-            {openLabel} <ArrowUpRight size={13} />
-          </Link>
+
+          <div className="mt-3">
+            {editDisabled ? (
+              <LockedNote>
+                This person isn&apos;t linked to a record yet, so there is nothing to open — link
+                them first and the form becomes editable here.
+              </LockedNote>
+            ) : (
+              <>
+                <Link
+                  href={editHref}
+                  className="inline-flex items-center gap-1.5 rounded-pill px-3.5 py-2 text-[12.5px] font-bold text-white transition-opacity hover:opacity-95"
+                  style={{ background: `linear-gradient(135deg, ${RED}, ${RED_DEEP})`, boxShadow: "0 10px 22px -14px rgba(168,4,0,0.8)" }}
+                >
+                  <PenLine size={13} /> Open &amp; edit <ArrowUpRight size={13} />
+                </Link>
+                <p className="mt-2 text-[11.5px] font-medium leading-relaxed text-ink-subtle">{editHint}</p>
+              </>
+            )}
+          </div>
         </>
       )}
     </div>
