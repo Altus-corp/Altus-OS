@@ -2,7 +2,7 @@ import "server-only";
 
 import PDFDocument from "pdfkit";
 import type { VasaCell } from "@/lib/queries/accounts-vasa";
-import { formatCompactInr, INR_PDF } from "@/lib/accounts/inr-format";
+import { formatFullInr, INR_PDF } from "@/lib/accounts/inr-format";
 import { snapshotLabel, quarterOf, quarterKey } from "@/lib/accounts/vasa-report";
 
 /**
@@ -269,7 +269,7 @@ export async function renderVasaPdf(input: VasaPdfInput): Promise<Buffer> {
         .font("Helvetica")
         .fontSize(bodySize)
         .fillColor(v < 0 ? RED : GREEN_DEEP)
-        .text(formatCompactInr(v, INR_PDF), x + 3, y + 4, {
+        .text(formatFullInr(v, INR_PDF), x + 3, y + 4, {
           width: valueW - 6,
           align: "right",
           lineBreak: false,
@@ -287,7 +287,7 @@ export async function renderVasaPdf(input: VasaPdfInput): Promise<Buffer> {
       .font("Helvetica-Bold")
       .fontSize(bodySize)
       .fillColor(net > 0 ? GREEN_DEEP : net < 0 ? RED : INK_FAINT)
-      .text(net === 0 ? "—" : formatCompactInr(net, INR_PDF), nx + 3, y + 4, {
+      .text(net === 0 ? "—" : formatFullInr(net, INR_PDF), nx + 3, y + 4, {
         width: valueW - 6,
         align: "right",
         lineBreak: false,

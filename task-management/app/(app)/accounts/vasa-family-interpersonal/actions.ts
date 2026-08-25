@@ -84,7 +84,7 @@ export async function deleteVasaBalance(id: string): Promise<ActionResult> {
   } catch (err) { return fail(err instanceof Error ? err.message : String(err)); }
 }
 
-// ── Matrix cell editing (a cell + its mirror stay antisymmetric) ────────────────
+// ── Matrix cell editing (each side entered by hand, compared on screen) ────────
 
 const CellSchema = z.object({
   asOn: z.string().trim().min(1).max(40),
@@ -94,9 +94,26 @@ const CellSchema = z.object({
 });
 
 /**
- * Set one matrix cell for a snapshot: writes (rowParty → colParty) = amount AND
- * its mirror (colParty → rowParty) = −amount, so the grid stays antisymmetric
- * exactly like the source sheet. A blank / zero amount clears both. Same-party
+ * Set ONE matrix cell for a snapshot: (rowParty -> colParty) = amount.
+ *
+ * ── IT NO LONGER WRITES THE MIRROR (Sir) ───────────────────────────────────
+ * This used to write the opposite cell too, as -amount, so the grid was
+ * antisymmetric by construction. That made the sheet self-consistent and
+ * therefore useless as a reconciliation: entering one side silently overwrote
+ * whatever the other party's books said, so the two could never be seen to
+ * disagree.
+ *
+ * Both directions are now typed by hand and compared on screen — green when
+ * they agree, red when they do not (see lib/accounts/vasa-match.ts). The rule
+ * here is simply that a save touches the cell it was given and nothing else. A
+ * manually entered value is never overwritten by a value derived from
+ * somewhere else.
+ *
+ * Existing charts are unaffected: they were written as mirrored pairs and so
+ * read back as matching. The twelve pairs in production that were already off
+ * by paise now show red instead of hiding behind a number nobody wrote.
+ *
+ * A blank / zero amount clears this cell (and only this cell). Same-party
  * (diagonal) is a no-op.
  */
 export async function saveVasaCell(input: unknown): Promise<ActionResult> {
@@ -111,26 +128,27 @@ export async function saveVasaCell(input: unknown): Promise<ActionResult> {
   const value = amt(parsed.data.amount); // string | null
 
   try {
-    // Clear both directions for this snapshot, then re-insert if non-zero.
+    // Delete-then-insert on the ONE direction. `accounts_vasa_balances` has no
+    // unique index over (as_on, party, counterparty) to upsert against, and the
+    // register also carries free-form rows from the list view, so adding one
+    // would be a migration with wider consequences than this change earns.
     await db.delete(accountsVasaBalances).where(and(
       eq(accountsVasaBalances.asOn, asOn),
       eq(accountsVasaBalances.party, rowParty),
       eq(accountsVasaBalances.counterparty, colParty),
     ));
-    await db.delete(accountsVasaBalances).where(and(
-      eq(accountsVasaBalances.asOn, asOn),
-      eq(accountsVasaBalances.party, colParty),
-      eq(accountsVasaBalances.counterparty, rowParty),
-    ));
 
     if (value !== null && Number(value) !== 0) {
-      const mirror = String(-Number(value));
       const [maxRow] = (await db.select({ next: sql<number>`COALESCE(MAX(${accountsVasaBalances.sortOrder}), 0) + 1` }).from(accountsVasaBalances)) as Array<{ next: number }>;
-      const base = maxRow?.next ?? 1;
-      await db.insert(accountsVasaBalances).values([
-        { party: rowParty, counterparty: colParty, amount: value, direction: Number(value) < 0 ? "Owes" : "Owed by", asOn, sortOrder: base, createdById: me.id },
-        { party: colParty, counterparty: rowParty, amount: mirror, direction: Number(mirror) < 0 ? "Owes" : "Owed by", asOn, sortOrder: base + 1, createdById: me.id },
-      ]);
+      await db.insert(accountsVasaBalances).values({
+        party: rowParty,
+        counterparty: colParty,
+        amount: value,
+        direction: Number(value) < 0 ? "Owes" : "Owed by",
+        asOn,
+        sortOrder: maxRow?.next ?? 1,
+        createdById: me.id,
+      });
     }
     revalidatePath(PATH);
     return { ok: true };

@@ -42,8 +42,38 @@ export function formatFullInr(n: number, g: InrGlyphs = INR_SCREEN): string {
   return `${sign}${g.rupee}${groupIn.format(Math.abs(Math.round(n)))}`;
 }
 
+/** Indian grouping with exactly two decimals — for figures where the paise are
+ *  the point. */
+const groupPaise = new Intl.NumberFormat("en-IN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 /**
- * `₹25.00 Lakh` / `₹1.25 Crore` — the on-screen figure.
+ * `₹26,19,630.22` — the figure to the paise, grouping and all.
+ *
+ * `formatFullInr` rounds to whole rupees, which is right for a grid but wrong
+ * wherever the paise ARE the message. The Vasa matrix's real disagreements are
+ * sub-rupee: 26,19,630.00 against 26,19,630.22 prints as the same number under
+ * the rounding formatter, so a cell would explain its red by quoting a
+ * difference of "₹0". Paise are dropped only when there are none, so an ordinary
+ * whole-rupee balance still reads as one.
+ */
+export function formatPreciseInr(n: number, g: InrGlyphs = INR_SCREEN): string {
+  const sign = n < 0 ? g.minus : "";
+  const abs = Math.abs(n);
+  const whole = Math.round(abs * 100) % 100 === 0;
+  return `${sign}${g.rupee}${whole ? groupIn.format(Math.round(abs)) : groupPaise.format(abs)}`;
+}
+
+/**
+ * `₹25.00 Lakh` / `₹1.25 Crore` — the abbreviated figure.
+ *
+ * NO LONGER USED ON SCREEN (Sir): the Vasa Family section now prints full
+ * figures via formatFullInr, because "₹1.72 Crore" hides the digits a
+ * reconciliation is checked against. Kept because it is the only implementation
+ * of the Lakh/Crore rule and any surface that wants the short form should use
+ * this rather than write a second one.
  *
  * Zero returns a plain `₹0` rather than "₹0.00 Lakh": the matrix is mostly
  * empty cells, and a grid of "0.00 Lakh" is noise standing in for nothing.

@@ -17,7 +17,8 @@ import {
 import { fireToast } from "@/lib/toast";
 import type { VasaCell } from "@/lib/queries/accounts-vasa";
 import { emailVasaSnapshot } from "@/app/(app)/accounts/vasa-family-interpersonal/actions";
-import { formatCompactInr, inrTooltip } from "@/lib/accounts/inr-format";
+import { formatFullInr, formatPreciseInr, inrTooltip } from "@/lib/accounts/inr-format";
+import { vasaCellState, vasaExpected, vasaDelta } from "@/lib/accounts/vasa-match";
 
 /**
  * Per-snapshot download URL, keyed by the ROW's own date.
@@ -349,21 +350,42 @@ export function VasaSnapshotList({
                                 );
                               }
                               const v = byKey.get(`${s}|${row}|${col}`);
+                              // Read-only, but coloured by the same rule as the
+                              // live sheet (lib/accounts/vasa-match.ts): a
+                              // history that greens a pair the sheet reds would
+                              // be worse than no colour at all.
+                              const mirror = byKey.get(`${s}|${col}|${row}`);
+                              const st = vasaCellState(v ?? null, mirror ?? null);
+                              const exp = vasaExpected(mirror ?? null);
+                              const dlt = vasaDelta(v ?? null, mirror ?? null);
                               return (
                                 <td
                                   key={col}
                                   className="px-2.5 py-1.5 tabular-nums"
-                                  title={v === undefined || v === 0 ? undefined : inrTooltip(v)}
+                                  title={
+                                    st === "empty"
+                                      ? undefined
+                                      : st === "mismatch"
+                                        ? `${inrTooltip(v!)}
+Does not agree with ${col} → ${row}, which implies ${formatPreciseInr(exp ?? 0)} — a difference of ${formatPreciseInr(Math.abs(dlt ?? 0))}.`
+                                        : inrTooltip(v!)
+                                  }
                                   style={{
                                     color:
-                                      v === undefined || v === 0
-                                        ? "var(--color-ink-subtle)"
-                                        : v < 0
-                                          ? "var(--color-altus-red)"
-                                          : "var(--color-green-deep)",
+                                      st === "match"
+                                        ? "var(--color-green-deep)"
+                                        : st === "mismatch"
+                                          ? "var(--color-altus-red-deep)"
+                                          : "var(--color-ink-strong)",
+                                    background:
+                                      st === "mismatch"
+                                        ? "color-mix(in srgb, var(--color-altus-red) 10%, transparent)"
+                                        : st === "match"
+                                          ? "color-mix(in srgb, var(--color-green) 10%, transparent)"
+                                          : undefined,
                                   }}
                                 >
-                                  {v === undefined ? "" : formatCompactInr(v)}
+                                  {v === undefined ? "" : formatFullInr(v)}
                                 </td>
                               );
                             })}
@@ -379,7 +401,7 @@ export function VasaSnapshotList({
                                       : "var(--color-ink-subtle)",
                               }}
                             >
-                              {net === 0 ? "—" : formatCompactInr(net)}
+                              {net === 0 ? "—" : formatFullInr(net)}
                             </td>
                           </tr>
                         );

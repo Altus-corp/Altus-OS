@@ -11,7 +11,8 @@ import { PageCommandBar } from "@/components/layout/page-command-bar";
 import { fireToast } from "@/lib/toast";
 import { addAccountsLookup, softDeleteAccountsLookup } from "@/lib/accounts/lookups";
 import type { VasaCell } from "@/lib/queries/accounts-vasa";
-import { formatCompactInr, inrTooltip } from "@/lib/accounts/inr-format";
+import { formatFullInr, formatPreciseInr, inrTooltip } from "@/lib/accounts/inr-format";
+import { vasaCellState, vasaExpected, vasaDelta } from "@/lib/accounts/vasa-match";
 import {
   saveVasaCell, addVasaSnapshot, deleteVasaSnapshot, emailVasaSnapshot,
 } from "@/app/(app)/accounts/vasa-family-interpersonal/actions";
@@ -196,21 +197,27 @@ export function VasaBalances({
   }
 
   /**
-   * AUTO-SAVE. Every committed cell writes through immediately — there is no
-   * Save action on this screen and never was one; what was missing was any sign
-   * that a write had happened, which the status line beside the toolbar now
+   * AUTO-SAVE one cell. Every committed cell writes through immediately — there
+   * is no Save action on this screen and never was one; what was missing was any
+   * sign that a write had happened, which the status line beside the toolbar now
    * gives. Scoped to `asOn` at the moment of the edit, so a write can never
    * reach a different chart even if the user scrolls away mid-request.
+   *
+   * It writes ONLY the cell it was given. The opposite direction is a separate
+   * hand-entered figure, and the two are compared rather than copied — see
+   * lib/accounts/vasa-match.ts.
    */
   function saveCell(row: string, col: string, rawInput: string) {
     const trimmed = rawInput.replace(/[,\s₹]/g, "").trim();
     const num = trimmed === "" || trimmed === "-" ? 0 : Number(trimmed);
     if (!Number.isFinite(num)) { fireToast({ message: "Enter a number.", type: "error" }); return; }
     const target = asOn;
+    // ONE cell. This used to set the opposite cell to -num as well, matching
+    // what the server then wrote; both halves are now typed by hand, so
+    // touching the mirror here would overwrite a value somebody entered.
     setEdits((p) => ({
       ...p,
       [key(target, row, col)]: num === 0 ? "" : String(num),
-      [key(target, col, row)]: num === 0 ? "" : String(-num),
     }));
     setBusy(true);
     setSaveState("saving");
@@ -629,14 +636,17 @@ export function VasaBalances({
                         <th className="sticky left-0 z-10 px-3 py-1.5 text-left font-bold text-ink-strong whitespace-nowrap" style={{ background: "var(--color-surface-card)", minWidth: 140 }}>{row}</th>
                         {parties.map((col) => {
                           if (row === col) return <td key={col} className="px-1 py-1 text-center text-ink-subtle" style={{ background: "color-mix(in srgb, var(--color-ink-subtle) 6%, transparent)" }}>—</td>;
-                          return <td key={col} className="px-1 py-1"><MatrixCell value={cellValue(row, col)} disabled={busy} onCommit={(v) => saveCell(row, col, v)} /></td>;
+                          // The opposite cell is what this one is checked
+                          // against — read live, so correcting either side
+                          // re-colours both without a reload.
+                          return <td key={col} className="px-1 py-1"><MatrixCell value={cellValue(row, col)} mirror={cellValue(col, row)} rowParty={row} colParty={col} disabled={busy} onCommit={(v) => saveCell(row, col, v)} /></td>;
                         })}
                         <td
                           className="px-3 py-1.5 font-bold tabular-nums whitespace-nowrap"
                           title={net === 0 ? undefined : inrTooltip(net)}
                           style={{ color: net > 0 ? "var(--color-green-deep)" : net < 0 ? "var(--color-altus-red)" : "var(--color-ink-subtle)" }}
                         >
-                          {net === 0 ? "—" : formatCompactInr(net)}
+                          {net === 0 ? "—" : formatFullInr(net)}
                         </td>
                       </tr>
                     );
@@ -689,36 +699,83 @@ export function VasaBalances({
 }
 
 /**
- * One editable matrix cell.
+ * One editable matrix cell — a hand-entered figure, coloured by whether it
+ * agrees with the same debt as recorded from the other side.
  *
- * Idle it shows the READABLE figure (₹25.00 Lakh); focused it swaps to the raw
- * number so it can still be typed and edited as a number. The hover title
- * carries the exact amount and the same amount in words, which is what makes
- * the compact form safe to show — nothing is hidden, it is one hover away.
+ * GREEN   this figure equals the negation of the opposite cell.
+ * RED     it does not — the two parties' books disagree.
+ * NEUTRAL the opposite cell is blank, so there is nothing to check against.
+ *
+ * The colour used to encode the SIGN (owed green, owes red), which the figure
+ * itself already says. It now carries the thing the sheet exists to find.
+ *
+ * ── WHY THE HOVER TEXT SPELLS OUT THE DIFFERENCE ───────────────────────────
+ * Figures render as whole rupees, and the real disagreements in this data are
+ * paise: 26,19,630.00 against 26,19,630.22 draws two identical-looking numbers,
+ * one green and one red. Without the delta on hover that reads as a broken
+ * comparison rather than a found one.
+ *
+ * Idle it shows the readable figure; focused it swaps to the raw number so it
+ * can still be typed and edited as a number.
  */
-function MatrixCell({ value, disabled, onCommit }: { value: string; disabled: boolean; onCommit: (v: string) => void }) {
+function MatrixCell({
+  value, mirror, rowParty, colParty, disabled, onCommit,
+}: {
+  value: string;
+  /** The opposite cell (colParty -> rowParty), as stored. "" when blank. */
+  mirror: string;
+  rowParty: string;
+  colParty: string;
+  disabled: boolean;
+  onCommit: (v: string) => void;
+}) {
   const [focused, setFocused] = React.useState(false);
   const [draft, setDraft] = React.useState(value);
   React.useEffect(() => { if (!focused) setDraft(value); }, [value, focused]);
+
   const num = value === "" ? 0 : Number(value);
-  const display = focused ? draft : value === "" ? "" : formatCompactInr(num);
+  const mine = value === "" ? null : num;
+  const theirs = mirror === "" ? null : Number(mirror);
+  const state = vasaCellState(mine, theirs);
+  const expected = vasaExpected(theirs);
+  const delta = vasaDelta(mine, theirs);
+
+  const display = focused ? draft : value === "" ? "" : formatFullInr(num);
+
+  const tone =
+    state === "match"
+      ? { fg: "var(--color-green-deep)", bg: "color-mix(in srgb, var(--color-green) 12%, #fff)", border: "color-mix(in srgb, var(--color-green-deep) 35%, transparent)" }
+      : state === "mismatch"
+        ? { fg: "var(--color-altus-red-deep)", bg: "color-mix(in srgb, var(--color-altus-red) 11%, #fff)", border: "var(--color-altus-red)" }
+        : state === "unpaired"
+          ? { fg: "var(--color-ink-strong)", bg: "#fff", border: "var(--color-hairline-strong)" }
+          : { fg: "var(--color-ink-subtle)", bg: "#fff", border: "var(--color-hairline)" };
+
+  const title =
+    state === "empty"
+      ? undefined
+      : state === "match"
+        ? `${inrTooltip(num)}\nAgrees with ${colParty} \u2192 ${rowParty}.`
+        : state === "unpaired"
+          ? `${inrTooltip(num)}\nNothing entered for ${colParty} \u2192 ${rowParty} yet, so this figure is unchecked.`
+          : `${inrTooltip(num)}\nDoes not agree with ${colParty} \u2192 ${rowParty}.\n${colParty}'s side implies ${formatPreciseInr(expected ?? 0)} \u2014 a difference of ${formatPreciseInr(Math.abs(delta ?? 0))}.`;
+
   return (
     <input
       value={display}
       disabled={disabled}
       inputMode="numeric"
-      title={value === "" ? undefined : inrTooltip(num)}
+      title={title}
+      aria-label={`${rowParty} to ${colParty}`}
+      // Announced as well as coloured: red and green alone say nothing to a
+      // screen reader, or to anyone who cannot tell them apart.
+      aria-invalid={state === "mismatch"}
       onFocus={() => { setFocused(true); setDraft(value); }}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => { setFocused(false); if (draft !== value) onCommit(draft); }}
       onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
       className="w-full rounded-md border bg-white px-1.5 py-1 text-right text-[12.5px] font-semibold tabular-nums outline-none transition-colors focus:border-[color:var(--color-altus-red)] disabled:opacity-60"
-      style={{
-        minWidth: 110,
-        borderColor: value ? "transparent" : "var(--color-hairline)",
-        color: num < 0 ? "var(--color-altus-red)" : num > 0 ? "var(--color-green-deep)" : "var(--color-ink-subtle)",
-        background: value ? (num < 0 ? "color-mix(in srgb, var(--color-altus-red) 7%, #fff)" : "color-mix(in srgb, var(--color-green) 9%, #fff)") : "#fff",
-      }}
+      style={{ minWidth: 132, color: tone.fg, borderColor: tone.border, background: tone.bg }}
     />
   );
 }

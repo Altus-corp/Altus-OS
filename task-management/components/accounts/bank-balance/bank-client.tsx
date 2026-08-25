@@ -7,6 +7,7 @@ import { fireToast } from "@/lib/toast";
 import { addAccountsLookup, softDeleteAccountsLookup } from "@/lib/accounts/lookups";
 import type { BankItemRow, BankWeekRow, BankBalanceCell } from "@/lib/queries/accounts-bank";
 import { parseAmount, formatINR } from "@/lib/accounts/amounts";
+import { mergeServerCells, isLatestWrite, type CellMap } from "@/lib/accounts/cell-sync";
 import {
   createBankItem, updateBankItem, deleteBankItem,
   createBankWeek, deleteBankWeek, setBankBalance,
@@ -14,6 +15,42 @@ import {
 
 const INPUT = "w-full rounded-lg border border-hairline-strong bg-white px-3 py-2.5 text-[14.5px] font-medium text-ink-strong outline-none transition-colors placeholder:text-ink-subtle placeholder:font-normal focus:border-[color:var(--color-altus-red)]";
 const CELL = "w-full rounded-lg border border-hairline bg-white px-2 py-1.5 text-right text-[12.5px] font-semibold text-ink-strong outline-none transition-colors focus:border-[color:var(--color-altus-red)]";
+
+/**
+ * How long after the last keystroke a cell saves itself.
+ *
+ * Saving only on blur meant a value typed and then followed by a refresh was
+ * never sent at all — the input never lost focus, so nothing ever fired. Short
+ * enough that a normal pause between cells has already committed; long enough
+ * that typing a seven-figure balance is one write, not seven.
+ */
+const AUTOSAVE_MS = 700;
+
+/**
+ * The Account column stays put while the week columns scroll under it.
+ *
+ * An opaque background is not decoration here: a `position: sticky` cell is
+ * still in normal flow, so without one the scrolling figures render straight
+ * through it. The z-index keeps it above the body cells it overlaps, and below
+ * the header row, which is sticky in the other axis.
+ */
+const STICKY_TD: React.CSSProperties = {
+  position: "sticky",
+  left: 0,
+  zIndex: 10,
+  boxShadow: "1px 0 0 var(--color-hairline)",
+};
+/** The opaque paint, as classes so the pinned cell still follows row hover —
+ *  an inline background would beat the row's `hover:bg-surface-soft` and leave
+ *  one cell conspicuously unlit as the pointer crosses the row. */
+const STICKY_TD_CLASS = "bg-surface-card group-hover:bg-surface-soft";
+const STICKY_TH: React.CSSProperties = {
+  position: "sticky",
+  left: 0,
+  zIndex: 30,
+  background: "var(--color-surface-soft)",
+  boxShadow: "1px 0 0 var(--color-hairline)",
+};
 
 function Dim() { return <span style={{ color: "var(--color-ink-subtle)" }}>—</span>; }
 
@@ -44,19 +81,61 @@ function toDraft(r: BankItemRow): Draft { return { code: r.code ?? "", entity: r
 export function BankBalance({ fyStartYear, items, weeks, balances, entityOptions }: {
   fyStartYear: number; items: BankItemRow[]; weeks: BankWeekRow[]; balances: BankBalanceCell[]; entityOptions: LookupOption[];
 }) {
-  const [grid, setGrid] = React.useState<Record<string, string>>({});
-  React.useEffect(() => {
-    const m: Record<string, string> = {};
+  /**
+   * ── PERSISTENCE (Sir: "it loses what I type when I refresh") ─────────────
+   *
+   * The write path was always real — `setBankBalance` upserts on
+   * (item_id, week_id) and production holds the rows to prove it. Two things
+   * stopped that from reaching the screen:
+   *
+   *  1. NOTHING SAVED UNTIL BLUR. Type a figure, hit refresh, and the input
+   *     never lost focus, so no save was ever attempted. Now every keystroke
+   *     arms a AUTOSAVE_MS timer; blur, Enter, unmount and page-hide all flush
+   *     it early.
+   *
+   *  2. EVERY REVALIDATE WIPED THE GRID. This effect used to `setGrid(server)`
+   *     wholesale, and each cell save calls `revalidatePath`, so one save threw
+   *     away whatever had been typed into every OTHER cell since. It now MERGES
+   *     (see lib/accounts/cell-sync.ts): the server owns each cell except the
+   *     ones the user still owns — unsaved keystrokes, and writes in flight.
+   *
+   * Ordering is guarded per cell by a ticket, so a slow save landing after a
+   * fast one cannot restore the value the user just replaced.
+   */
+  const serverCells = React.useMemo<CellMap>(() => {
+    const m: CellMap = {};
     for (const c of balances) if (c.balance != null) m[key(c.itemId, c.weekId)] = c.balance;
-    setGrid(m);
+    return m;
   }, [balances]);
+
+  const [grid, setGrid] = React.useState<CellMap>(serverCells);
+  const gridRef = React.useRef(grid); gridRef.current = grid;
+
+  /** Typed but not yet sent. */
+  const dirtyRef = React.useRef<Set<string>>(new Set());
+  /** Sent but not yet confirmed. */
+  const inflightRef = React.useRef<Set<string>>(new Set());
+  /** Latest write ticket per cell — see isLatestWrite. */
+  const seqRef = React.useRef<Map<string, number>>(new Map());
+  const timersRef = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const [cellState, setCellState] = React.useState<Record<string, "saving" | "saved">>({});
+
+  React.useEffect(() => {
+    setGrid((cur) =>
+      mergeServerCells({
+        server: serverCells,
+        current: cur,
+        protectedKeys: new Set([...dirtyRef.current, ...inflightRef.current]),
+      }),
+    );
+  }, [serverCells]);
+
 
   const [q, setQ] = React.useState("");
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [adding, setAdding] = React.useState(false);
   const [draft, setDraft] = React.useState<Draft>(emptyDraft);
   const [busy, setBusy] = React.useState(false);
-  const [cellBusy, setCellBusy] = React.useState<string | null>(null);
   const [newWeek, setNewWeek] = React.useState("");
   const [addingWeek, setAddingWeek] = React.useState(false);
   const [, startTransition] = React.useTransition();
@@ -102,23 +181,109 @@ export function BankBalance({ fyStartYear, items, weeks, balances, entityOptions
       fireToast({ message: "Removed.", type: "info" });
     });
   }
-  function commitCell(itemId: string, weekId: string, raw: string) {
+  /** Cancel a pending auto-save for one cell. */
+  function clearTimer(k: string) {
+    const t = timersRef.current.get(k);
+    if (t) { clearTimeout(t); timersRef.current.delete(k); }
+  }
+
+  /**
+   * Send this cell's CURRENT on-screen value. Reads through `gridRef` rather
+   * than a captured argument so a flush fired from a timer, a blur and an
+   * unmount all send the same thing — the latest keystroke.
+   */
+  function flushCell(itemId: string, weekId: string) {
     const k = key(itemId, weekId);
-    const prev = grid[k] ?? "";
-    const n = parseAmount(raw);
+    clearTimer(k);
+    if (!dirtyRef.current.has(k)) return;
+
+    const n = parseAmount(gridRef.current[k] ?? "");
     const norm = n === null ? "" : String(n);
-    if (norm === prev) return;
-    setGrid((g) => { const x = { ...g }; if (norm) x[k] = norm; else delete x[k]; return x; });
-    setCellBusy(k);
+    dirtyRef.current.delete(k);
+
+    // Nothing to send: the typed value already equals what the server holds
+    // (e.g. "1,00,000" re-typed as "100000").
+    if (norm === (serverCells[k] ?? "") && !inflightRef.current.has(k)) {
+      setCellState((m) => { const x = { ...m }; delete x[k]; return x; });
+      return;
+    }
+
+    const ticket = (seqRef.current.get(k) ?? 0) + 1;
+    seqRef.current.set(k, ticket);
+    inflightRef.current.add(k);
+    setCellState((m) => ({ ...m, [k]: "saving" }));
+
     startTransition(async () => {
       const res = await setBankBalance({ itemId, weekId, balance: norm });
-      setCellBusy(null);
+      // Superseded: the user typed again while this was in the air. Whatever
+      // this reply says is about a value that is no longer on screen, so it
+      // must not touch the cell — including on failure.
+      if (!isLatestWrite(seqRef.current, k, ticket)) return;
+      inflightRef.current.delete(k);
       if (!res.ok) {
-        setGrid((g) => { const x = { ...g }; if (prev) x[k] = prev; else delete x[k]; return x; });
+        setCellState((m) => { const x = { ...m }; delete x[k]; return x; });
         fireToast({ message: res.error, type: "error" });
+        return;
       }
+      // Show the normalised figure, so the cell reads back exactly what was
+      // stored rather than the punctuation it was typed with.
+      setGrid((g) => { const x = { ...g }; if (norm) x[k] = norm; else delete x[k]; return x; });
+      setCellState((m) => ({ ...m, [k]: "saved" }));
     });
   }
+
+  /** A keystroke: hold it locally, and arm the auto-save. */
+  function editCell(itemId: string, weekId: string, raw: string) {
+    const k = key(itemId, weekId);
+    setGrid((g) => ({ ...g, [k]: raw }));
+    dirtyRef.current.add(k);
+    clearTimer(k);
+    timersRef.current.set(k, setTimeout(() => flushCell(itemId, weekId), AUTOSAVE_MS));
+  }
+
+  /**
+   * Send everything still pending, now.
+   *
+   * On unmount this is what stops a navigation from discarding the last cell
+   * touched. On `pagehide` it is BEST EFFORT and honest about it: a browser
+   * tearing the page down will not wait for a server action to come back. The
+   * debounce above is what actually makes a refresh safe — after AUTOSAVE_MS of
+   * not typing, the value is already written.
+   */
+  const flushAllRef = React.useRef<() => void>(() => {});
+  flushAllRef.current = () => {
+    for (const k of [...dirtyRef.current]) {
+      const [itemId, weekId] = k.split(":");
+      if (itemId && weekId) flushCell(itemId, weekId);
+    }
+  };
+
+  React.useEffect(() => {
+    const onHide = () => flushAllRef.current();
+    window.addEventListener("pagehide", onHide);
+    document.addEventListener("visibilitychange", onHide);
+    const timers = timersRef.current;
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      document.removeEventListener("visibilitychange", onHide);
+      flushAllRef.current();
+      for (const t of timers.values()) clearTimeout(t);
+    };
+  }, []);
+
+  /** Clear a cell's "Saved" tick a moment after it appears. */
+  React.useEffect(() => {
+    const saved = Object.entries(cellState).filter(([, v]) => v === "saved").map(([k]) => k);
+    if (saved.length === 0) return;
+    const t = setTimeout(() => {
+      setCellState((m) => {
+        const x = { ...m };
+        for (const k of saved) if (x[k] === "saved") delete x[k];
+        return x;
+      });
+    }, 1600);
+    return () => clearTimeout(t);
+  }, [cellState]);
   function addWeek() {
     const label = newWeek.trim();
     if (!label) return;
@@ -166,7 +331,8 @@ export function BankBalance({ fyStartYear, items, weeks, balances, entityOptions
         <table className="w-full border-collapse text-left" style={{ minWidth: 720 + weeks.length * 104 }}>
           <thead>
             <tr style={{ borderBottom: "1px solid var(--color-hairline)" }}>
-              <Th>Account</Th>
+              {/* Pinned: the week columns scroll under it (STICKY_TH). */}
+              <Th style={STICKY_TH}>Account</Th>
               <Th className="text-right">Target</Th>
               {weeks.map((w) => (
                 <th key={w.id} className="group/wk px-2 py-2.5 text-center text-[11px] font-bold text-ink-subtle whitespace-nowrap" style={{ background: "var(--color-surface-soft)" }}>
@@ -195,7 +361,7 @@ export function BankBalance({ fyStartYear, items, weeks, balances, entityOptions
                 const diff = last !== null && target !== null ? last - target : null;
                 return (
                   <tr key={r.id} className="group transition-colors hover:bg-surface-soft" style={{ borderBottom: "1px solid var(--color-hairline)" }}>
-                    <Td className="whitespace-nowrap">
+                    <Td className={"whitespace-nowrap " + STICKY_TD_CLASS} style={STICKY_TD}>
                       <div className="flex items-center gap-2">
                         {r.code && <span className="text-[11px] font-bold text-ink-subtle">#{r.code}</span>}
                         <span className="font-bold text-ink-strong">{r.entity}</span>
@@ -206,7 +372,13 @@ export function BankBalance({ fyStartYear, items, weeks, balances, entityOptions
                       const k = key(r.id, w.id);
                       return (
                         <td key={w.id} className="px-1.5 py-2 align-middle">
-                          <input value={grid[k] ?? ""} disabled={cellBusy === k} inputMode="numeric" onChange={(e) => setGrid((g) => ({ ...g, [k]: e.target.value }))} onBlur={(e) => commitCell(r.id, w.id, e.target.value)} className={CELL + " disabled:opacity-60"} style={{ minWidth: 92 }} aria-label={`${r.entity} balance ${w.label}`} placeholder="—" />
+                          <BalanceCell
+                        value={grid[k] ?? ""}
+                        state={cellState[k]}
+                        onEdit={(v) => editCell(r.id, w.id, v)}
+                        onFlush={() => flushCell(r.id, w.id)}
+                        label={`${r.entity} balance ${w.label}`}
+                      />
                         </td>
                       );
                     })}
@@ -240,11 +412,55 @@ function WeekDelete({ onDelete }: { onDelete: () => void }) {
   );
 }
 
-function Th({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <th className={"px-4 py-3 text-left text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-subtle whitespace-nowrap " + (className ?? "")} style={{ background: "var(--color-surface-soft)" }}>{children}</th>;
+function Th({ children, className, style }: { children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
+  return <th className={"px-4 py-3 text-left text-[11.5px] font-bold uppercase tracking-[0.06em] text-ink-subtle whitespace-nowrap " + (className ?? "")} style={{ background: "var(--color-surface-soft)", ...style }}>{children}</th>;
 }
-function Td({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <td className={"px-4 py-3 align-middle text-[14px] text-ink-soft " + (className ?? "")}>{children}</td>;
+function Td({ children, className, style }: { children: React.ReactNode; className?: string; style?: React.CSSProperties }) {
+  return <td className={"px-4 py-3 align-middle text-[14px] text-ink-soft " + (className ?? "")} style={style}>{children}</td>;
+}
+
+/**
+ * One week's balance for one account.
+ *
+ * Saves ITSELF: every keystroke re-arms the debounce upstairs, and leaving the
+ * field flushes it early. There is no Save button on this screen and there
+ * never was one — what was missing was the saving actually happening, and any
+ * sign of it having happened. The dot is that sign, deliberately small: a
+ * grid of a hundred cells cannot afford a spinner each.
+ */
+function BalanceCell({ value, state, onEdit, onFlush, label }: {
+  value: string;
+  state: "saving" | "saved" | undefined;
+  onEdit: (v: string) => void;
+  onFlush: () => void;
+  label: string;
+}) {
+  return (
+    <div className="relative">
+      <input
+        value={value}
+        inputMode="numeric"
+        onChange={(e) => onEdit(e.target.value)}
+        onBlur={onFlush}
+        onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); (e.target as HTMLInputElement).blur(); } }}
+        className={CELL}
+        style={{ minWidth: 92, paddingRight: state ? 18 : undefined }}
+        aria-label={label}
+        placeholder="—"
+      />
+      {state && (
+        <span
+          aria-hidden
+          title={state === "saving" ? "Saving…" : "Saved"}
+          className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2"
+        >
+          {state === "saving"
+            ? <Loader2 size={11} className="animate-spin" style={{ color: "var(--color-ink-subtle)" }} />
+            : <Check size={12} strokeWidth={3} style={{ color: "var(--color-green-deep)" }} />}
+        </span>
+      )}
+    </div>
+  );
 }
 
 function RowActions({ onEdit, onDelete, busy }: { onEdit: () => void; onDelete: () => void; busy: boolean }) {
