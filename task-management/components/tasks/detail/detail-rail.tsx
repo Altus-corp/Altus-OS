@@ -11,7 +11,9 @@ import {
   AlertTriangle,
   XCircle,
   RotateCcw,
+  Users2,
 } from "lucide-react";
+import { Avatar } from "@/components/ui/avatar";
 import { fireToast } from "@/lib/toast";
 import type { TaskTimeState, TimelineEntry } from "@/lib/queries/task-time";
 import type { TaskInsight } from "@/lib/tasks/insight";
@@ -65,8 +67,10 @@ function RailCard({
   children: React.ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-hairline bg-surface-card p-5">
-      <div className="mb-4 flex items-center gap-2">
+    <section className="space-y-3 rounded-2xl border border-[#EFECE6] bg-[#FDFBF7] p-4 text-slate-800 shadow-xs">
+      {/* `space-y-3` owns the gap to the body, so no `mb-*` here — two sources
+          of the same spacing is how the three cards drifted apart before. */}
+      <div className="flex items-center gap-2">
         <Icon size={16} className="text-altus-red" />
         <h2 className="text-[14px] font-black text-ink-strong">{title}</h2>
         {action && <div className="ml-auto">{action}</div>}
@@ -239,7 +243,7 @@ export function TimeSpentCard({
             <button
               type="button"
               onClick={() => run(false, () => pauseWorkAction(taskId))}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-amber-500 px-3 py-2 text-[12.5px] font-bold text-white transition-colors hover:bg-amber-600"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-amber-600"
             >
               <Pause size={14} /> Stop
             </button>
@@ -247,7 +251,7 @@ export function TimeSpentCard({
             <button
               type="button"
               onClick={() => run(true, () => startWorkAction(taskId))}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-[12.5px] font-bold text-white transition-colors hover:bg-emerald-700"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#B80D22] px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#960B1C]"
             >
               <Play size={14} /> {r.sessionCount > 0 ? "Resume" : "Start Work"}
             </button>
@@ -257,7 +261,7 @@ export function TimeSpentCard({
               type="button"
               onClick={() => setConfirmRestart(true)}
               title="Reset this session's elapsed time to zero"
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-hairline bg-white px-3 py-2 text-[12.5px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-2 text-[12.5px] font-semibold text-ink-strong transition-colors hover:bg-surface-soft"
             >
               <RotateCcw size={14} /> Restart
             </button>
@@ -343,28 +347,137 @@ function stampRange(startIso: string, endIso: string | null): string {
     : `${day(start)}, ${time(start)} → ${day(end)}, ${time(end)}`;
 }
 
-/** "AI Insights" card — transparent heuristic, labelled AI Analysis. */
-export function AIInsightsCard({ insight }: { insight: TaskInsight }) {
+/**
+ * "AI Insights" — a transparent heuristic, labelled ANALYSIS.
+ *
+ * BACK IN THE RAIL, stacked rather than spread: it was moved to a full-width
+ * strip at the foot of the screen a few iterations ago, and this returns it to
+ * the sidebar per the current brief. The layout is stacked now instead of the
+ * old inline row, because at 360px a badge-beside-verdict line wrapped to five.
+ *
+ * The REWORK LINE is the one piece of real analysis here and it is derived, not
+ * written: `rejectionCount` is how many times this task was sent back, so the
+ * warning states a fact the timeline can be checked against rather than an
+ * impression.
+ */
+export function AIInsightsCard({
+  insight,
+  rejectionCount = 0,
+}: {
+  insight: TaskInsight;
+  rejectionCount?: number;
+}) {
   const Icon = insight.tone === "good" ? CheckCircle2 : insight.tone === "warn" ? AlertTriangle : XCircle;
-  const tone =
-    insight.tone === "good" ? "text-emerald-600" : insight.tone === "warn" ? "text-amber-500" : "text-altus-red";
+  const ink =
+    insight.tone === "good"
+      ? "text-emerald-600"
+      : insight.tone === "warn"
+        ? "text-amber-600"
+        : "text-altus-red";
   return (
-    <RailCard
-      icon={Sparkles}
-      title="AI Insights"
-      action={
-        <span className="rounded-full bg-[color-mix(in_srgb,var(--color-altus-red)_10%,white)] px-2.5 py-1 text-[10.5px] font-bold text-altus-red-deep">
-          AI Analysis
+    <section className="space-y-3 rounded-2xl border border-red-100 bg-red-50/50 p-4">
+      <div className="flex items-center gap-2">
+        <Sparkles size={16} className="text-altus-red" />
+        <h2 className="text-[14px] font-black text-ink-strong">AI Insights</h2>
+        <span className="ml-auto rounded-full bg-[color-mix(in_srgb,var(--color-altus-red)_10%,white)] px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-wider text-altus-red-deep">
+          Analysis
         </span>
-      }
-    >
-      <div className="flex items-start gap-2.5 rounded-xl border border-hairline bg-surface-soft px-3.5 py-3">
-        <Icon size={18} className={`mt-0.5 shrink-0 ${tone}`} />
+      </div>
+
+      {rejectionCount > 0 && (
+        <p className="flex items-start gap-2 rounded-xl border border-red-100 bg-white/70 p-3 text-[12.5px] font-semibold leading-relaxed text-altus-red-deep">
+          <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+          <span>
+            {rejectionCount} rework {rejectionCount === 1 ? "loop" : "loops"} detected. Approval
+            bounced back {rejectionCount === 1 ? "once" : `${rejectionCount} times`} — align
+            acceptance criteria before resubmitting.
+          </span>
+        </p>
+      )}
+
+      <div className="flex items-start gap-2.5">
+        <Icon size={18} className={`mt-0.5 shrink-0 ${ink}`} />
         <div className="min-w-0">
           <p className="text-[13px] font-bold text-ink-strong">{insight.title}</p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-ink-muted">{insight.body}</p>
+          <p className="mt-0.5 text-[12.5px] leading-relaxed text-slate-600">{insight.body}</p>
         </div>
       </div>
-    </RailCard>
+    </section>
+  );
+}
+
+/** One stakeholder row — avatar, name, and the role they hold on this task. */
+function TeamMember({
+  name,
+  avatarUrl,
+  role,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  role: string;
+}) {
+  return (
+    <li className="flex items-center gap-2.5">
+      <Avatar name={name} avatarUrl={avatarUrl ?? null} size={30} />
+      <span className="min-w-0">
+        <span className="block truncate text-[13px] font-bold text-slate-800">{name}</span>
+        <span className="block text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+          {role}
+        </span>
+      </span>
+    </li>
+  );
+}
+
+/**
+ * TEAM MEMBERS — who is actually on this task.
+ *
+ * THREE ROLES, NOT FIVE. The brief asks for Created By, Assignee, Approver,
+ * Reviewer and Watcher. The first three are real: the task row carries its
+ * creator and its doer, and the approver is the doer's manager because approval
+ * in this app is hierarchical (lib/auth/status-transitions.ts) rather than a
+ * named field.
+ *
+ * Reviewer and Watcher have NO source — there is no column, no join table and
+ * no event that records either. Rendering them with invented names would put
+ * two people on a task who are not on it, which is worse than a card that is
+ * honestly three rows long. Same reasoning retires "+ Add team member": a
+ * control that cannot persist anything is a promise the schema cannot keep.
+ */
+export function TeamMembersCard({
+  creatorName,
+  creatorAvatarUrl,
+  doerName,
+  doerAvatarUrl,
+  approverName,
+  approverAvatarUrl,
+}: {
+  creatorName: string | null;
+  creatorAvatarUrl: string | null;
+  doerName: string | null;
+  doerAvatarUrl: string | null;
+  approverName: string | null;
+  approverAvatarUrl: string | null;
+}) {
+  return (
+    <section className="space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4">
+      <div className="flex items-center gap-2">
+        <Users2 size={16} className="text-altus-red" />
+        <h2 className="text-[14px] font-black text-ink-strong">Team Members</h2>
+      </div>
+      <ul className="flex flex-col gap-3">
+        {creatorName && (
+          <TeamMember name={creatorName} avatarUrl={creatorAvatarUrl} role="Created by" />
+        )}
+        {doerName && <TeamMember name={doerName} avatarUrl={doerAvatarUrl} role="Assignee" />}
+        {approverName ? (
+          <TeamMember name={approverName} avatarUrl={approverAvatarUrl} role="Approver" />
+        ) : (
+          <li className="text-[11.5px] font-medium text-slate-400">
+            No approver — the assignee has no manager on file.
+          </li>
+        )}
+      </ul>
+    </section>
   );
 }

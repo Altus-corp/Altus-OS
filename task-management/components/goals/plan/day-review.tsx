@@ -19,6 +19,7 @@ import {
 import { fireToast } from "@/lib/toast";
 import type { PlanItem, PlanPhase } from "./types";
 import { closeMyDay, reopenPlan } from "@/app/(app)/goals/plan/actions";
+import { autoPunch } from "@/components/attendance/auto-punch";
 import { SourceTag, fmtYmd } from "./source-tag";
 import { minToClock, rangeFromHhmm } from "@/lib/goals/plan-time";
 import { PRIORITY_LABELS } from "@/db/enums";
@@ -112,7 +113,13 @@ export function DayReview({
   const onFinish = () => {
     setBusy("__finish");
     void closeMyDay()
-      .then((r) => (r.ok ? onClosed() : fireToast({ message: r.error, type: "error" })))
+      .then((r) => {
+        if (!r.ok) return fireToast({ message: r.error, type: "error" });
+        onClosed();
+        // Finish My Day → the existing Check Out. Recognises a manual
+        // check-out instead of duplicating it.
+        void autoPunch("out");
+      })
       .finally(() => setBusy(null));
   };
   const onReopen = () => {

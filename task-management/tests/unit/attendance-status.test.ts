@@ -1,6 +1,11 @@
 import { describe, it, expect } from "vitest";
 import { computeDayCode } from "@/lib/attendance/status";
 import type { AttendanceSchedule } from "@/lib/attendance/schedule";
+// An EXPLICIT schedule, so these cases exercise the engine directly. In
+// production the two cutoffs are resolved per employee from their own daily
+// target (lib/attendance/effective-config.ts) — 7h/5h for a 9h full-timer,
+// 3.5h/2.5h for a 4.5h part-timer. Grading is three-tier:
+//   >= fullDayMinutes -> P,  >= halfDayMinutes -> H/D,  below -> A.
 const sched: AttendanceSchedule = { lateAfter:"10:50", earlyBefore:"19:20", fullDayMinutes:540, halfDayMinutes:300 };
 const work = { isWeeklyOff:false };
 describe("computeDayCode", () => {
@@ -23,8 +28,15 @@ describe("computeDayCode", () => {
     const r = computeDayCode({inAt:"10:30", outAt:"19:00"}, sched, work, "20:00");
     expect(r.leftEarly).toBe(true); expect(r.code).toBe("H/D"); expect(r.dayValue).toBe(0.5);
   });
-  it("half day under 5h", () => {
+  it("under the half-day floor => ABSENT, not half day", () => {
+    // 11:00 -> 14:00 = 3h, below the 5h floor. Present-but-under-floor now
+    // grades A (spec §3). The marks are still recorded for audit (§5).
     const r = computeDayCode({inAt:"11:00", outAt:"14:00"}, sched, work, "20:00");
+    expect(r.code).toBe("A"); expect(r.dayValue).toBe(0);
+    expect(r.workedMinutes).toBe(180);
+  });
+  it("at the half-day floor => half day", () => {
+    const r = computeDayCode({inAt:"11:00", outAt:"16:00"}, sched, work, "20:00");
     expect(r.code).toBe("H/D"); expect(r.dayValue).toBe(0.5);
   });
   it("absent no check-in", () => {

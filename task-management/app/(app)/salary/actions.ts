@@ -96,6 +96,11 @@ export async function generateSalary(input: unknown): Promise<ActionResult<{ gen
         payType: row.payBasis,
         workedHours: b.workedHours != null ? b.workedHours.toFixed(2) : null,
         hourlyRate: b.hourlyRate != null ? b.hourlyRate.toFixed(2) : null,
+        // Frozen at issue time (0191). Defaults to "0" so a worker type that
+        // earns no overtime records an explicit zero rather than a null the
+        // payslip would have to interpret.
+        overtimeHours: (b.overtimeHours ?? 0).toFixed(2),
+        overtimeAmount: (b.overtimeAmount ?? 0).toFixed(2),
       };
 
       await db
@@ -210,6 +215,11 @@ export async function generateSalaryAll(
         payType: row.payBasis,
         workedHours: b.workedHours != null ? b.workedHours.toFixed(2) : null,
         hourlyRate: b.hourlyRate != null ? b.hourlyRate.toFixed(2) : null,
+        // Frozen at issue time (0191). Defaults to "0" so a worker type that
+        // earns no overtime records an explicit zero rather than a null the
+        // payslip would have to interpret.
+        overtimeHours: (b.overtimeHours ?? 0).toFixed(2),
+        overtimeAmount: (b.overtimeAmount ?? 0).toFixed(2),
         source: "generated",
         generatedById: me.id,
       });

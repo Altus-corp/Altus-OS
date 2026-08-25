@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "rm -rf .next && next build --webpack",
+    "check:branch": "node scripts/assert-main-branch.mjs",
+    "deploy": "pnpm check:branch && pnpm build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",

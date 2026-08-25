@@ -100,6 +100,12 @@ export const employees = pgTable("employees", {
   email: text("email").notNull().unique(),
   role: employeeRoleEnum("role").notNull(),
   avatarUrl: text("avatar_url"),
+    /**
+     * Where the uploaded avatar lives in the `avatars` bucket. The URL is
+     * signed from this on demand; a signed URL is never stored, because it
+     * expires and would leave a permanently broken image behind.
+     */
+    avatarPath: text("avatar_path"),
   // Legacy free-text department.  Kept during the M3 soft migration:
   // every server action that sets department writes BOTH this column
   // and `department_id` so existing readers (status table, CSV, etc.)
@@ -2323,6 +2329,14 @@ export const salaryRuns = pgTable(
     payType: text("pay_type").notNull().default("monthly_ctc").$type<PayBasis>(),
     workedHours: numeric("worked_hours", { precision: 8, scale: 2 }),
     hourlyRate: numeric("hourly_rate", { precision: 10, scale: 2 }),
+    // Overtime, frozen at issue time (migration 0191). Non-zero only for the
+    // hourly-graded worker types — a full-timer's surplus is credit, not cash.
+    overtimeHours: numeric("overtime_hours", { precision: 8, scale: 2 })
+      .notNull()
+      .default("0"),
+    overtimeAmount: numeric("overtime_amount", { precision: 14, scale: 2 })
+      .notNull()
+      .default("0"),
     disbursed: boolean("disbursed").notNull().default(false),
     disbursedAmount: numeric("disbursed_amount", { precision: 14, scale: 2 }),
     approvedById: uuid("approved_by_id").references(() => employees.id, { onDelete: "set null" }),
@@ -6677,3 +6691,210 @@ export const taskReminderRules = pgTable(
 );
 export type TaskReminderRule = typeof taskReminderRules.$inferSelect;
 export type NewTaskReminderRule = typeof taskReminderRules.$inferInsert;
+
+// Migration 0189 — the Monday "what last week cost you" acknowledgement.
+//
+// On the first punch of a new week an employee is shown last week's ATTENDANCE
+// LOST + MONEY LOST report and must dismiss it before they can clock IN. A row
+// here is the proof they read it, one per person per reported week.
+//
+// `weekStart` is the MONDAY of the week being REPORTED — the week that had just
+// ended when the dialog was shown, never the current week.
+//
+// `daysLost` / `moneyLost` are FROZEN copies of the figures actually shown, not
+// pointers to be re-derived. Attendance is editable after the fact (punch-edit,
+// backfill, a leave approved late), so re-deriving would silently rewrite what
+// somebody acknowledged — and this row exists precisely to say what was on the
+// screen at the moment they clicked.
+export const attendanceWeekAck = pgTable(
+  "attendance_week_ack",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    weekStart: date("week_start").notNull(),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }).notNull().defaultNow(),
+    daysLost: numeric("days_lost", { precision: 6, scale: 2 }).notNull().default("0"),
+    moneyLost: numeric("money_lost", { precision: 12, scale: 2 }).notNull().default("0"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // One acknowledgement per person per reported week — also what makes the
+    // acknowledge action idempotent under a double-click or two racing tabs.
+    uniqueIndex("attendance_week_ack_emp_week_uq").on(t.employeeId, t.weekStart),
+    index("attendance_week_ack_week_idx").on(t.weekStart),
+  ],
+);
+
+export type AttendanceWeekAck = typeof attendanceWeekAck.$inferSelect;
+export type NewAttendanceWeekAck = typeof attendanceWeekAck.$inferInsert;
+
+// ── People Allocation (rebuilt, migration 0191) ────────────────────────────
+//
+// Deliberately independent of the Billing tables that used to back this
+// section: the question changed from "which teams staff this client" to "which
+// clients does this person carry", and bending the old shape to fit would have
+// left money columns and team columns that nothing reads.
+
+export const paClients = pgTable(
+  "pa_clients",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** One of ALLOCATION_CATEGORIES: ps | bss | retainer | ecosystem. */
+    category: text("category").notNull(),
+    /** Retainer clients only — the term they are engaged for. */
+    startDate: date("start_date"),
+    endDate: date("end_date"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("pa_clients_category_idx").on(t.category, t.name)],
+);
+
+export const paPeople = pgTable("pa_people", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  /** employee | intern — interns exist only for Ecosystem / App Development. */
+  kind: text("kind").notNull().default("employee"),
+  /** Always the display name, whether picked from the roster or typed in. */
+  name: text("name").notNull(),
+  /** Set when the person came from the employee roster; null when typed. */
+  employeeId: uuid("employee_id").references(() => employees.id, { onDelete: "set null" }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const paAllocations = pgTable(
+  "pa_allocations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => paPeople.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => paClients.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("pa_allocations_person_idx").on(t.personId)],
+);
+
+/** Ambassadors — their own list, never mixed into the four client categories. */
+export const paAmbassadors = pgTable("pa_ambassadors", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: text("name").notNull(),
+  email: text("email"),
+  phone: text("phone"),
+  notes: text("notes"),
+  /** Multi-select — an ambassador may carry more than one product. */
+  products: text("products").array().notNull().default([]),
+  batchNo: text("batch_no"),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
+  onHold: boolean("on_hold").notNull().default(false),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Hand-holding entries — one row per person per section (migration 0193). */
+export const paEntries = pgTable(
+  "pa_entries",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    personId: uuid("person_id")
+      .notNull()
+      .references(() => paPeople.id, { onDelete: "cascade" }),
+    /** ps | bss | retainer | ecosystem, or null until a Product is chosen. */
+    section: text("section"),
+    name: text("name").notNull(),
+    startDate: date("start_date"),
+    endDate: date("end_date"),
+    /** PS / BSS only — the batch this participant belongs to. */
+    batchNo: text("batch_no"),
+    /** On hold: excluded from participant counts and weekly hours. */
+    onHold: boolean("on_hold").notNull().default(false),
+    /** Which weekday this participant sits on (mon..sun). Null until chosen. */
+    day: text("day"),
+    /** Which call this participant sits on (HH_CALL_TYPES). Null until chosen. */
+    callType: text("call_type"),
+    /** That call's length in MINUTES. Shown as HH:MM; stored as a quantity. */
+    durationMin: integer("duration_min"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("pa_entries_person_idx").on(t.personId, t.section, t.name)],
+);
+
+/** Weekly calls on a Hand-holding entry (migration 0195). */
+/**
+ * HAND-HOLDING · ACCESS — grants written down in the Access / Permissions
+ * dialog. The role matrix itself lives in db/enums (HH_ACCESS_ROLES); a row
+ * here records a specific module/section/action, and can never exceed what the
+ * role allows because the dialog only offers that role's actions.
+ */
+/**
+ * HAND-HOLDING · ACCESS ACTIVITY — the log listed in the Access / Permissions
+ * dialog: who was added, edited or deleted, in which section, and when.
+ */
+export const hhAccessActivity = pgTable(
+  "hh_access_activity",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    role: text("role").notNull(),
+    module: text("module").notNull(),
+    section: text("section").notNull(),
+    personName: text("person_name").notNull(),
+    /** add | edit | delete | view */
+    action: text("action").notNull(),
+    occurredOn: date("occurred_on").notNull(),
+    /** mon..sun, as chosen in the Day field */
+    day: text("day").notNull(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
+    description: text("description"),
+    createdBy: uuid("created_by").references(() => employees.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("hh_access_activity_role_idx").on(t.role)],
+);
+
+export const hhAccessGrants = pgTable(
+  "hh_access_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** admin | hr | ruchita */
+    role: text("role").notNull(),
+    /** handholding | ambassadors | development */
+    module: text("module").notNull(),
+    section: text("section").notNull(),
+    /** add | edit | delete | view */
+    action: text("action").notNull(),
+    description: text("description"),
+    createdBy: uuid("created_by").references(() => employees.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("hh_access_grants_role_idx").on(t.role)],
+);
+
+export const paCalls = pgTable(
+  "pa_calls",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Exactly one of entryId / ambassadorId is set (DB CHECK enforces it). */
+    entryId: uuid("entry_id").references(() => paEntries.id, { onDelete: "cascade" }),
+    ambassadorId: uuid("ambassador_id").references(() => paAmbassadors.id, { onDelete: "cascade" }),
+    /** Weekly Call 1, 2, 3… */
+    seq: integer("seq").notNull(),
+    /** hh | tool | checkin */
+    callType: text("call_type").notNull(),
+    /** mon..sun */
+    day: text("day").notNull(),
+    durationMin: integer("duration_min").notNull().default(0),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("pa_calls_entry_idx").on(t.entryId)],
+);

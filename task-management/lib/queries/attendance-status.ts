@@ -3,12 +3,20 @@ import { and, between, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { attendanceLogs, employees, type OrgSettings } from "@/db/schema";
 import { getOrgSettings } from "@/lib/queries/org-settings";
-import {
-  resolveSchedule,
-  type AttendanceSchedule,
-} from "@/lib/attendance/schedule";
+import { type AttendanceSchedule } from "@/lib/attendance/schedule";
 import { computeDayCode, type DayCodeResult } from "@/lib/attendance/status";
 import { payableDaysByHours, weekKeyOf } from "@/lib/attendance/hours-rule";
+import {
+  reconcileMonth,
+  payableHoursForMonth,
+  monthKeyOf,
+  type PayableHoursResult,
+} from "@/lib/attendance/hour-balance";
+import {
+  resolveEffectiveConfig,
+  toAttendanceSchedule,
+  type EffectiveAttendanceConfig,
+} from "@/lib/attendance/effective-config";
 import { listHolidayDateSet } from "@/lib/queries/holidays";
 import { listEmployeeLeaveForRange, type LeaveRow } from "@/lib/queries/leave";
 import {
@@ -148,27 +156,60 @@ export function companyDefaults(org: OrgSettings): AttendanceSchedule {
   };
 }
 
-/** Resolve an employee's effective schedule. Per-employee overrides (all
- *  nullable → org default): late-after / early-before times AND the full/half
- *  day minute thresholds (0177, worker types) — so a shift worker (e.g. an
- *  afternoon 5h day) grades against their own hours, not the org-wide 9h/5h. */
+/** The employee columns the effective-config resolver needs. */
+export interface ScheduleEmpColumns {
+  workerType?: string | null;
+  weeklyOff?: number | null;
+  attOfficialStart?: string | null;
+  attOfficialEnd?: string | null;
+  attLateAfter: string | null;
+  attEarlyBefore: string | null;
+  attFullDayMinutes?: number | null;
+  attHalfDayMinutes?: number | null;
+  weeklyTargetMinutes?: number | null;
+}
+
+/**
+ * Resolve an employee's FULL effective attendance configuration — schedule,
+ * daily/weekly targets and the waiver threshold — from their own row.
+ *
+ * This delegates to `lib/attendance/effective-config.ts`, which is the single
+ * source of truth. Crucially it reads `att_official_start` / `att_official_end`
+ * (what the Admin Panel actually shows) and derives late-after / early-before
+ * from them. The previous implementation read ONLY late-after / early-before,
+ * so an admin-configured 19:00 finish silently fell back to the org-wide 19:20
+ * and a 19:00 checkout was graded as an early exit.
+ */
+export function employeeEffectiveConfig(
+  emp: ScheduleEmpColumns,
+  org: OrgSettings | null,
+): EffectiveAttendanceConfig {
+  return resolveEffectiveConfig(emp, {
+    attLateAfter: org?.attLateAfter ?? null,
+    attEarlyBefore: org?.attEarlyBefore ?? null,
+    attFullDayHours: org?.attFullDayHours ?? null,
+    attHalfDayHours: org?.attHalfDayHours ?? null,
+  });
+}
+
+/**
+ * The grading-only slice of the effective config. Kept as a named export
+ * because the grader and the notifier both take this narrower shape.
+ *
+ * `defaults` is accepted for call-site compatibility but is no longer the
+ * source of the per-employee values — the resolver owns that precedence now.
+ */
 export function employeeSchedule(
-  emp: {
-    attLateAfter: string | null;
-    attEarlyBefore: string | null;
-    attFullDayMinutes?: number | null;
-    attHalfDayMinutes?: number | null;
-  },
+  emp: ScheduleEmpColumns,
   defaults: AttendanceSchedule,
 ): AttendanceSchedule {
-  return resolveSchedule(
-    {
-      lateAfter: emp.attLateAfter,
-      earlyBefore: emp.attEarlyBefore,
-      fullDayHours: emp.attFullDayMinutes != null ? emp.attFullDayMinutes / 60 : null,
-      halfDayHours: emp.attHalfDayMinutes != null ? emp.attHalfDayMinutes / 60 : null,
-    },
-    defaults,
+  return toAttendanceSchedule(
+    resolveEffectiveConfig(emp, {
+      attLateAfter: defaults.lateAfter,
+      attEarlyBefore: defaults.earlyBefore,
+      attFullDayHours: defaults.fullDayMinutes / 60,
+      attHalfDayHours: defaults.halfDayMinutes / 60,
+    }),
   );
 }
 
@@ -308,10 +349,17 @@ interface EmpSlice {
   timezone: string;
   joinedAt: Date | null;
   createdAt: Date;
+  // Worker type + the official schedule the Admin Panel writes. These are what
+  // make grading employee-specific; without them every row fell back to the
+  // org-wide defaults regardless of how it was configured.
+  workerType: string | null;
+  attOfficialStart: string | null;
+  attOfficialEnd: string | null;
   attLateAfter: string | null;
   attEarlyBefore: string | null;
   attFullDayMinutes: number | null;
   attHalfDayMinutes: number | null;
+  weeklyTargetMinutes: number | null;
 }
 
 /**
@@ -421,6 +469,13 @@ function gradeMonth(
   // earns 5 days. Credited days (PL / CO / holiday / W-O / holiday-working) keep
   // their own value — see lib/attendance/hours-rule.ts. Days before joining are
   // excluded (NOT_JOINED_CODE is not an ordinary attendance day and carries 0).
+  //
+  // The "9h = 1 day" divisor is THIS employee's own day length, not a constant:
+  // a part-timer's day is 4.5h, so their complete 27h week earns 6 days rather
+  // than the 3 it would score against a full-timer's 9h. `resolveEffectiveConfig`
+  // needs no org settings for this — the daily target comes from the employee's
+  // own scheduled span or their worker-type default.
+  const dayMinutes = resolveEffectiveConfig(emp).dailyTargetMinutes;
   summary.payableDays = payableDaysByHours(
     days
       .filter((d) => d.code !== NOT_JOINED_CODE)
@@ -430,6 +485,7 @@ function gradeMonth(
         dayValue: d.dayValue,
         workedMinutes: d.workedMinutes,
       })),
+    dayMinutes,
   );
 
   return { employeeId: emp.id, days, summary };
@@ -457,10 +513,14 @@ export async function getEmployeeMonthStatus(
         timezone: employees.timezone,
         joinedAt: employees.joinedAt,
         createdAt: employees.createdAt,
+        workerType: employees.workerType,
+        attOfficialStart: employees.attOfficialStart,
+        attOfficialEnd: employees.attOfficialEnd,
         attLateAfter: employees.attLateAfter,
         attEarlyBefore: employees.attEarlyBefore,
         attFullDayMinutes: employees.attFullDayMinutes,
         attHalfDayMinutes: employees.attHalfDayMinutes,
+        weeklyTargetMinutes: employees.weeklyTargetMinutes,
       })
       .from(employees)
       .where(eq(employees.id, employeeId))
@@ -520,6 +580,25 @@ export interface DashboardRow {
    * dialog opens. Undefined on pure app-native months → treated as "app".
    */
   source?: "sheet" | "app";
+  /**
+   * Schedule-derived PAYROLL view of the month (spec §13): target hours with
+   * weekly offs and declared holidays already removed, hours payable after the
+   * weekly rebalancing, and the half-days that survived the monthly grace.
+   *
+   * Present only on app-graded months. The salary engine reads this instead of
+   * multiplying a per-day rate by absent days.
+   */
+  payroll?: EmployeePayrollMonth;
+}
+
+/** The payroll-facing slice of a graded month, per employee. */
+export interface EmployeePayrollMonth extends PayableHoursResult {
+  /** One scheduled day in minutes (9h full-time, 4.5h part-time). */
+  dailyTargetMinutes: number;
+  /** Half-days charged at 50% — the 4th onward; the first three are waived. */
+  chargeableHalfDays: number;
+  /** Surplus/deficit carried inside this calendar month only. */
+  monthlyHourBalanceMinutes: number;
 }
 
 export interface MonthDashboardFilters {
@@ -554,10 +633,14 @@ export async function getMonthDashboard(
         timezone: employees.timezone,
         joinedAt: employees.joinedAt,
         createdAt: employees.createdAt,
+        workerType: employees.workerType,
+        attOfficialStart: employees.attOfficialStart,
+        attOfficialEnd: employees.attOfficialEnd,
         attLateAfter: employees.attLateAfter,
         attEarlyBefore: employees.attEarlyBefore,
         attFullDayMinutes: employees.attFullDayMinutes,
         attHalfDayMinutes: employees.attHalfDayMinutes,
+        weeklyTargetMinutes: employees.weeklyTargetMinutes,
         department: employees.department,
         managerId: employees.managerId,
       })
@@ -616,12 +699,39 @@ export async function getMonthDashboard(
     const tz = p.timezone || "Asia/Kolkata";
     const sched = employeeSchedule(p, defaults);
     const byDay = foldPunches(rowsByEmp.get(p.id) ?? [], tz);
-    const { summary } = gradeMonth(p, sched, byDay, year, month, refTodayISO, {
+    const { summary, days } = gradeMonth(p, sched, byDay, year, month, refTodayISO, {
       holidaySet,
       leaves: leavesByEmp.get(p.id) ?? [],
       converted: compOff.convertedByEmp.get(p.id) ?? new Set<string>(),
       redeemed: compOff.redeemedByEmp.get(p.id) ?? new Set<string>(),
     });
+
+    // ── PAYROLL VIEW (spec §13) ──────────────────────────────────────────
+    // A second, read-only pass over the SAME graded days — it never alters
+    // them. Declared holidays and weekly offs are already excluded because
+    // neither grades as an ordinary attendance day, so the target falls
+    // automatically in a month that contains one.
+    const cfg = employeeEffectiveConfig(p, org);
+    const monthKey = monthKeyOf(`${year}-${String(month).padStart(2, "0")}-01`);
+    const gradedForPayroll = days
+      .filter((d) => d.code !== NOT_JOINED_CODE)
+      .map((d) => ({
+        date: d.logDate,
+        weekKey: weekKeyOf(d.logDate),
+        code: d.code,
+        dayValue: d.dayValue,
+        workedMinutes: d.workedMinutes,
+        late: d.late,
+        leftEarly: d.leftEarly,
+      }));
+    const recon = reconcileMonth(gradedForPayroll, {
+      month: monthKey,
+      weeklyTargetMinutes: cfg.weeklyTargetMinutes,
+      waiverThresholdMinutes: cfg.waiverThresholdMinutes,
+      workingDaysPerWeek: cfg.workingDaysPerWeek,
+    });
+    const hours = payableHoursForMonth(gradedForPayroll, recon, cfg.dailyTargetMinutes);
+
     out.push({
       employeeId: p.id,
       name: p.name,
@@ -629,6 +739,12 @@ export async function getMonthDashboard(
       department: p.department ?? null,
       managerId: p.managerId ?? null,
       summary,
+      payroll: {
+        ...hours,
+        dailyTargetMinutes: cfg.dailyTargetMinutes,
+        chargeableHalfDays: recon.chargeableHalfDays,
+        monthlyHourBalanceMinutes: recon.monthlyHourBalanceMinutes,
+      },
     });
   }
   return out;

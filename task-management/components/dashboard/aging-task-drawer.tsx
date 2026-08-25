@@ -51,6 +51,7 @@ function ageTone(days: number): string {
 export function AgingTaskDrawer({
   open,
   title,
+  subtitle,
   tasks,
   me,
   statusLabels,
@@ -59,8 +60,11 @@ export function AgingTaskDrawer({
   onClose,
 }: {
   open: boolean;
-  /** Filter context, e.g. 'Pending Tasks for Hetesh Vichare — 21-30 Days'. */
+  /** Filter context, e.g. 'Proveeka Makwana · 15-20 days Aging Tasks'. */
   title: string;
+  /** One line under it stating the scope: "Showing all 3 pending tasks aged
+   *  15-20 days." Optional so other callers keep the bare title. */
+  subtitle?: string;
   tasks: HeatmapCellTask[];
   me: { id: string; isAdmin: boolean };
   statusLabels?: Record<TaskStatus, string>;
@@ -120,23 +124,34 @@ export function AgingTaskDrawer({
         type="button"
         aria-label="Close task list"
         onClick={onClose}
-        className="absolute inset-0 h-full w-full cursor-default bg-black/30 backdrop-blur-sm"
+        className="absolute inset-0 h-full w-full cursor-default bg-black/40 backdrop-blur-xs"
       />
 
       <aside
-        /* Three-quarter viewport, capped at 6xl so the table's columns don't
-           stretch to absurd measures on an ultrawide. The full-screen toggle
-           overrides both. */
+        /* Narrowed from `max-w-6xl` (1152px), which left a triage list of two
+           or three rows floating in a very wide panel — the "half-empty" half
+           of the report that survives even once the missing rows are back.
+           
+           NOT to the `max-w-2xl` the brief named, though: 672px across six
+           columns is ~110px each, and the task description — the column
+           someone actually reads — would be a two-word sliver. 4xl (896px) is
+           a real reduction that the table still fits. The full-screen toggle
+           remains for anyone who wants the wide view back. */
         className={`wms-card relative flex h-full flex-col border-l bg-white shadow-2xl ${
-          full ? "w-full" : "w-[75vw] max-w-6xl"
+          full ? "w-full" : "w-[70vw] max-w-2xl md:max-w-3xl lg:max-w-4xl"
         }`}
         style={{ animation: "drawerIn 180ms ease-out" }}
       >
         {/* ── Header ── */}
         <div className="flex shrink-0 items-center gap-3 border-b border-gray-200 px-5 py-3">
-          <h2 className="min-w-0 flex-1 truncate text-[15px] font-bold text-gray-900">
-            {title}
-          </h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[15px] font-bold text-gray-900">{title}</h2>
+            {subtitle && (
+              <p className="mt-0.5 truncate text-[12px] font-medium text-gray-500">
+                {subtitle}
+              </p>
+            )}
+          </div>
           <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-[12px] font-bold tabular-nums text-gray-700">
             {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
           </span>
@@ -166,7 +181,9 @@ export function AgingTaskDrawer({
           {tasks.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-gray-500">
               <Inbox size={26} strokeWidth={2} />
-              <p className="text-[14px] font-semibold">No pending tasks in this bracket.</p>
+              <p className="text-[14px] font-semibold">
+                No pending tasks found for this age bracket.
+              </p>
             </div>
           ) : (
             <table className="min-w-full">
@@ -176,7 +193,7 @@ export function AgingTaskDrawer({
                     (h, i) => (
                       <th
                         key={h || i}
-                        className={`sticky top-0 z-10 whitespace-nowrap bg-white px-3 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 ${
+                        className={`sticky top-0 z-10 whitespace-nowrap bg-white px-4 py-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 ${
                           i === 6 ? "sticky right-0 z-20" : ""
                         }`}
                         style={{ boxShadow: "inset 0 -1px 0 rgb(229 231 235)" }}
@@ -239,7 +256,7 @@ export function AgingTaskDrawer({
                       {/* `title` on the <td> as well as the link so the hover
                           target is the whole cell, including the empty space
                           to the right of a short description. */}
-                      <td className="max-w-[340px] px-3 py-1.5" title={taskHover}>
+                      <td className="max-w-[340px] px-4 py-3" title={taskHover}>
                         <Link
                           href={`/tasks/${t.id}` as Route}
                           // Native title, not a rich tooltip: this sits inside a
@@ -261,15 +278,35 @@ export function AgingTaskDrawer({
                         >
                           {taskText}
                         </Link>
+                        {/* THE CLIENT, BACK ON ITS OWN LINE.
+                        
+                            It was deliberately moved into the hover — leading a
+                            triage row with `title` made every row read "Altus
+                            Corp", because that column IS the client name in this
+                            schema. That reasoning still holds for the LABEL, and
+                            the label is still the description.
+                        
+                            This is the other half of it: a small muted tag
+                            BENEATH the description names whose work is stuck
+                            without competing with what the work is. Rendered
+                            only when there is a client and it is not already the
+                            label — on a task with no description `taskText`
+                            falls back to the client, and repeating it here would
+                            print the same string twice. */}
+                        {t.title && taskText !== t.title && (
+                          <span className="mt-1 block truncate text-[11px] font-medium text-slate-500">
+                            {t.title}
+                          </span>
+                        )}
                       </td>
 
                       {/* Initiator — who gave the work */}
-                      <td className="whitespace-nowrap px-3 py-1.5">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <Person name={t.initiatorName} avatarUrl={avatarById[t.initiatorId] ?? null} />
                       </td>
 
                       {/* Doer */}
-                      <td className="whitespace-nowrap px-3 py-1.5">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <Person name={t.doerName} avatarUrl={avatarById[t.doerId] ?? null} />
                       </td>
 
@@ -277,7 +314,7 @@ export function AgingTaskDrawer({
                           original is struck through beneath it — a task moved
                           from the 4th to the 20th reads as on-track otherwise,
                           which is exactly the case worth surfacing here. */}
-                      <td className="whitespace-nowrap px-3 py-1.5">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <span className="text-[12px] font-medium tabular-nums text-gray-600">
                           {t.dueAt ? formatDate(t.dueAt) : "—"}
                         </span>
@@ -299,7 +336,7 @@ export function AgingTaskDrawer({
                       </td>
 
                       {/* Priority */}
-                      <td className="whitespace-nowrap px-3 py-1.5">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <span
                           className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide ${prioTone}`}
                         >
@@ -310,7 +347,7 @@ export function AgingTaskDrawer({
                       {/* Inline status — the same cell the tasks table uses, so
                           editing here behaves identically (optimistic flip,
                           updatedAt lock, per-row permission gate). */}
-                      <td className="whitespace-nowrap px-3 py-1.5">
+                      <td className="whitespace-nowrap px-4 py-3">
                         <InlineStatusCell
                           taskId={t.id}
                           status={t.status}

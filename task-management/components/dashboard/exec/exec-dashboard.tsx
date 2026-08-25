@@ -5,17 +5,11 @@ import { motion } from "motion/react";
 import { Users } from "lucide-react";
 
 import { OnTimeGauge } from "@/components/dashboard/exec/on-time-gauge";
-import { ManagerInitiatorTable } from "@/components/dashboard/exec/manager-initiator-table";
 import { PerformanceByPersonTable } from "@/components/dashboard/exec/performance-by-person-table";
 import { ManagerDrilldown } from "@/components/dashboard/exec/manager-drilldown";
-import { DashboardSectionHeader } from "@/components/dashboard/section-header";
-import { CollapseToggle } from "@/components/dashboard/section-chrome";
 import { useReducedMotion } from "@/lib/motion-utils";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
-import {
-  PER_REPORT_PER_DAY,
-  type DelegationChannel,
-} from "@/lib/transforms/initiator-scorecard";
+import type { DelegationChannel } from "@/lib/transforms/initiator-scorecard";
 import type {
   DoneOnTime,
   InitiatorBoard,
@@ -257,35 +251,6 @@ export function ExecOverdueSection() {
 }
 
 /**
- * DELEGATION SCORECARD — manager initiation breakdown (% of target, target
- * ratio, per-report rows).
- *
- * The masthead and the 3-day ⇄ 7-day toggle live HERE because the window only
- * ever drove this section: `board`/`managers` and the drill-down's
- * `windowDays`. The gauge and the attention list are window-independent.
- */
-export function ExecDelegationSection() {
-  const { rise, board, windowKey, setWindowKey, managers, resolveAvatar, openDrilldown } =
-    useExec();
-  // ONE header for this section. It used to carry two: an "Executive Control
-  // Room / Delivery & Delegation" masthead in the card, and the scorecard title
-  // above the table. Both said the same thing at two different sizes, so they
-  // are merged here — eyebrow, title and the target line that was the
-  // masthead's subtitle — and the card below holds only the table.
-  return (
-    <motion.section {...rise(0)} aria-label="Managers initiation scorecards">
-      <ManagerRail
-        managers={managers}
-        resolveAvatar={resolveAvatar}
-        onOpenDrilldown={openDrilldown}
-        workingDays={board.workingDays}
-        windowToggle={<WindowToggle value={windowKey} onChange={setWindowKey} />}
-      />
-    </motion.section>
-  );
-}
-
-/**
  * DELIVERED ON TIME — the 2-column gauge + task-breakdown widget. Leads the
  * Attention tab.
  *
@@ -302,161 +267,6 @@ export function ExecOnTimeSection() {
     </motion.div>
   );
 }
-
-/* ─────────────────── Window toggle (3-day ⇄ 7-day) ─────────────────────── */
-
-function WindowToggle({
-  value,
-  onChange,
-}: {
-  value: WindowKey;
-  onChange: (k: WindowKey) => void;
-}) {
-  const options: { id: WindowKey; label: string }[] = [
-    { id: "d3", label: "3-Day" },
-    { id: "d7", label: "7-Day" },
-  ];
-  return (
-    <div
-      role="tablist"
-      aria-label="Initiator window"
-      className="inline-flex shrink-0 items-center gap-1 rounded-chip border p-1"
-      style={{
-        borderColor: "var(--color-hairline-strong)",
-        background: "color-mix(in srgb, var(--color-surface-card) 88%, transparent)",
-        backdropFilter: "blur(6px)",
-        WebkitBackdropFilter: "blur(6px)",
-      }}
-    >
-      {options.map((o) => {
-        const isActive = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            onClick={() => onChange(o.id)}
-            className="rounded-pill px-5 py-2 font-bold transition-all duration-200 max-md:flex-1"
-            style={{
-              fontSize: 13.5,
-              background: isActive
-                ? "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))"
-                : "transparent",
-              color: isActive ? "#ffffff" : "var(--color-ink-muted)",
-              boxShadow: isActive ? "0 6px 16px -6px rgba(168,4,0,0.55)" : "none",
-            }}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ─────────────────── Horizontally-scrollable manager rail ──────────────── */
-
-function ManagerRail({
-  managers,
-  resolveAvatar,
-  onOpenDrilldown,
-  workingDays,
-  windowToggle,
-}: {
-  managers: InitiatorBoard["managers"];
-  resolveAvatar: (employeeId: string) => string | null;
-  onOpenDrilldown: (managerId: string, channel?: DelegationChannel) => void;
-  workingDays: number;
-  /** The 3-day ⇄ 7-day switch, rendered in the section header's action slot. */
-  windowToggle?: React.ReactNode;
-}) {
-  // No pager: the whole leaderboard lives in one scroll container, so "who is
-  // behind?" is answered by scrolling one list instead of hunting across pages.
-  // Minimised collapses the body to the header row — a way to park this section
-  // without losing your place further down the dashboard.
-  const [minimized, setMinimized] = React.useState(false);
-
-  if (managers.length === 0) {
-    return (
-      <section
-        className="wg-rise relative flex min-h-[220px] flex-col items-center justify-center gap-2.5 overflow-hidden rounded-section p-7 text-center max-md:p-5"
-        aria-label="Manager initiation scorecards"
-        style={{
-          // Opaque white — the old gradient was semi-transparent, so the page
-          // wash bled through and tinted this panel.
-          background: "#ffffff",
-          border: "1px dashed var(--color-hairline-strong)",
-        }}
-      >
-        <span
-          className="inline-flex size-12 items-center justify-center rounded-full"
-          style={{
-            background: "color-mix(in srgb, var(--color-ink-subtle) 12%, transparent)",
-            color: "var(--color-ink-subtle)",
-          }}
-        >
-          <Users size={22} strokeWidth={2.2} />
-        </span>
-        <p className="text-[14px] font-bold text-ink-soft">
-          No managers with direct reports yet
-        </p>
-        <p className="max-w-[260px] text-[12.5px] font-semibold text-ink-subtle">
-          Assign reporting lines in Admin → Employees to see initiation scorecards.
-        </p>
-      </section>
-    );
-  }
-
-  return (
-    <section className="relative min-w-0" aria-label="Manager initiation scorecards">
-      {/* The section's only header, above the table's white box. It absorbed
-          the "Delivery & Delegation" masthead that used to sit in the card
-          above it — one heading, one target line.
-          NOTE: the manager COUNT badge lived inside the old red eyebrow and
-          went with it. The count is still readable from the table itself. */}
-      <DashboardSectionHeader
-        title="Who is delegating, and how much"
-        /* Reads the constant, not a literal: this caption still said "3 ×"
-           after the target moved to 5/report/day, so the header contradicted
-           the ratios in the table below it. */
-        subtitle={
-          <>
-            Target ={" "}
-            <span className="font-semibold tabular-nums text-gray-900">
-              {PER_REPORT_PER_DAY} × {workingDays}
-            </span>{" "}
-            Working {workingDays === 1 ? "Day" : "Days"} × Direct Reports
-          </>
-        }
-        actions={
-          <>
-            {windowToggle}
-            {/* Was a bespoke button here; swapped for the shared control so
-                every section's fold toggle looks and behaves identically. */}
-            <CollapseToggle
-              expanded={!minimized}
-              onToggle={() => setMinimized((v) => !v)}
-              label="the manager scorecards"
-            />
-          </>
-        }
-      />
-
-      {/* One row per manager instead of one tile each: delegation is a
-          leaderboard question, and a table puts every manager's channel split on
-          the same axis so they can be read against each other at a glance. Rows
-          expand in place to the per-report breakdown. */}
-      <ManagerInitiatorTable
-        managers={managers}
-        resolveAvatar={resolveAvatar}
-        onOpenDrilldown={onOpenDrilldown}
-        minimized={minimized}
-      />
-    </section>
-  );
-}
-
 /* ───────────────────────────── Global empty state ─────────────────────── */
 
 function GlobalEmptyState() {

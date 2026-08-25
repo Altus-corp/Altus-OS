@@ -1,5 +1,5 @@
 import "server-only";
-import { eq, sql } from "drizzle-orm";
+import { eq, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { candidateIntake, employees } from "@/db/schema";
 
@@ -43,10 +43,34 @@ export async function resolvePersonEmployee(id: string): Promise<PersonEmployee 
   const email = (cand?.email ?? "").trim().toLowerCase();
   if (!email) return null;
 
+  // MATCH ON ANY ADDRESS ON FILE, not just the login one.
+  //
+  // People apply from a personal address and are then provisioned an official
+  // one, so a candidate whose intake email is their personal address failed to
+  // resolve against `employees.email` alone. The person then showed as UNLINKED
+  // in HR Record — and an unlinked person reports no onboarding, which reads on
+  // screen as "not filled" for someone who had in fact submitted.
+  //
+  // Ordered by precedence: the account email wins, then official, then personal,
+  // so a shared/duplicated address cannot pull an unrelated employee ahead of
+  // the exact account match.
   const [emp] = await db
     .select(EMP_COLS)
     .from(employees)
-    .where(eq(sql`lower(${employees.email})`, email))
+    .where(
+      or(
+        eq(sql`lower(${employees.email})`, email),
+        eq(sql`lower(${employees.officialEmail})`, email),
+        eq(sql`lower(${employees.personalEmail})`, email),
+      ),
+    )
+    .orderBy(
+      sql`case
+            when lower(${employees.email}) = ${email} then 0
+            when lower(${employees.officialEmail}) = ${email} then 1
+            else 2
+          end`,
+    )
     .limit(1);
   return emp ?? null;
 }

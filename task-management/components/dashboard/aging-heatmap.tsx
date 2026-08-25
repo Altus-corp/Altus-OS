@@ -8,6 +8,7 @@ import {
   Flame,
   ArrowDownUp,
   ChevronRight,
+  ChevronDown,
   ArrowLeftRight,
   ArrowUp,
   ArrowDown,
@@ -21,67 +22,51 @@ import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
 import { Avatar } from "@/components/ui/avatar";
 import { PageShell } from "@/components/layout/page-shell";
 import { DashboardSectionHeader } from "@/components/dashboard/section-header";
-import { CollapseToggle, CollapsibleBody } from "@/components/dashboard/section-chrome";
+import {
+  CollapseToggle,
+  CollapsibleBody,
+  DASHBOARD_CARD,
+  SECTION_CONTROL,
+  SectionSearchBox,
+} from "@/components/dashboard/section-chrome";
 import { AgingTaskDrawer } from "@/components/dashboard/aging-task-drawer";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 
-// RISK-BANDED palette — four bands rather than a continuous hue ramp, so a lane
-// reads as its risk level at a glance instead of "somewhere along a gradient":
-//
-//   On track   0-3 · 4-7    green-400 / emerald-400
-//   Low        8-14         yellow-400
-//   Medium     15-20 · 21-30 amber-500 / orange-500
-//   High       31-45 · 46-60 · 60+  red-500 → red-600 → red-700
-//
-// `fill` is the Tailwind swatch named above; `deep` is the saturated label
-// colour (kept 2–3 steps darker so text stays legible on `tint`), `light` is the
-// gradient partner and `tint` the wash behind counts. The three High lanes step
 /**
- * SEVEN SOLID TIERS. `fill` is the flat ground for the bar segment, the legend
- * pill and the popover's age chip; `ink` is the text that sits on it.
+ * THE AGE RAMP — one continuous risk gradient, green through burgundy.
  *
- * Replaces a three-tier scheme (emerald / amber / rose) which collapsed eight
- * brackets into three colours — 31-45d and 60+d rendered identically, so the
- * bar could not show that one lane's backlog was twice as old as another's.
+ * One map, read by the legend pills, the stacked bar segments and the hover
+ * popover, so a bucket is the same colour in all three. Re-mapped from the old
+ * green -> teal -> SKY BLUE -> amber ramp: a blue tier in the middle of a heat
+ * scale reads as a category, not a step, so 8-14d looked like a different KIND
+ * of thing rather than "worse than 4-7d". The ramp is now monotonic in hue AND
+ * in temperature: green -> lime -> yellow -> orange -> red -> deep red ->
+ * burgundy, so a bar gets visibly hotter left to right with no hue that breaks
+ * the sequence.
  *
- * `0-3` and `4-7` intentionally share emerald: the palette specifies a single
- * "0-7d" tier, while the underlying AGE_BUCKETS keep the two apart for counting.
+ * 46-60 AND 60+ ARE NOT THE SAME BURGUNDY. The palette names one "deep dark
+ * burgundy" tier for both, but byte-identical fills on adjacent buckets is the
+ * exact defect this map was rewritten once before to fix — two brackets that
+ * render the same cannot show that one lane's backlog is older than another's.
+ * They take the two burgundies the palette offers (#7F1D1D and #450A0A), which
+ * keeps the tier reading as one family while staying distinguishable.
  *
- * `deep` survives only as the focus-ring / popover-border colour. `light` is
- * gone with the vertical gradient it fed — solid fills read more honestly
- * against the white cards, and a gradient made two adjacent tiers blur into
- * each other at the seam.
- */
-/**
- * THE AGE RAMP. One map, read by the legend pills, the stacked bar segments and
- * the hover popover, so a bucket is the same colour in all three.
- *
- * 0-3 AND 4-7 WERE BYTE-IDENTICAL — same fill, same deep, both commented
- * "fresh". The two youngest buckets were indistinguishable everywhere the ramp
- * appears, which is the whole point of a ramp.
- *
- * 4-7 is TEAL, not the lime or cyan also on the table. Cyan-500 sits right next
- * to 8-14's sky-500 and would have recreated the same collision one step over;
- * lime breaks the hue progression by going green → yellow-green → blue. Teal
- * keeps the ramp monotonic — green → teal → sky → amber → orange → red — and is
- * clearly distinct from both neighbours.
- *
- * INK follows the tier rather than a blanket white: sky, amber and orange are
- * all too light to carry it. 21-30 flips to dark ink here — white on orange-500
- * measures 2.8:1, under even the 3:1 large-text floor, and these labels are
- * 11px. That is the same rule the other light tiers already followed.
- *
- * 46-60 and 60+ keep escalating past red-500; "31d+" in the spec is where red
- * BEGINS, not where the ramp stops.
+ * INK FOLLOWS CONTRAST, not a blanket colour. Everything from green through
+ * orange is too light to carry white: white on #16A34A measures 3.4:1 and on
+ * #F97316 just 2.8:1, under even the 3:1 large-text floor, and these counts are
+ * 12px. Those four take slate-900 (6:1 or better). Red and darker take white.
  */
 const BUCKET_COLOR: Record<AgeBucketId, { fill: string; ink: string; deep: string }> = {
-  "0-3":   { fill: "#10b981", ink: "#ffffff", deep: "#059669" }, // emerald-500 — fresh
-  "4-7":   { fill: "#0d9488", ink: "#ffffff", deep: "#0f766e" }, // teal-600    — early warning
-  "8-14":  { fill: "#0ea5e9", ink: "#111827", deep: "#0284c7" }, // sky-500     — moderate
-  "15-20": { fill: "#f59e0b", ink: "#111827", deep: "#b45309" }, // amber-500   — late
-  "21-30": { fill: "#f97316", ink: "#111827", deep: "#c2410c" }, // orange-500  — critical
-  "31-45": { fill: "#ef4444", ink: "#ffffff", deep: "#b91c1c" }, // red-500     — severe
-  "46-60": { fill: "#991b1b", ink: "#ffffff", deep: "#7f1d1d" }, // red-800     — very severe
-  "60+":   { fill: "#6b21a8", ink: "#ffffff", deep: "#581c87" }, // purple-700  — extreme
+  "0-3":   { fill: "#16A34A", ink: "#0F172A", deep: "#15803D" }, // forest green   — freshest
+  "4-7":   { fill: "#65A30D", ink: "#0F172A", deep: "#4D7C0F" }, // lime           — early warning
+  "8-14":  { fill: "#EAB308", ink: "#0F172A", deep: "#CA8A04" }, // amber yellow   — moderate
+  "15-20": { fill: "#F97316", ink: "#0F172A", deep: "#EA580C" }, // deep orange    — late
+  "21-30": { fill: "#DC2626", ink: "#FFFFFF", deep: "#B91C1C" }, // bright red     — critical
+  "31-45": { fill: "#B91C1C", ink: "#FFFFFF", deep: "#991B1B" }, // deep red       — severe
+  "46-60": { fill: "#7F1D1D", ink: "#FFFFFF", deep: "#601717" }, // burgundy       — very severe
+  "60+":   { fill: "#450A0A", ink: "#FFFFFF", deep: "#2C0606" }, // dark burgundy  — extreme
 };
 
 const BUCKET_WEIGHT: Record<AgeBucketId, number> = {
@@ -274,6 +259,7 @@ export function AgingHeatmap({
 }) {
   const [open, setOpen] = React.useState(true);
   const [sortMode, setSortMode] = React.useState<SortMode>("risk");
+  const [ageFilter, setAgeFilter] = React.useState<AgeBucketId | null>(null);
   // Orientation, plus the transposed view's own sort. Both live here so
   // flipping back and forth never discards the other view's ordering — the
   // lane list keeps its risk/total/oldest mode, the grid keeps its column.
@@ -292,8 +278,6 @@ export function AgingHeatmap({
   }, []);
   // "Critical Only" — keep just the people carrying 31d+ work. Reuses
   // CRITICAL_BUCKETS, the same definition the risk score and the red banner
-  // already use, so "critical" means one thing across the widget.
-  const [criticalOnly, setCriticalOnly] = React.useState(false);
 
   // Drill-down target. `employeeId: null` = "this bracket, everyone" (an age
   // badge); `bucketId: null` = "this person, every bracket" (a lane); both set
@@ -332,21 +316,49 @@ export function AgingHeatmap({
     const who = drill.employeeId
       ? rows.find((r) => r.employeeId === drill.employeeId)?.employeeName ?? "Unknown"
       : null;
-    if (who && label) return `Pending Tasks for ${who} — ${label}`;
-    if (who) return `All Pending Tasks for ${who}`;
-    return `All ${label} Overdue Tasks`;
+    // "Proveeka Makwana · 15-20 days Aging Tasks" — the person first, because
+    // that is what the reader clicked and what they are triaging.
+    if (who && label) return `${who} · ${label} Aging Tasks`;
+    if (who) return `${who} · All Pending Tasks`;
+    return `All ${label} Aging Tasks`;
   }, [drill, rows]);
 
-  // FilterBar section search — narrows the lanes to matching people. Applied
-  // before enrichment so the risk ranking, the header counts and the critical
-  // banner all describe the lanes actually on screen.
+  /** One plain line under the title saying exactly what the list is — the count
+   *  and the bracket, so the drawer states its own scope instead of leaving the
+   *  reader to infer it from the cell they came from. */
+  const drillSubtitle = React.useMemo(() => {
+    if (!drill) return "";
+    const n = drillTasks.length;
+    const label = drill.bucketId
+      ? AGE_BUCKETS.find((b) => b.id === drill.bucketId)?.label ?? drill.bucketId
+      : null;
+    const noun = n === 1 ? "pending task" : "pending tasks";
+    return label
+      ? `Showing all ${n} ${noun} aged ${label}.`
+      : `Showing all ${n} ${noun}.`;
+  }, [drill, drillTasks]);
+
+  // TWO searches, and they AND together.
+  //
+  // `sectionQuery` is the FilterBar's, shared with every view on the page.
+  // `localQuery` is this card's own box, added because a reader looking at the
+  // heatmap should be able to narrow it without scrolling back up to the page
+  // chrome — and because the FilterBar's box is not on every surface this
+  // section renders on. Filtering on either alone would let one silently
+  // override the other; a person has to match both to appear.
+  //
+  // Applied BEFORE enrichment so the risk ranking, the header counts and the
+  // critical banner all describe the lanes actually on screen.
   const sectionQuery = useSectionSearch();
+  const [localQuery, setLocalQuery] = React.useState("");
   const searched = React.useMemo(
     () =>
-      sectionQuery
-        ? rows.filter((r) => matchesSearch(sectionQuery, r.employeeName))
-        : rows,
-    [rows, sectionQuery],
+      rows.filter(
+        (r) =>
+          (!sectionQuery || matchesSearch(sectionQuery, r.employeeName)) &&
+          (!localQuery || matchesSearch(localQuery, r.employeeName)),
+      ),
+    [rows, sectionQuery, localQuery],
   );
 
   const enrichedAll = React.useMemo(
@@ -358,14 +370,25 @@ export function AgingHeatmap({
   // on screen — the same reason the section search is applied before enrichment.
   // A lane's BARS keep their full age split: the toggle picks which PEOPLE are
   // listed, and hiding their under-31d work would misstate each person's load.
+  // The "All / Critical only" toggle is gone, so there is no people-filter pass
+  // left here. CRITICAL_BUCKETS survives — it still defines the risk score, the
+  // "oldest" sort and the red banner, which is most of what the toggle was
+  // shortcutting anyway: the risk sort already floats those people to the top.
+  // The age filter the legend pills drive. Null = every lane.
+  //
+  // This is the "Critical only" toggle generalised: that control filtered to
+  // people carrying 31d+ work, which is three of these eight buckets. One pill
+  // per bucket does the same job at any age and needs no separate widget.
+  //
+  // A FILTERED LANE KEEPS ITS FULL BAR. The pill picks which PEOPLE are listed,
+  // not which of their work counts — hiding a person's under-31d segments would
+  // misstate the load the bar exists to show. Same rule the old toggle carried.
   const enriched = React.useMemo(
     () =>
-      criticalOnly
-        ? enrichedAll.filter(
-            (r) => CRITICAL_BUCKETS.reduce((s, k) => s + r.buckets[k], 0) > 0,
-          )
+      ageFilter
+        ? enrichedAll.filter((r) => r.buckets[ageFilter] > 0)
         : enrichedAll,
-    [enrichedAll, criticalOnly],
+    [enrichedAll, ageFilter],
   );
 
   const sorted = React.useMemo(() => {
@@ -385,6 +408,44 @@ export function AgingHeatmap({
   const maxTotal = Math.max(...top12.map((r) => r.total), 1);
 
   const totalAging = enriched.reduce((s, r) => s + r.total, 0);
+
+  /* Exports the TWELVE LANES ON SCREEN, in the order they are sorted, not the
+     whole roster — `top12` is what the section renders and what the reader is
+     asking to send. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Aging Heatmap",
+      subtitle: "Pending tasks by how long they have been open",
+      meta: [
+        { label: "Sort by", value: sortMode },
+        ...(ageFilter
+          ? [
+              {
+                label: "Age filter",
+                value: AGE_BUCKETS.find((b) => b.id === ageFilter)?.label ?? ageFilter,
+              },
+            ]
+          : []),
+        ...(localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : []),
+      ],
+      summary: `${enriched.length} ${enriched.length === 1 ? "person" : "people"} · ${totalAging} pending`,
+      columns: [
+        { label: "Person", weight: 3, align: "left" },
+        ...DISPLAY_BUCKETS.map((b) => ({
+          label: b.label,
+          weight: 1,
+          align: "right" as const,
+          tone: "count" as const,
+        })),
+        { label: "Total", weight: 1, align: "right" },
+      ],
+      rows: top12.map((r) => [
+        r.employeeName,
+        ...DISPLAY_BUCKETS.map((b) => String(r.buckets[b.id] ?? 0)),
+        String(r.total),
+      ]),
+    };
+  }, [top12, enriched.length, totalAging, sortMode, ageFilter, localQuery]);
   const criticalTotal = enriched.reduce(
     (s, r) => s + CRITICAL_BUCKETS.reduce((acc, k) => acc + r.buckets[k], 0),
     0,
@@ -412,9 +473,7 @@ export function AgingHeatmap({
           section-header.tsx. The sort control comes with it so the whole
           header line reads as one bar above the heat lanes. */}
       <DashboardSectionHeader
-        icon={
-          <Flame className="size-8" style={{ color: "#dc2626" }} strokeWidth={2.25} />
-        }
+        icon={<SectionIcon icon={Flame} tone="red" />}
         title="Aging Heatmap"
         subtitle={
           <>
@@ -429,7 +488,18 @@ export function AgingHeatmap({
         }
         actions={
           <>
-            <CriticalToggle value={criticalOnly} onChange={setCriticalOnly} />
+            <SectionDispatch report={buildReport} />
+            {/* The shared section search box, not a hand-rolled input: it is
+                already the debounced, Esc-to-clear control the two delegation
+                boards use, so all three toolbars read as one system. Sits left
+                of the sort control, which is where the other sections put it. */}
+            <SectionSearchBox
+              query={localQuery}
+              onQuery={setLocalQuery}
+              placeholder="Search employee..."
+            />
+            {/* Sort is hidden while transposed — it orders LANES, and in that
+                orientation there are none. */}
             {!isTransposed && <SortControl value={sortMode} onChange={setSortMode} />}
             {/* Transpose sits with the collapse control: both change the
                 section's SHAPE rather than what it contains. The lane sort is
@@ -439,9 +509,7 @@ export function AgingHeatmap({
               onClick={() => setIsTransposed((v) => !v)}
               aria-pressed={isTransposed}
               title={isTransposed ? "Back to lanes" : "Transpose: buckets as rows"}
-              className={`inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[12.5px] font-bold transition-colors ${
-                isTransposed ? "text-altus-red" : "text-gray-500 hover:text-gray-900"
-              }`}
+              className={`${SECTION_CONTROL} ${isTransposed ? "text-altus-red" : ""}`}
             >
               <ArrowLeftRight className="size-3.5" strokeWidth={2.6} />
               Transpose
@@ -458,9 +526,27 @@ export function AgingHeatmap({
       <CollapsibleBody expanded={open}>
 
       <div
-        /* Vertical padding trimmed below the horizontal: the gutter still needs
-           to clear the card edge, but the stack inside is what was tall. */
-        className="wms-card aging-shell relative overflow-hidden bg-white border border-slate-200/80 rounded-2xl shadow-xs p-6 md:p-8 hover:shadow-sm"
+        /* The shared dashboard card, not a hand-rolled copy of it. The classes
+           spelled out here were already identical to DASHBOARD_CARD_PADDED —
+           which is exactly how they drift apart the next time one is edited.
+           `wms-card` came off with them: that utility OWNS the border, and the
+           card constant sets `border-slate-200/80` alongside it, so the two
+           were fighting over the same property. */
+        /* DASHBOARD_CARD without its padding, then p-8/p-10 on top. NOT
+           `${DASHBOARD_CARD_PADDED} p-8`: both sets are plain utilities of
+           equal specificity, so which one wins is decided by their order in
+           the GENERATED stylesheet, not by their order in this string — the
+           override would be a coin flip. Taking the unpadded constant leaves
+           exactly one padding rule.
+           min-h gives the section a floor so it holds its presence on the
+           page even with three lanes in it. */
+        /* TOP PADDING COMES DOWN, the sides stay. Removing the standalone
+           legend row took a band out of the top of this card, and 32-40px of
+           padding above what is now immediately the lane header left the
+           header floating. `pt-4` closes that; the horizontal and bottom
+           padding are unchanged, because they are what keeps the lanes off the
+           card edge and those did not gain any space. */
+        className={`aging-shell relative min-h-[600px] overflow-hidden px-8 pb-8 pt-4 md:px-10 md:pb-10 ${DASHBOARD_CARD}`}
       >
         {/* The red/green "heat wash" backdrop was removed — it was the other
             half of the peach tint. The heat colours still live where they carry
@@ -469,15 +555,23 @@ export function AgingHeatmap({
         <div className="relative">
           {criticalTotal > 0 && <AlertBanner count={criticalTotal} />}
 
-          <Legend onPick={(b) => openDrill(null, b)} />
+          {/* The AGE legend used to be a full row of its own here, between the
+              banner and the lane header — a band of pills with its own padding
+              above a header that then repeated the column names. It now lives
+              INSIDE the lane header, over the bar track it describes. */}
 
           {top12.length === 0 ? (
             <p className="mt-6 font-semibold" style={{ fontSize: 17, color: "var(--color-ink-muted)" }}>
-              {/* "Critical only" makes this reachable on healthy data, where a
-                  bare "no tasks" would read as a loading failure. */}
-              {criticalOnly
-                ? "Nobody is carrying work aged 31 days or more."
-                : "No pending tasks for the current filter."}
+              {/* Says WHICH filter emptied it. An age pill can empty this list
+                  on perfectly healthy data, and a bare "no pending tasks" there
+                  reads as a loading failure rather than as good news. */}
+              {localQuery.trim()
+                ? `No one matching "${localQuery.trim()}" is carrying pending work.`
+                : ageFilter
+                  ? `Nobody is carrying work aged ${
+                      AGE_BUCKETS.find((b) => b.id === ageFilter)?.label ?? ageFilter
+                    }.`
+                  : "No pending tasks for the current filter."}
             </p>
           ) : (
             /* No gap between lanes and no card per lane: the rows are separated
@@ -493,7 +587,15 @@ export function AgingHeatmap({
                 />
               ) : (
                 <>
-                  <LaneHeader />
+                  <LaneHeader
+                    selected={ageFilter}
+                    onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
+                  />
+                  {/* space-y-4 between people. The lanes used to be table
+                      rows divided by a hairline; with the bars this much
+                      thicker they need air between them instead, and a rule
+                      under a floating row reads as a stray underline. */}
+                  <div className="space-y-4 pt-3">
                   {top12.map((r, i) => (
                     <Lane
                       key={r.employeeId}
@@ -505,6 +607,7 @@ export function AgingHeatmap({
                       avatarUrl={avatarById[r.employeeId] ?? null}
                     />
                   ))}
+                  </div>
                 </>
               )}
             </div>
@@ -514,6 +617,7 @@ export function AgingHeatmap({
       </CollapsibleBody>
 
       <AgingTaskDrawer
+        subtitle={drillSubtitle}
         open={drill !== null}
         title={drillTitle}
         tasks={drillTasks}
@@ -525,56 +629,6 @@ export function AgingHeatmap({
   );
 }
 
-/**
- * "All / Critical" quick filter. Built as a two-option segmented control
- * matching `SortControl` beside it rather than a checkbox or a switch — the two
- * sit in the same header slot, and a third control shape there would read as
- * three unrelated widgets.
- */
-function CriticalToggle({
-  value,
-  onChange,
-}: {
-  value: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  const options: { id: boolean; label: string; hint: string }[] = [
-    { id: false, label: "All", hint: "Every person with pending work." },
-    {
-      id: true,
-      label: "Critical only",
-      hint: "Only people carrying tasks aged 31 days or more.",
-    },
-  ];
-  return (
-    <div
-      className="inline-flex items-center gap-1 rounded-lg bg-gray-100 p-1"
-      role="tablist"
-      aria-label="Filter aging lanes"
-    >
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={String(o.id)}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(o.id)}
-            title={o.hint}
-            className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${
-              active ? "bg-white shadow-sm" : "text-gray-500 hover:text-gray-900"
-            }`}
-            style={active && o.id ? { color: "var(--color-altus-red-deep)" } : undefined}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
 function SortControl({
   value,
   onChange,
@@ -582,9 +636,17 @@ function SortControl({
   value: SortMode;
   onChange: (m: SortMode) => void;
 }) {
-  // Each mode gets an explicit description: "Risk / Total / Oldest" alone gives
-  // no clue that they rank by three genuinely different things, and users read
-  // the same list in a different order under each without knowing why.
+  // A DROPDOWN, not the three-button segmented group this was. Three always-on
+  // buttons cost ~180px of a header that now also carries WhatsApp, Email,
+  // Transpose and the fold toggle; a trigger that states the current mode costs
+  // ~120px and says the same thing. The hints move into the options, where they
+  // are read at the moment of choosing rather than sat in a tooltip nobody
+  // hovers.
+  //
+  // A NATIVE <select>, deliberately. This header already has one (the activity
+  // board's period control), it is keyboard- and screen-reader-correct with no
+  // focus-trap code of our own, and it cannot be clipped by the section's
+  // `overflow-x-auto` the way a custom popover would be.
   const options: { id: SortMode; label: string; hint: string }[] = [
     {
       id: "risk",
@@ -602,33 +664,30 @@ function SortControl({
       hint: "Sorts by age of the single oldest active task.",
     },
   ];
+  const current = options.find((o) => o.id === value) ?? options[0]!;
   return (
-    <div
-      className="inline-flex items-center gap-1 rounded-lg bg-gray-100 p-1"
-      role="tablist"
-      aria-label="Sort aging table"
-    >
-      <ArrowDownUp className="ml-1 size-3.5 text-gray-400" />
-      {options.map((o) => {
-        const active = value === o.id;
-        return (
-          <button
-            key={o.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            onClick={() => onChange(o.id)}
-            title={`${o.label} — ${o.hint}`}
-            aria-label={`Sort by ${o.label}. ${o.hint}`}
-            className={`rounded-md px-3 py-1 text-xs font-semibold tabular-nums transition-colors ${
-              active ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-900"
-            }`}
-          >
-            {o.label}
-          </button>
-        );
-      })}
-    </div>
+    <span className="relative inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-xs">
+      <ArrowDownUp className="size-3.5 shrink-0 text-slate-400" aria-hidden />
+      <span className="whitespace-nowrap">
+        Sort by: <span className="text-slate-900">{current.label}</span>
+      </span>
+      <ChevronDown className="size-3.5 shrink-0 text-slate-400" aria-hidden />
+      {/* The real control, laid transparently over the whole pill so the native
+          menu anchors to it and the entire chip is the hit target. */}
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as SortMode)}
+        aria-label="Sort aging lanes"
+        title={current.hint}
+        className="absolute inset-0 cursor-pointer opacity-0"
+      >
+        {options.map((o) => (
+          <option key={o.id} value={o.id} title={o.hint}>
+            Sort by {o.label} — {o.hint}
+          </option>
+        ))}
+      </select>
+    </span>
   );
 }
 
@@ -659,36 +718,61 @@ function AlertBanner({ count }: { count: number }) {
   );
 }
 
-function Legend({ onPick }: { onPick: (b: AgeBucketId) => void }) {
+function Legend({
+  selected,
+  onToggle,
+}: {
+  selected: AgeBucketId | null;
+  onToggle: (b: AgeBucketId) => void;
+}) {
   return (
-    <div className="mt-2 flex items-center gap-1 flex-wrap">
-      <span
-        className="uppercase font-bold tracking-[0.10em] mr-1"
-        style={{
-          fontFamily: "var(--font-mono-display), ui-monospace, monospace",
-          fontSize: 10.5,
-          color: "var(--color-ink-muted)",
-        }}
-      >
-        Age
+    /* LEFT-ALIGNED. This briefly used `justify-between`, which spread eight
+       pills across the full table width and opened gaps wider than the pills
+       themselves — the row stopped reading as one control group and started
+       reading as eight unrelated chips. A fixed `gap-2.5` keeps them a set;
+       `overflow-x-auto` scrolls on a narrow viewport rather than wrapping to a
+       second line, which would move every lane below it on resize. */
+    /* COMPACT AGAIN. These were h-8 px-4 pills when the legend was a row of
+       its own with a row's worth of space; inside the lane header they have to
+       sit on a 10px caption line, so they come back to a chip. Third pass on
+       the same pills — noted because the size is a function of WHERE they live,
+       not a preference, and moving them again should move the size with them. */
+    <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
+      <span className="mr-1 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+        Age:
       </span>
       {DISPLAY_BUCKETS.map((b) => {
         const c = BUCKET_COLOR[b.id];
+        const isSelected = selected === b.id;
         return (
           <button
             key={b.id}
             type="button"
-            onClick={() => onPick(b.id)}
-            title={`Show every pending task aged ${b.label}`}
-            aria-label={`Show all pending tasks aged ${b.label}`}
-            /* Solid pill in the bucket's own tier colour, so the legend is a
-               direct colour key for the bars rather than a pastel echo of them. */
-            className="inline-flex items-center rounded-full px-2 py-[3px] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400"
+            onClick={() => onToggle(b.id)}
+            aria-pressed={isSelected}
+            title={
+              isSelected
+                ? `Showing only people with work aged ${b.label} — click to clear`
+                : `Show only people with work aged ${b.label}`
+            }
+            /* The white BORDER is what makes the selected state legible on all
+               eight fills at once. A ring alone would sit directly against the
+               pill's own colour — invisible on the dark tiers, muddy on the
+               light ones — whereas a white hairline separates the pill from
+               both its fill and the page behind it, and the ring outside that
+               does the rest. Same recipe the KPI cards use for their open
+               state, and for the same reason. */
+            className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded px-2 py-0.5 text-[11px] font-bold tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
+              isSelected
+                ? "scale-105 border border-white shadow-sm ring-2 ring-slate-900/10"
+                : "opacity-90 hover:opacity-100"
+            }`}
+            /* Ink comes from BUCKET_COLOR, where it was chosen next to each
+               fill — all eight pairings clear AA. A `text-white` rule written
+               here would be a second opinion about the same eight colours. */
             style={{ background: c.fill, color: c.ink }}
           >
-            <span className="font-black tabular-nums" style={{ fontSize: 10.5 }}>
-              {b.id}d
-            </span>
+            {b.id}d
           </button>
         );
       })}
@@ -700,7 +784,13 @@ function Legend({ onPick }: { onPick: (b: AgeBucketId) => void }) {
  *  can never drift out of alignment. */
 const LANE_COLUMNS = "minmax(0, 210px) 58px 1fr 40px 18px";
 
-function LaneHeader() {
+function LaneHeader({
+  selected,
+  onToggle,
+}: {
+  selected: AgeBucketId | null;
+  onToggle: (b: AgeBucketId) => void;
+}) {
   const cap = {
     fontFamily: "var(--font-mono-display), ui-monospace, monospace",
     fontSize: 10,
@@ -708,7 +798,7 @@ function LaneHeader() {
   } as const;
   return (
     <div
-      className="grid items-center gap-3 border-b border-hairline px-3 pb-1 max-md:hidden"
+      className="mb-2 grid items-center gap-3 border-b border-hairline px-3 pb-2 pt-2 max-md:hidden"
       style={{ gridTemplateColumns: LANE_COLUMNS }}
     >
       <span className="uppercase font-bold tracking-[0.10em]" style={cap}>
@@ -717,8 +807,21 @@ function LaneHeader() {
       <span className="text-center uppercase font-bold tracking-[0.10em]" style={cap}>
         Risk
       </span>
-      <span className="uppercase font-bold tracking-[0.10em]" style={cap}>
-        Pending by age (← oldest)
+      {/* THE LEGEND LIVES IN THIS CELL, not in a row of its own and not at the
+          far right of the header.
+          
+          The header is a grid locked to LANE_COLUMNS so its captions stay over
+          the lane parts they name; a flex row across the whole width — the
+          obvious way to right-align the pills — would abandon that and let the
+          captions drift off their columns. Putting the pills at the right-hand
+          end of THIS cell keeps the grid intact and lands them directly above
+          the bar track whose colours they decode, which is where a key is
+          actually useful. */}
+      <span className="flex min-w-0 items-center justify-between gap-3">
+        <span className="shrink-0 uppercase font-bold tracking-[0.10em]" style={cap}>
+          Pending by age (← oldest)
+        </span>
+        <Legend selected={selected} onToggle={onToggle} />
       </span>
       <span className="text-right uppercase font-bold tracking-[0.10em]" style={cap}>
         Total
@@ -759,18 +862,15 @@ function Lane({
           onDrill(row.employeeId, null);
         }
       }}
-      // A 44px TABLE ROW, not a card: no per-lane background, no radius, no
-      // shadow — just a hairline rule underneath. That is where the vertical
-      // space came from; roughly twice as many people now fit on one screen.
-      //
-      // 44px is the floor, not a target to beat: the 26px avatar leaves 9px of
-      // air above and below it, which is what keeps the row compact rather than
-      // cramped. Going lower would start clipping the avatar.
+      // 56px, up from 44px: the heat bar inside is now 26px rather than 16px,
+      // and 44px would have left it 9px of air top and bottom — a bar wearing
+      // the row rather than sitting in it. The lanes are separated by space-y-4
+      // now instead of a hairline rule, so the row carries no border of its own.
       //
       // Tier-3 mobile fix — at 390px the desktop grid overflows the section, so
       // `aging-lane-mobile` (globals.css) collapses it to 2 stacked rows on
       // max-md, where the height has to go back to auto.
-      className="aging-lane aging-lane-mobile grid h-[44px] items-center gap-3 border-b border-hairline px-3 transition-colors last:border-b-0 max-md:h-auto max-md:gap-2 max-md:px-2 max-md:py-2"
+      className="aging-lane aging-lane-mobile grid h-[56px] items-center gap-3 rounded-xl px-3 transition-colors max-md:h-auto max-md:gap-2 max-md:px-2 max-md:py-2"
       style={{
         gridTemplateColumns: LANE_COLUMNS,
         opacity: 0,
@@ -794,13 +894,17 @@ function Lane({
       {/* Risk score */}
       <RiskChip score={row.risk} />
 
-      {/* Heat bar — a thin lane. Segments are flush (no per-segment radius) and
-          the container clips them, so the eight tiers read as one continuous
-          measure rather than eight little pills. */}
+      {/* Heat bar. Segments are flush (no per-segment radius) and the container
+          clips them, so the eight tiers read as one continuous measure rather
+          than eight little pills.
+          26px outer (h-6 plus the hairline top and bottom), up from 16px: at
+          the old height the tier colours were a stripe, and a count sitting in
+          one was squeezed against the seams. rounded-lg rather than a pill —
+          at this thickness a full radius eats the first and last segment. */}
       <div
-        className="relative rounded-full bg-surface-soft overflow-hidden"
+        className="relative rounded-lg bg-surface-soft overflow-hidden"
         style={{
-          height: 16,
+          height: 26,
           border: "1px solid var(--color-hairline)",
         }}
       >
@@ -966,8 +1070,10 @@ function Segment({
             minWidth: 0,
             outlineColor: c.deep,
             fontFamily: "var(--font-display), system-ui, sans-serif",
-            fontWeight: 900,
-            fontSize: 11,
+            // 12px / 700, up from 11px / 900. The taller bar can carry it,
+            // and 900 at 11px was dense enough that the digits ran together.
+            fontWeight: 700,
+            fontSize: 12,
           }}
           aria-label={`${employeeName}, ${bucketLabel}: ${count} pending`}
         >

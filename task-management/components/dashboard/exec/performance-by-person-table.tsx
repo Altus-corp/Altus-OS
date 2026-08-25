@@ -3,22 +3,45 @@
 import * as React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import * as Tooltip from "@radix-ui/react-tooltip";
-import { Users } from "lucide-react";
+import {
+  Users,
+  ArrowLeftRight,
+  ChevronsUpDown,
+  ArrowUp,
+  ArrowDown,
+} from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { useReducedMotion } from "@/lib/motion-utils";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import {
   SectionPagination,
+  SectionSearchBox,
   usePagedRows,
   CollapsibleSection,
+  DASHBOARD_CARD_PADDED,
+  SECTION_CONTROL,
 } from "@/components/dashboard/section-chrome";
 import type { PunctualityPerson } from "@/lib/types";
+import Link from "next/link";
+import type { Route } from "next";
+import { formatDate } from "@/lib/format";
+import {
+  useLateSpreadPreview,
+  LATE_BRACKETS,
+  type LateBracketKey,
+} from "@/components/dashboard/exec/late-spread-preview";
+
+/** People per page. 8 keeps the card about as tall as the heatmap beside it. */
+const PAGE = 8;
 
 /* ────────────────────────────────────────────────────────────────────────
    PerformanceByPersonTable — V2 executive per-person delivery table.
 
    For every doer (busiest first): the Avatar character + name, their on-time
    rate as a bar + a `{late} late` count, and the late-spread broken into the
-   2–3 / 4–7 / 8–14 / 15+ day buckets. Renders as a table on desktop and
+   1–3 / 4–7 / 8–14 / 15+ day buckets. Renders as a table on desktop and
    stacks to cards on mobile.
 
    Privacy: admins see all rows; a non-admin sees ONLY their own row
@@ -41,7 +64,7 @@ function rateColor(rate: number): string {
   return RED;
 }
 
-/** WORST-FIRST: 15+ leads, 2–3 trails, and the total Late count sits after
+/** WORST-FIRST: 15+ leads, 1–3 trails, and the total Late count sits after
  *  them all. The eye lands on the most damaging bracket first instead of
  *  reading up to it.
  *
@@ -57,8 +80,112 @@ const SPREAD_COLS: {
   { key: "d15", label: "15+" },
   { key: "d8_14", label: "8–14" },
   { key: "d4_7", label: "4–7" },
-  { key: "d2_3", label: "2–3" },
+  { key: "d1_3", label: "1–3" },
 ];
+
+/**
+ * THE COLUMN SCHEMA — label, alignment, and the value each column sorts on,
+ * in one list.
+ *
+ * SPREAD_COLS above is spread INTO this rather than duplicated: the header, the
+ * desktop cells and the sort comparator all have to agree about which bracket
+ * is which, and the comment on SPREAD_COLS already records what happened last
+ * time two of those were maintained separately (numbers under the wrong
+ * heading). A second hand-written list of the same four keys would be the same
+ * bug waiting to happen, one file older.
+ */
+type SortKey = "person" | "rate" | keyof PunctualityPerson["lateSpread"] | "late";
+type SortDir = "desc" | "asc";
+type SortState = { key: SortKey; dir: SortDir } | null;
+
+const SORT_COLS: {
+  key: SortKey;
+  label: string;
+  center: boolean;
+  /** What this column orders by. Strings compare by locale, numbers by value. */
+  value: (p: PunctualityPerson) => number | string;
+}[] = [
+  { key: "person", label: "Person", center: false, value: (p) => p.employeeName.toLowerCase() },
+  { key: "rate", label: "On-time rate", center: false, value: (p) => p.rate },
+  ...SPREAD_COLS.map((c) => ({
+    key: c.key as SortKey,
+    label: c.label,
+    center: true,
+    value: (p: PunctualityPerson) => p.lateSpread[c.key],
+  })),
+  { key: "late", label: "Late", center: true, value: (p: PunctualityPerson) => p.late },
+];
+
+/**
+ * One header cell: label, sort arrow, and the three-step cycle.
+ *
+ * DESC FIRST on every column, including Person. On a count column that is
+ * plainly right — the reader is asking "who has the most" — and making the name
+ * column cycle A-Z first purely because it is text would mean two columns
+ * behaving differently under the same click. The arrow says which way it went.
+ *
+ * Every heading carries its indicator at all times — a dim ⇅ until the column
+ * is the one being sorted. That costs a little ink across seven columns and
+ * buys the only thing that matters here: someone can tell the headings are
+ * buttons without having to hover one first.
+ */
+function SortHeader({
+  col,
+  sort,
+  onSort,
+}: {
+  col: (typeof SORT_COLS)[number];
+  sort: SortState;
+  onSort: (key: SortKey) => void;
+}) {
+  const active = sort?.key === col.key;
+  const dir = active ? sort!.dir : null;
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(col.key)}
+      aria-label={
+        active
+          ? `${col.label}, sorted ${dir === "asc" ? "ascending" : "descending"}. Activate to ${
+              dir === "asc" ? "clear the sort" : "sort ascending"
+            }.`
+          : `Sort by ${col.label}, descending`
+      }
+      /* `whitespace-nowrap` and a `min-w` floor belong on the header itself,
+         not only on the track: the track sets how much room the column HAS,
+         this stops the label using it to break onto a second line if a future
+         layout ever squeezes it. Belt and braces, cheap, and the failure it
+         prevents ("8-" above "14") is one nobody reads as a bug in the CSS —
+         they read it as a broken heading. */
+      className={`group/sort inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors ${
+        col.center ? "w-full min-w-[56px] justify-center text-center" : ""
+      } ${active ? "font-bold text-slate-900" : "hover:text-slate-700"}`}
+    >
+      {col.label}
+      {/* THE SAME THREE-STATE INDICATOR STATUS BY DOER USES — dim ⇅ when
+          inactive, a solid arrow when sorted. Lucide icons, not the 8px ▲/▼
+          text glyph this had.
+
+          The glyph was the real problem, and it was not that it was small: it
+          was `opacity-0` until hover, so seven headings looked like seven
+          labels. An affordance nobody can see before they hover is an
+          affordance nobody discovers — the sorting has worked here all along
+          and read as static text. */}
+      {dir === "asc" ? (
+        <ArrowUp size={13} strokeWidth={2.6} aria-hidden />
+      ) : dir === "desc" ? (
+        <ArrowDown size={13} strokeWidth={2.6} aria-hidden />
+      ) : (
+        <ChevronsUpDown
+          size={13}
+          strokeWidth={2.4}
+          aria-hidden
+          className="text-ink-subtle opacity-45 transition-opacity group-hover/sort:opacity-100"
+        />
+      )}
+    </button>
+  );
+}
 
 export interface PerformanceByPersonTableProps {
   people: PunctualityPerson[];
@@ -74,26 +201,112 @@ export function PerformanceByPersonTable({
   resolveAvatar,
 }: PerformanceByPersonTableProps) {
   const reduce = useReducedMotion() ?? false;
+  // null = the default burden rank. Third click on a column returns here.
+  const [sort, setSort] = React.useState<SortState>(null);
+  // Orientation. A rendering choice over rows already in hand — never refetches.
+  const [isTransposed, setIsTransposed] = React.useState(false);
+  // This section's OWN search, filtering the people in this table and nothing
+  // else. Separate from the FilterBar's page-wide box on purpose: the answer to
+  // "is this person behind?" is one row, and paging to find it is the slow way.
+  const [query, setQuery] = React.useState("");
+  // Lazy, once, shared by every spread cell in the table.
+  const preview = useLateSpreadPreview();
+
+  const cycleSort = React.useCallback((key: SortKey) => {
+    setSort((cur) => {
+      if (!cur || cur.key !== key) return { key, dir: "desc" };
+      if (cur.dir === "desc") return { key, dir: "asc" };
+      return null;
+    });
+  }, []);
 
   // Privacy: admins all rows; non-admin only their own (null → none).
-  const scoped = isAdmin ? people : people.filter((p) => p.employeeId === meId);
+  const allScoped = isAdmin ? people : people.filter((p) => p.employeeId === meId);
+  // Search narrows AFTER the privacy scope, never before — a non-admin must not
+  // be able to type a colleague's name and see their row.
+  const scoped = React.useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return allScoped;
+    return allScoped.filter((p) => p.employeeName.toLowerCase().includes(q));
+  }, [allScoped, query]);
   // HEAVIEST OVERDUE BURDEN FIRST — this section is read as "who is behind",
   // so the count of late deliveries leads, not raw throughput. Ties break on the
   // worse on-time rate, then on volume, so of two people with 4 late each the
   // one who is late a larger share of the time surfaces first.
-  const rows = React.useMemo(
-    () =>
-      [...scoped].sort(
-        (a, b) => b.late - a.late || a.rate - b.rate || b.done - a.done,
-      ),
-    [scoped],
-  );
+  const rows = React.useMemo(() => {
+    const base = [...scoped].sort(
+      (a, b) => b.late - a.late || a.rate - b.rate || b.done - a.done,
+    );
+    if (!sort) return base;
+    const col = SORT_COLS.find((c) => c.key === sort.key);
+    if (!col) return base;
+    const dir = sort.dir === "desc" ? -1 : 1;
+    // Sorting the ALREADY burden-ranked array, and Array.prototype.sort is
+    // stable — so ties inside a chosen column keep the default ordering
+    // underneath instead of landing in whatever order the input happened to be.
+    return base.sort((a, b) => {
+      const av = col.value(a);
+      const bv = col.value(b);
+      const cmp =
+        typeof av === "string" && typeof bv === "string"
+          ? av.localeCompare(bv)
+          : (av as number) - (bv as number);
+      return cmp * dir;
+    });
+  }, [scoped, sort]);
 
-  // EVERY person renders. This paged 8 at a time, so on a big roster most of
-  // the team was simply not on the card — and the reason the pager existed
-  // (a "Show all" expander grew the card without bound) is solved better by a
-  // capped-height scroller: all rows present, card height fixed.
-  const visible = rows;
+  // PAGED, 8 to a page, with the pager in the section header.
+  //
+  // This had been switched to "render every row inside a 520px scroller", which
+  // left `SectionPagination` and `usePagedRows` imported and unused — and put
+  // the roster behind an inner scrollbar nested inside the page's own. The
+  // pager is the control the header slot was built for: it reads "1–8 of 14"
+  // beside the fold button, and the card is exactly as tall as one page.
+  const paged = usePagedRows(rows, PAGE);
+
+  /* `rows`, not `people`: the search and the sort the reader applied are what
+     this section is showing, and the export has to be that — not the roster it
+     started from. The whole list goes in, not just the current PAGE: a reader
+     sending "the overdue report" means the report, not sheet 2 of 4. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Overdue Tasks by Person",
+      subtitle: "On-time rate and late spread · heaviest overdue burden first",
+      meta: query.trim() ? [{ label: "Search", value: query.trim() }] : [],
+      summary: `${rows.length} ${rows.length === 1 ? "person" : "people"}`,
+      columns: [
+        { label: "Person", weight: 3, align: "left" },
+        { label: "On-time rate", weight: 1.4, align: "right" },
+        // `tone: "count"` — the age buckets read crimson when they are
+        // carrying something and quiet at zero, matching the web view's own
+        // emphasis rather than printing every figure at the same weight.
+        ...SPREAD_COLS.map((c) => ({
+          label: `${c.label} late`,
+          weight: 1,
+          align: "right" as const,
+          tone: "count" as const,
+        })),
+        { label: "Late", weight: 1, align: "right", tone: "count" as const },
+      ],
+      rows: rows.map((p) => [
+        p.employeeName,
+        p.done > 0 ? `${Math.round((p.onTime / p.done) * 100)}%` : "—",
+        ...SPREAD_COLS.map((c) => String(p.lateSpread[c.key])),
+        String(p.late),
+      ]),
+    };
+  }, [rows, query]);
+  const visible = paged.visible;
+
+  // Re-sorting reshuffles who is on which page, so staying on page 3 would show
+  // an arbitrary slice of the new order. usePagedRows only CLAMPS (for a list
+  // that shrank); it has no reason to reset, so the reset belongs here.
+  const setPage = paged.setPage;
+  React.useEffect(() => {
+    setPage(1);
+    // `query` joins `sort` here: typing shrinks the list, and a reader left on
+    // page 3 of the old list would be looking at an empty page of the new one.
+  }, [sort, query, setPage]);
 
   // Header ABOVE the card — see components/dashboard/section-header.tsx. The
   // pager rides along in the actions slot because its page state lives here,
@@ -101,44 +314,68 @@ export function PerformanceByPersonTable({
   return (
     <CollapsibleSection
       label="Overdue tasks by person"
-      icon={
-        <span
-          className="inline-flex size-9 items-center justify-center rounded-full"
-          style={{
-            background: "color-mix(in srgb, var(--color-altus-red) 12%, transparent)",
-            color: "var(--color-altus-red)",
-          }}
-        >
-          <Users size={18} strokeWidth={2.4} />
-        </span>
-      }
+      icon={<SectionIcon icon={Users} tone="red" />}
       title="Overdue Tasks by Person"
       subtitle="On-time rate & late spread · heaviest overdue burden first"
+      /* TOOLBAR ORDER: search · transpose · pager · collapse.
+      
+         Narrow the set, then change its shape, then move through it, then put
+         it away — each control acting on the result of the one before it.
+         CollapsibleSection always appends the collapse toggle after whatever a
+         section passes here, so the minimize button stays rightmost on every
+         section of the dashboard without this needing to say so.
+      
+         Pagination now precedes Transpose (it followed it a moment ago): the
+         pager moves you THROUGH the list, transpose changes the list's shape,
+         and shape-changing controls group with the fold toggle at the end.
+
+         BOTH COUNT READOUTS ARE GONE: the pager's "1–8 of 14" (showTotal) and
+         the "14 people" line that stood in for it on a single page. With a
+         search box in the same row the range is the least interesting number
+         there — what a reader wants is the name they typed. */
       actions={
-        <span className="text-[12px] font-semibold text-ink-subtle">
-          {rows.length} {rows.length === 1 ? "person" : "people"}
-        </span>
+        <>
+          {/* `rows`, not `people` — the dispatch list is what this section is
+              currently SHOWING, so "select all" means the filtered set the
+              reader is looking at rather than the whole roster. */}
+          <SectionDispatch report={buildReport} />
+          <SectionSearchBox
+            query={query}
+            onQuery={setQuery}
+            placeholder="Search person..."
+          />
+          <SectionPagination
+            page={paged.page}
+            pageCount={paged.pageCount}
+            onPage={paged.setPage}
+            label="Overdue tasks by person"
+          />
+          {rows.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsTransposed((v) => !v)}
+              aria-pressed={isTransposed}
+              title={isTransposed ? "Back to people as rows" : "Transpose: metrics as rows"}
+              className={`${SECTION_CONTROL} ${isTransposed ? "text-altus-red" : ""}`}
+            >
+              <ArrowLeftRight className="size-3.5" strokeWidth={2.6} aria-hidden />
+              Transpose
+            </button>
+          )}
+        </>
       }
     >
+    {/* THE SHARED CARD. This was the dashboard's one remaining bespoke shell:
+        a 155deg gradient ground, a red-tinted 54px drop shadow, an 8px backdrop
+        blur and two aurora spans, on `rounded-section p-7`. Stacked between the
+        flat white cards above and below it, it read as a different surface
+        rather than a peer — which is the whole reason the section stack looked
+        uneven. The aurora spans and the two --kpi-tone vars that fed them go
+        with it; nothing else referenced them. */}
     <section
-      className="wg-rise relative overflow-hidden rounded-section p-7 max-md:p-5"
+      className={`wg-rise relative overflow-hidden ${DASHBOARD_CARD_PADDED}`}
       aria-label="Overdue tasks by person"
-      style={{
-        background:
-          "linear-gradient(155deg, color-mix(in srgb, #ffffff 86%, transparent) 0%, color-mix(in srgb, var(--color-surface-card) 92%, transparent) 100%)",
-        border: "1px solid var(--color-hairline-strong)",
-        boxShadow:
-          "0 1px 2px rgba(15,23,42,0.05), 0 22px 54px -30px rgba(225,6,0,0.18), inset 0 1px 0 rgba(255,255,255,0.6)",
-        backdropFilter: "blur(8px)",
-        WebkitBackdropFilter: "blur(8px)",
-        ["--kpi-tone" as string]: "color-mix(in srgb, var(--color-green) 60%, transparent)",
-        ["--kpi-tone-deep" as string]:
-          "color-mix(in srgb, var(--color-altus-red) 45%, transparent)",
-      }}
     >
-      <span aria-hidden className="kpi-aurora-primary" />
-      <span aria-hidden className="kpi-aurora-secondary" />
-
       <div className="relative">
         {rows.length === 0 ? (
           <p className="text-[13.5px] font-semibold text-ink-subtle">
@@ -146,27 +383,35 @@ export function PerformanceByPersonTable({
           </p>
         ) : (
           <>
+            {/* ── Transposed: metrics down, people across ── */}
+            {isTransposed && (
+              <TransposedPerformance
+                people={visible}
+                resolveAvatar={resolveAvatar}
+              />
+            )}
+
             {/* ── Desktop table ── */}
-            <div className="max-md:hidden">
+            <div className={isTransposed ? "hidden" : "max-md:hidden"}>
               <div
                 className="grid items-center gap-3 px-3 pb-2.5 text-[12px] font-black uppercase tracking-[0.08em] text-ink-subtle"
                 style={{ gridTemplateColumns: COLS }}
               >
-                <span>Person</span>
-                <span>On-time rate</span>
-                {SPREAD_COLS.map((c) => (
-                  <span key={c.key} className="text-center">
-                    {c.label}
-                  </span>
+                {SORT_COLS.map((c) => (
+                  <SortHeader key={c.key} col={c} sort={sort} onSort={cycleSort} />
                 ))}
-                <span className="text-center">Late</span>
               </div>
               {/* 520px, not unbounded: the whole roster is reachable by
                   scrolling without the card growing down the page. */}
-              <ul className="flex max-h-[520px] flex-col gap-1.5 overflow-y-auto">
+              {/* space-y-4 rhythm, matching the other card interiors. No
+                  max-height and no inner scroller: the page size bounds the
+                  card now, so the rows scroll with the page like everything
+                  else instead of trapping a second scrollbar inside a card. */}
+              <ul className="flex flex-col gap-4">
                 <AnimatePresence initial={false}>
                   {visible.map((p, i) => (
                     <PersonTableRow
+                      preview={preview}
                       key={p.employeeId}
                       person={p}
                       avatarUrl={resolveAvatar(p.employeeId)}
@@ -179,7 +424,7 @@ export function PerformanceByPersonTable({
             </div>
 
             {/* ── Mobile cards ── */}
-            <ul className="flex max-h-[520px] flex-col gap-2.5 overflow-y-auto md:hidden">
+            <ul className={`flex flex-col gap-4 ${isTransposed ? "hidden" : "md:hidden"}`}>
               <AnimatePresence initial={false}>
                 {visible.map((p, i) => (
                   <PersonCard
@@ -201,12 +446,134 @@ export function PerformanceByPersonTable({
   );
 }
 
-// Person · rate · [15+ · 8–14 · 4–7 · 2–3] · Late.
+/**
+ * TRANSPOSED — metrics down the side, people across the top.
+ *
+ * Reads the SAME people the standard view is showing (the current page), so
+ * the pager still governs how many columns appear and the two orientations can
+ * never disagree about a number.
+ *
+ * The metric column is frozen with `sticky left-0`: with a column per person
+ * the grid scrolls sideways, and a row label that scrolls out of view leaves a
+ * line of bare numbers meaning nothing. `kanban-scroll` is the project's
+ * existing thin-scrollbar class (globals.css) — reused rather than inventing a
+ * second one. The scroll box sits INSIDE the card's padding with its own
+ * radius, so a sideways scroll never runs under the card's border.
+ */
+function TransposedPerformance({
+  people,
+  resolveAvatar,
+}: {
+  people: PunctualityPerson[];
+  resolveAvatar: (employeeId: string) => string | null;
+}) {
+  const metrics: {
+    key: string;
+    label: string;
+    render: (p: PunctualityPerson) => React.ReactNode;
+  }[] = [
+    {
+      key: "rate",
+      label: "On-Time Rate",
+      render: (p) => (
+        <span
+          className="text-[15px] font-black tabular-nums"
+          style={{ color: rateColor(p.rate) }}
+        >
+          {p.rate}%
+        </span>
+      ),
+    },
+    ...SPREAD_COLS.map((c) => ({
+      key: c.key,
+      label: `${c.label} Days`,
+      render: (p: PunctualityPerson) => <SpreadCell value={p.lateSpread[c.key]} />,
+    })),
+    {
+      key: "late",
+      label: "Total Late",
+      render: (p: PunctualityPerson) => (
+        <span
+          className="text-[15px] font-black tabular-nums"
+          style={{ color: p.late > 0 ? RED : "var(--color-ink-subtle)" }}
+        >
+          {p.late}
+        </span>
+      ),
+    },
+  ];
+
+  const stickyCell =
+    "sticky left-0 z-10 bg-white px-3 py-2.5 text-left text-[12.5px] font-bold text-ink-strong";
+
+  return (
+    <div className="kanban-scroll overflow-x-auto rounded-xl border border-slate-200">
+      <table className="min-w-full border-collapse">
+        <thead>
+          <tr className="border-b border-hairline">
+            <th
+              className={`${stickyCell} z-20 text-[11px] uppercase tracking-[0.08em] text-ink-subtle`}
+              style={{ background: "#f9fafb" }}
+            >
+              Metric
+            </th>
+            {people.map((p) => (
+              <th key={p.employeeId} className="px-3 py-2.5" style={{ background: "#f9fafb" }}>
+                <span className="inline-flex flex-col items-center gap-1">
+                  <Avatar
+                    name={p.employeeName}
+                    avatarUrl={resolveAvatar(p.employeeId)}
+                    size={26}
+                  />
+                  <span
+                    className="max-w-[14ch] truncate text-[11.5px] font-bold text-ink-strong"
+                    title={p.employeeName}
+                  >
+                    {p.employeeName}
+                  </span>
+                </span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {metrics.map((m) => (
+            <tr key={m.key} className="border-b border-hairline last:border-b-0">
+              <td className={stickyCell}>{m.label}</td>
+              {people.map((p) => (
+                <td key={p.employeeId} className="px-3 py-2.5 text-center">
+                  {m.render(p)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Person · rate · [15+ · 8–14 · 4–7 · 1–3] · Late.
 // The four bracket tracks are now equal (they hold the same kind of number and
 // sit under equal-weight headings); Late keeps the wider track since it's the
 // sum and runs to more digits. The old string front-loaded 56px for Late back
 // when it came third.
-const COLS = "minmax(0,1.6fr) minmax(120px,2fr) 50px 50px 50px 50px 56px";
+/**
+ * THE ONE COLUMN TRACK, read by the header row and every person row — so the
+ * two cannot drift out of alignment.
+ *
+ * The five bracket columns were fixed 50px (56px for Late), which is what made
+ * "8–14" wrap: the label plus a 13px sort icon and its gap does not fit 50px,
+ * so the header broke to "8-" over "14" while the number below sat on one line.
+ *
+ * Now the 12-column ratio the brief asks for, expressed as grid fr units —
+ * 3 for the person, 4 for the rate bar, and 5 shared equally by the five
+ * bracket columns (1fr each). `minmax(64px, …)` is the guardrail: the floor is
+ * wide enough for the longest label plus its icon at any container width, so
+ * the fr share can shrink without the text ever breaking again.
+ */
+const COLS =
+  "minmax(0,3fr) minmax(120px,4fr) repeat(5, minmax(64px,1fr))";
 
 function RateBar({
   rate,
@@ -259,12 +626,11 @@ function OnTimeRateTooltip({
   const pct = (n: number) =>
     person.done > 0 ? `${Math.round((n / person.done) * 100)}%` : "—";
 
-  // The four brackets sum to ≤ `late`: lateSpread starts at 2 days, so tasks
-  // that slipped by a single day land in no bracket. Surfacing the residual
-  // keeps the breakdown adding up to the Late total instead of quietly
-  // losing rows.
-  const bracketed = spread.d2_3 + spread.d4_7 + spread.d8_14 + spread.d15;
-  const oneDay = Math.max(0, person.late - bracketed);
+  // NO RESIDUAL ROW any more. The brackets started at two days, so a task one
+  // day late fell through all four and the tooltip had to add a "1 day" line to
+  // stop the breakdown summing to less than the Late total above it. The first
+  // bracket is 1–3 now, so the four partition every late task and the residual
+  // is structurally zero.
   return (
     <Tooltip.Provider delayDuration={220}>
       <Tooltip.Root>
@@ -326,15 +692,6 @@ function OnTimeRateTooltip({
                       <span className="tabular-nums font-black text-ink-strong">{spread[c.key]}</span>
                     </div>
                   ))}
-                  {/* The residual — late, but by less than the smallest
-                      bracket. Without it these rows silently sum to less than
-                      the Late total above. */}
-                  {oneDay > 0 && (
-                    <div className={row}>
-                      <span>1 day</span>
-                      <span className="tabular-nums font-black text-ink-strong">{oneDay}</span>
-                    </div>
-                  )}
                 </div>
               </div>
             )}
@@ -347,19 +704,126 @@ function OnTimeRateTooltip({
 }
 
 /** A late-spread bucket cell — emphasised in red only when non-zero. */
-function SpreadCell({ value, className }: { value: number; className?: string }) {
+/**
+ * One spread count.
+ *
+ * ZERO IS NOT A BUTTON. A cell at 0 keeps dim grey text and the default
+ * cursor, and carries no hover card and no click target — most of this grid is
+ * zeroes, and forty inert hover targets that open an empty popover is worse
+ * than no affordance at all. Non-zero cells get the pointer, the red wash and
+ * a slight scale, so what is clickable is the same thing that is interesting.
+ */
+function SpreadCell({
+  value,
+  className,
+  employeeName,
+  employeeId,
+  bracket,
+  preview,
+}: {
+  value: number;
+  className?: string;
+  /** Omitted by the transposed view, which renders the same counts in a
+   *  different orientation and has no popover — the cell then stays inert. */
+  employeeName?: string;
+  employeeId?: string;
+  bracket?: LateBracketKey;
+  preview?: ReturnType<typeof useLateSpreadPreview>;
+}) {
   const hot = value > 0;
+  const interactive = hot && employeeName != null && bracket != null && preview != null;
+
+  const numberStyle: React.CSSProperties = {
+    fontFamily: "var(--font-display), system-ui, sans-serif",
+    fontSize: 16,
+  };
+
+  if (!interactive) {
+    return (
+      <span
+        className={`cursor-default tabular-nums font-black ${
+          hot ? "" : "text-slate-300"
+        } ${className ?? ""}`}
+        style={{ ...numberStyle, color: hot ? RED : undefined }}
+      >
+        {value}
+      </span>
+    );
+  }
+
+  const rows = preview.tasksFor(employeeName, bracket);
+  const shown = rows.slice(0, 3);
+
   return (
-    <span
-      className={`tabular-nums font-black ${className ?? ""}`}
-      style={{
-        fontFamily: "var(--font-display), system-ui, sans-serif",
-        fontSize: 16,
-        color: hot ? RED : "color-mix(in srgb, var(--color-ink-subtle) 60%, transparent)",
-      }}
-    >
-      {value}
-    </span>
+    /* ITS OWN PROVIDER. The only Tooltip.Provider in this file lives inside
+       OnTimeRateTooltip, which wraps the rate column — not this one. A
+       Tooltip.Root with no Provider ancestor throws at render, and it would
+       throw only on the rows that have a non-zero spread, so a table of
+       healthy people would look fine and a table with late work would not
+       render at all. Nesting providers is supported and costs nothing. */
+    <Tooltip.Provider delayDuration={120}>
+      <Tooltip.Root>
+      <Tooltip.Trigger asChild>
+        <Link
+          href={`/tasks?emp=${encodeURIComponent(employeeId ?? "")}` as Route}
+          onMouseEnter={preview.load}
+          onFocus={preview.load}
+          title={`${employeeName} — ${LATE_BRACKETS[bracket].label}`}
+          className={`inline-flex cursor-pointer items-center justify-center rounded-md px-1.5 tabular-nums font-black text-red-600 transition-all hover:scale-105 hover:bg-red-100/60 ${
+            className ?? ""
+          }`}
+          style={numberStyle}
+        >
+          {value}
+        </Link>
+      </Tooltip.Trigger>
+      <Tooltip.Portal>
+        <Tooltip.Content
+          side="top"
+          sideOffset={6}
+          className="z-50 w-[300px] rounded-xl border border-slate-200 bg-white p-3 shadow-lg"
+        >
+          <p className="text-[12.5px] font-bold text-slate-900">
+            {employeeName} · {LATE_BRACKETS[bracket].label}
+            <span className="ml-1 font-semibold text-slate-500">
+              ({value} {value === 1 ? "task" : "tasks"})
+            </span>
+          </p>
+
+          <div className="mt-2 max-h-[132px] overflow-y-auto">
+            {preview.status === "loading" && (
+              <p className="text-[12px] font-semibold text-slate-500">Loading…</p>
+            )}
+            {preview.status === "error" && (
+              <p className="text-[12px] font-semibold text-slate-500">
+                Couldn&apos;t load the preview.
+              </p>
+            )}
+            {preview.status === "ok" && shown.length === 0 && (
+              <p className="text-[12px] font-semibold text-slate-500">
+                No preview available for these rows.
+              </p>
+            )}
+            {shown.map((t) => (
+              <div key={t.id} className="border-t border-slate-100 py-1.5 first:border-t-0">
+                <p className="line-clamp-2 text-[12px] font-semibold leading-snug text-slate-800">
+                  {t.description?.trim() || t.subject?.trim() || t.title}
+                </p>
+                <p className="mt-0.5 text-[11px] font-semibold tabular-nums text-slate-500">
+                  {t.daysLate}d late · due {formatDate(t.dueAt)}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-2 border-t border-slate-100 pt-2 text-[11px] font-semibold text-slate-500">
+            💡 Click to open {employeeName}&apos;s tasks.
+          </p>
+          <Tooltip.Arrow className="fill-white" />
+        </Tooltip.Content>
+      </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   );
 }
 
@@ -368,11 +832,16 @@ function PersonTableRow({
   avatarUrl,
   index,
   reduce,
+  preview,
 }: {
   person: PunctualityPerson;
   avatarUrl: string | null;
   index: number;
   reduce: boolean;
+  /** The table's ONE shared preview fetch, threaded down rather than started
+   *  per row — see late-spread-preview.ts for why forty of them would be
+   *  forty round trips for one pass of the mouse. */
+  preview: ReturnType<typeof useLateSpreadPreview>;
 }) {
   const { lateSpread } = person;
   return (
@@ -420,16 +889,26 @@ function PersonTableRow({
 
       {/* Late spread — mapped from SPREAD_COLS (not hardcoded) so each number
           always sits under its own heading, whatever order that array is in. */}
+      {/* `min-w-[56px]` mirrors the header cell above, so a number and its
+          heading claim the same width and stay on the same centre line — the
+          header carries a sort icon the cell does not, and without the matching
+          floor the two centre against different widths. */}
       {SPREAD_COLS.map((c) => (
-        <span key={c.key} className="text-center">
-          <SpreadCell value={lateSpread[c.key]} />
+        <span key={c.key} className="min-w-[56px] text-center">
+          <SpreadCell
+            value={lateSpread[c.key]}
+            employeeName={person.employeeName}
+            employeeId={person.employeeId}
+            bracket={c.key as LateBracketKey}
+            preview={preview}
+          />
         </span>
       ))}
 
       {/* Total late — last, after the brackets that make it up. Centred to
           match the columns it follows. */}
       <span
-        className="text-center text-[15.5px] font-black tabular-nums"
+        className="min-w-[56px] text-center text-[15.5px] font-black tabular-nums"
         style={{ color: person.late > 0 ? RED : "var(--color-ink-subtle)" }}
       >
         {person.late}

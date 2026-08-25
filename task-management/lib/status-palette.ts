@@ -13,19 +13,60 @@
  * So: no surface defines a status colour any more. They read from here.
  */
 
-/** Every status colour the dashboard paints, by semantic key. */
+/** Every status colour the dashboard paints, by semantic key.
+ *
+ *  THE SIX TASK-SUMMARY KEYS ARE PASTELS. They used to be fully saturated
+ *  (slate-800, emerald-600, rose-900, red-600) and every consumer assumed white
+ *  type would sit on them. Pastels invert that for four of the six, so the ink
+ *  is no longer a constant — see STATUS_INK below, and never hardcode
+ *  `text-white` against one of these fills again.
+ *
+ *  The remaining keys are untouched saturated values. Nothing renders them
+ *  today (the KPI strip is this file's only consumer); if the Status
+ *  Distribution tiles return, they need their own pass through this list rather
+ *  than inheriting a half-pastel palette. */
 export const STATUS_COLORS = {
-  /** Neutral baseline for totals and unclassified aggregates. */
-  total: "#1e293b", // slate-800
-  done: "#059669", // emerald-600
-  pending: "#2563eb", // blue-600
+  /** Neutral baseline for totals and unclassified aggregates. Lavender. */
+  total: "#CFC6D9",
+  /** Fresh pastel mint. Was a light vanilla cream (#F2E0D4) — a warm neutral
+   *  that sat between Not Approved's peach and Pending's terracotta and read as
+   *  a third shade of the same warm family rather than as the one card on the
+   *  strip reporting good news. Mint gives DONE the only cool hue in the set.
+   *  Still `dark` ink: it is a pastel. */
+  done: "#ACDBC9",
+  /** Coral / rose red. The one fill on the strip that is SATURATED rather than
+   *  pastel — Pending is the largest bucket and the one being worked, so it
+   *  carries the loudest colour.
+   *
+   *  CONTRAST WARNING, recorded here because the hex and the ink are chosen
+   *  together: white type on this fill measures 2.72:1. That is below AA (4.5)
+   *  and below even the 3:1 large-text floor, so the 32px number does not clear
+   *  it either. `pending` is set to `light` ink in STATUS_INK on the brief's
+   *  instruction; if it should read cleanly instead, either flip that entry to
+   *  "dark" (slate-900 on this exact coral is 5.39:1) or darken the fill to
+   *  #C2352F, which carries white at 5.46:1. */
+  pending: "#F27877",
   /** One step off Pending: they sit adjacent in the distribution grid, and two
    *  identical fills there read as a rendering fault, not a shared family. */
   initiated: "#1d4ed8", // blue-700
-  needInfo: "#881337", // rose-900 — dark crimson
-  notApproved: "#dc2626", // red-600 — bright red
+  /** Dusty rose / warm terracotta — the tone Pending used to carry, freed when
+   *  Pending took the coral. Well clear of `notStarted` now, so the collision
+   *  these two keys used to have (an identical #71788B on both) is gone for a
+   *  reason stronger than a nudge: they are no longer in the same family. */
+  needInfo: "#D9ABA0",
+  /** Steel blue. The only cool mid-tone on the strip, which is what separates
+   *  sent-back work from the two warm fills either side of it. White type at
+   *  4.51:1 — over AA, but only just, so do not lighten this hex without
+   *  re-running the check. */
+  notApproved: "#487BA6",
   onHold: "#d97706", // amber-600
-  notStarted: "#334155", // slate-700
+  /** Muted slate blue / charcoal.
+   *
+   *  CONTRAST WARNING, as for `pending`: white type here is 4.41:1, just under
+   *  the 4.5 AA floor. Kept at this hex on the brief's instruction after being
+   *  raised once. #6B7280 (4.83:1) or #64748B (4.76:1) clear it while staying
+   *  in the same slate family. */
+  notStarted: "#71788B",
   /** "Not Read". A step off notStarted for the same adjacency reason. */
   notRead: "#475569", // slate-600
   archived: "#64748b", // slate-500
@@ -36,6 +77,37 @@ export const STATUS_COLORS = {
 } as const;
 
 export type StatusColorKey = keyof typeof STATUS_COLORS;
+
+/**
+ * Which ink a fill carries — the half of the palette that used to be a global
+ * constant.
+ *
+ * `"dark"` = slate-900 type on a light pastel; `"light"` = white type on a
+ * mid/dark fill. This is a PROPERTY OF THE FILL, so it lives beside the hex:
+ * change a colour above and its ink follows, instead of the two being edited in
+ * different files a week apart.
+ */
+export type StatusInk = "dark" | "light";
+
+export const STATUS_INK: Record<StatusColorKey, StatusInk> = {
+  total: "dark",
+  done: "dark",
+  // Saturated coral -> white. See the contrast note beside the hex above: this
+  // pairing measures 2.72:1 and is set on instruction, not on measurement.
+  pending: "light",
+  initiated: "light",
+  // Dusty rose is a pastel -> slate-900.
+  needInfo: "dark",
+  // Steel blue -> white, at 4.51:1.
+  notApproved: "light",
+  onHold: "light",
+  notStarted: "light",
+  notRead: "light",
+  archived: "light",
+  approved: "light",
+  followUp: "light",
+  retired: "light",
+};
 
 /** Multiply a #rrggbb toward black. `amount` is a 0..1 fraction. */
 function darken(hex: string, amount: number): string {
@@ -69,32 +141,65 @@ export function statusGradient(base: string): string {
 }
 
 /** Inline style for a solid status card — gradient fill plus the hairline. */
-export function statusCardStyle(base: string): {
-  background: string;
-  border: string;
-} {
+export function statusCardStyle(
+  base: string,
+  ink: StatusInk = "light",
+): { background: string; border: string } {
   return {
     background: statusGradient(base),
-    // A low-opacity WHITE border, not a darker shade of the fill: these cards
-    // sit on a near-white page, where a dark edge reads as a shadow and makes
-    // the card look stuck to the background. The white hairline lifts it.
-    border: "1px solid rgba(255,255,255,0.10)",
+    // THE HAIRLINE FOLLOWS THE INK. On a dark fill a low-opacity white edge
+    // lifts the card off the near-white page, where a dark edge would read as a
+    // shadow gluing it down. On a PASTEL fill that same white edge is invisible
+    // and the card melts into the page, so a light fill takes a faint slate
+    // edge instead — the only thing giving it an outline.
+    border:
+      ink === "dark"
+        ? "1px solid rgba(15,23,42,0.10)"
+        : "1px solid rgba(255,255,255,0.10)",
   };
 }
 
 /**
- * The action badge that rides on top of a solid card (the KPI strip's
- * View/Hide pill). Translucent white rather than a solid colour: ONE recipe
- * that keeps its contrast on every fill from slate-800 to emerald-600, with no
+ * The action badge that rides on top of a solid card (the KPI strip's View/Hide
+ * pill), plus the type colours that go with each ink.
+ *
+ * Translucent BLACK on the pastels rather than a solid colour: one recipe per
+ * ink family that holds its contrast across every fill in that family, with no
  * per-status tuning and nothing to re-check when a colour changes.
+ *
+ * NO `dark:` VARIANT on the badge. These cards are painted a fixed hex that
+ * does not follow the OS theme, so `dark:bg-white/10` would swap the pill to
+ * near-white ON A PASTEL — invisible — the moment someone's system flipped to
+ * dark. (This app has no dark theme at all; see the note on DASHBOARD_CARD in
+ * components/dashboard/section-chrome.tsx.)
  */
-export const STATUS_CARD_BADGE =
-  "bg-white/15 hover:bg-white/25 text-white backdrop-blur-xs transition-colors";
+export const STATUS_CARD_INK: Record<
+  StatusInk,
+  { text: string; subtext: string; badge: string; badgeActive: string; ring: string }
+> = {
+  dark: {
+    text: "text-slate-900",
+    subtext: "text-slate-900",
+    badge: "bg-black/10 hover:bg-black/20 text-slate-900 backdrop-blur-xs transition-colors",
+    badgeActive:
+      "bg-black/20 hover:bg-black/30 text-slate-900 backdrop-blur-xs transition-colors",
+    ring: "ring-slate-900/30",
+  },
+  light: {
+    text: "text-white",
+    subtext: "text-white",
+    // TRANSLUCENT WHITE on the saturated fills, not black. A black scrim on
+    // coral or steel blue just reads as a dirty patch — it darkens a colour
+    // that is already mid-toned, so the pill looks like a printing fault rather
+    // than a control. White lifts it the way glass would, and it is the same
+    // direction the type on these cards already goes.
+    badge: "bg-white/20 hover:bg-white/30 text-white backdrop-blur-xs transition-colors",
+    badgeActive: "bg-white/35 hover:bg-white/45 text-white backdrop-blur-xs transition-colors",
+    ring: "ring-white/70",
+  },
+};
 
-/** Same badge, in its active/open state — opacity rises, hue never changes. */
-export const STATUS_CARD_BADGE_ACTIVE =
-  "bg-white/30 hover:bg-white/40 text-white backdrop-blur-xs transition-colors";
-
-/** Type colours for anything sitting on a solid status card. */
-export const STATUS_CARD_TEXT = "text-white";
-export const STATUS_CARD_SUBTEXT = "text-white/80";
+/** The ink bundle for a palette key — fill and type resolved together. */
+export function statusCardInk(key: StatusColorKey) {
+  return STATUS_CARD_INK[STATUS_INK[key]];
+}

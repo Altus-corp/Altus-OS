@@ -49,12 +49,7 @@ import {
   type TaskPriority,
   type StatusColorToken,
 } from "@/db/enums";
-import {
-  ARCHIVE_COL,
-  MANAGER_APPROVED_COL,
-  ADMIN_APPROVED_COL,
-  type ColId,
-} from "@/lib/kanban-columns";
+import { ARCHIVE_COL, type ColId } from "@/lib/kanban-columns";
 import { NoResults } from "./task-table";
 import {
   useSectionSearch,
@@ -93,15 +88,9 @@ interface Props {
   columnOrder: ColId[];
 }
 
-/** Columns whose entry is an approval decision rather than a status change.
- *  Both approved stages are synthetic column ids, so this checks strings. */
+/** Columns whose entry is an approval decision rather than a status change. */
 function isApprovalTarget(col: string): boolean {
-  return (
-    col === "not_approved" ||
-    col === "approved" ||
-    col === MANAGER_APPROVED_COL ||
-    col === ADMIN_APPROVED_COL
-  );
+  return col === "not_approved" || col === "approved";
 }
 
 // Cards rendered per column before "Show more"; each tap reveals 10 more.
@@ -233,12 +222,20 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
     if (Object.keys(saved).length > 0) setOrder(saved);
   }, []);
 
-  // ── Canvas-style panning (Figma/Linear feel) ──────────────────────────────
-  // The board scrolls horizontally from ANYWHERE (wheel), and holding Space
-  // turns the pointer into a grab-hand that drags the board like a canvas.
+  // ── Canvas-style panning (Figma/Linear feel) ───────────────────────
+  // The board scrolls horizontally from ANYWHERE (wheel), dragging its bare
+  // surface pans it like a canvas, and holding Space turns the pointer into a
+  // grab-hand even over the cards.
   const boardRef = React.useRef<HTMLDivElement | null>(null);
   const spaceHeld = React.useRef(false);
   const panState = React.useRef<{ startX: number; startY: number; left: number; top: number } | null>(null);
+  const dragPan = React.useRef<{ startX: number; left: number } | null>(null);
+  // Read inside the (mount-only) listeners below - arrow keys must stay out of
+  // dnd-kit's way while a card/column drag is in flight.
+  const draggingRef = React.useRef(false);
+  React.useEffect(() => {
+    draggingRef.current = !!active;
+  }, [active]);
 
   React.useEffect(() => {
     const el = boardRef.current;
@@ -251,43 +248,85 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
         (n.tagName === "INPUT" || n.tagName === "TEXTAREA" || n.tagName === "SELECT" || n.isContentEditable)
       );
     };
+    // Anything the pointer can act on itself - a drag-pan must never start here,
+    // or it would fight dnd-kit's card/column drag and swallow clicks.
+    const isInteractive = (t: EventTarget | null) => {
+      const n = t instanceof HTMLElement ? t : null;
+      return (
+        !!n &&
+        (isTypingTarget(n) ||
+          !!n.closest("[data-kanban-card], button, a, input, textarea, select, [role='dialog']"))
+      );
+    };
+    const canPan = () => el.scrollWidth > el.clientWidth + 1;
+    // Can this column card-list still absorb the wheel IN THIS DIRECTION?
+    const absorbsVertical = (n: HTMLElement, delta: number) => {
+      const max = n.scrollHeight - n.clientHeight;
+      if (max <= 1) return false;
+      return delta > 0 ? n.scrollTop < max - 1 : n.scrollTop > 1;
+    };
 
-    // Wheel anywhere over the board scrolls it horizontally — unless the
-    // pointer is over a column card-list that can still consume the vertical
-    // scroll itself (then we don't hijack its per-column scrolling).
+    // Wheel anywhere over the board maps vertical delta -> horizontal scroll,
+    // both ways: positive delta walks the columns right, negative walks them
+    // left. 2.5x so one notch of a mouse wheel covers real ground.
+    const WHEEL_SPEED = 2.5;
     const onWheel = (e: WheelEvent) => {
-      if (el.scrollWidth <= el.clientWidth) return;
+      if (!canPan()) return;
       // A REAL two-finger horizontal swipe: hand it straight to the browser.
       // This used to run `scrollLeft += deltaX` + preventDefault, which replaced
-      // the platform's inertial scroll with one discrete jump per wheel tick —
+      // the platform's inertial scroll with one discrete jump per wheel tick -
       // no momentum, no rubber-band, and it fought the container's own smooth
       // scrolling. Returning without preventDefault lets the native scroller
       // consume deltaX on `overflow-x: auto`, which is what makes trackpad
       // panning feel right.
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
-      // Shift+wheel is the MOUSE convention for horizontal, and a plain mouse
-      // only ever reports deltaY — so these still need translating by hand.
-      if (e.shiftKey) {
-        el.scrollLeft += e.deltaY;
-        e.preventDefault();
-        return;
+      // deltaMode 1 = lines (Firefox mouse wheels), so normalise to pixels
+      // before the multiplier or a Firefox tick would crawl.
+      const delta = e.deltaY * (e.deltaMode === 1 ? 16 : 1) * WHEEL_SPEED;
+      if (!delta) return;
+      // Shift+wheel is the MOUSE convention for horizontal - always ours.
+      if (!e.shiftKey) {
+        // Over a column card-list that can still scroll THE WAY THE WHEEL IS
+        // GOING: leave it alone, that's normal vertical card scrolling. The
+        // direction check matters - a column pinned at its top used to swallow
+        // every upward tick, which is what made right-to-left (scroll-up)
+        // panning feel dead over a tall column.
+        const colList = (e.target instanceof HTMLElement ? e.target : null)?.closest<HTMLElement>(
+          "[data-col-scroll]",
+        );
+        if (colList && absorbsVertical(colList, delta)) return;
       }
-      // Over a scrollable column card-list: let it scroll VERTICALLY like normal
-      // — never hijack it (this is what made scrolling over a task feel broken).
-      const colList = (e.target instanceof HTMLElement ? e.target : null)?.closest<HTMLElement>(
-        "[data-col-scroll]",
-      );
-      if (colList && colList.scrollHeight > colList.clientHeight + 1) return;
-      // Otherwise (whitespace / header / short column) turn the wheel into a
-      // horizontal board pan.
-      el.scrollLeft += e.deltaY;
+      // Instant, per-frame write (no smooth) so high-frequency trackpad deltas
+      // never queue up behind an easing animation.
+      el.scrollLeft += delta;
       e.preventDefault();
     };
 
-    // Hold Space → grab cursor + drag-to-pan. Never triggers while typing, and
+    // Arrow keys step one column at a time - the ONE place easing belongs, so
+    // a discrete jump reads as movement instead of a teleport.
+    const columnStep = () => {
+      const first = el.firstElementChild as HTMLElement | null;
+      const gap = parseFloat(getComputedStyle(el).columnGap || "16") || 16;
+      return (first?.offsetWidth ?? 320) + gap;
+    };
+    const onArrowKey = (e: KeyboardEvent) => {
+      if (!canPan() || draggingRef.current) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (isTypingTarget(t) || t?.closest("[data-kanban-card]")) return;
+      // Only when the board (or nothing in particular) has focus - never hijack
+      // arrows aimed at some other widget on the page.
+      const a = document.activeElement;
+      if (a && a !== document.body && !el.contains(a)) return;
+      const step = columnStep();
+      el.scrollTo({ left: el.scrollLeft + (e.code === "ArrowRight" ? step : -step), behavior: "smooth" });
+      e.preventDefault();
+    };
+
+    // Hold Space -> grab cursor + drag-to-pan. Never triggers while typing, and
     // never steals Space from buttons/links/cards (keeps dnd-kit keyboard
     // pick-up/drop and normal button activation intact).
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "ArrowLeft" || e.code === "ArrowRight") return onArrowKey(e);
       if (e.code !== "Space") return;
       const t = e.target instanceof HTMLElement ? e.target : null;
       if (isTypingTarget(t) || t?.closest("button, a, [role='button']")) return;
@@ -312,20 +351,49 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
       e.preventDefault();
       e.stopPropagation();
     };
+
+    // Click-and-drag the bare board surface (whitespace, column padding, the
+    // empty tail of a short column) to pan. 1.5x so a short flick of the wrist
+    // crosses several columns.
+    const DRAG_SPEED = 1.5;
+    const endDragPan = () => {
+      if (!dragPan.current) return;
+      dragPan.current = null;
+      el.classList.remove("is-panning");
+      el.style.userSelect = "";
+      el.style.cursor = spaceHeld.current ? "grab" : "";
+    };
     const onPointerDown = (e: PointerEvent) => {
-      if (!spaceHeld.current) return;
-      panState.current = { startX: e.clientX, startY: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+      if (spaceHeld.current) {
+        panState.current = { startX: e.clientX, startY: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+        el.style.cursor = "grabbing";
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      // Touch is left to the native scroller - it already has inertia and
+      // rubber-banding that a hand-rolled drag can only make worse.
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      if (!canPan() || isInteractive(e.target)) return;
+      dragPan.current = { startX: e.clientX, left: el.scrollLeft };
+      el.classList.add("is-panning");
+      el.style.userSelect = "none";
       el.style.cursor = "grabbing";
-      e.preventDefault();
-      e.stopPropagation();
     };
     const onPointerMove = (e: PointerEvent) => {
+      const d = dragPan.current;
+      if (d) {
+        el.scrollLeft = d.left - (e.clientX - d.startX) * DRAG_SPEED;
+        e.preventDefault();
+        return;
+      }
       const p = panState.current;
       if (!p) return;
       el.scrollLeft = p.left - (e.clientX - p.startX);
       el.scrollTop = p.top - (e.clientY - p.startY);
     };
     const onPointerUp = () => {
+      endDragPan();
       if (!panState.current) return;
       panState.current = null;
       el.style.cursor = spaceHeld.current ? "grab" : "";
@@ -336,6 +404,10 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
     el.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    // Pointer leaving the WINDOW ends the pan; merely leaving the board must
+    // not, because dragging past its edge is how you reach the far columns.
+    document.addEventListener("pointerleave", endDragPan);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("keyup", onKeyUp);
     window.addEventListener("blur", releaseSpace);
@@ -345,6 +417,8 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
       el.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      document.removeEventListener("pointerleave", endDragPan);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", releaseSpace);
@@ -803,7 +877,10 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
         <div>
           <div
             ref={boardRef}
-            className="kanban-scroll flex items-stretch gap-4 overflow-x-auto overflow-y-hidden pb-3 max-sm:snap-x max-sm:snap-mandatory"
+            /* One horizontal scroller for all ten columns. Fixed-width columns
+               (below) rather than flex-grown ones is what keeps the last column
+               a real card instead of a stretched remainder. */
+            className="kanban-board-container kanban-scroll cursor-grab flex flex-row items-stretch gap-4 overflow-x-auto overflow-y-hidden p-4 max-sm:snap-x max-sm:snap-mandatory"
             style={{ height: "calc(100dvh - 208px)", minHeight: 460, scrollBehavior: "auto" }}
           >
             <SortableContext items={columns} strategy={horizontalListSortingStrategy}>
@@ -981,7 +1058,10 @@ function KanbanColumn({
   return (
     <div
       ref={setNodeRef}
-      className="relative flex flex-col overflow-hidden flex-[1_0_320px] max-w-[460px] max-sm:flex-[0_0_85vw] max-sm:max-w-none max-sm:snap-center rounded-section p-3.5 transition-colors"
+      /* Every column is the SAME width at every breakpoint: no flex-grow, so a
+         board with few columns can't stretch them across the viewport and one
+         with ten can't squeeze them unevenly. */
+      className="relative flex flex-col overflow-hidden w-[320px] min-w-[300px] max-w-[340px] shrink-0 max-sm:snap-center rounded-section p-3.5 transition-colors"
       style={{
         transform: CSS.Translate.toString(transform),
         transition,
@@ -1095,6 +1175,7 @@ function KanbanCard({
   return (
     <div
       ref={setNodeRef}
+      data-kanban-card
       {...attributes}
       {...listeners}
       className="cursor-grab active:cursor-grabbing"

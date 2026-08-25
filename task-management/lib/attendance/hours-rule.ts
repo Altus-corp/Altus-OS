@@ -42,9 +42,21 @@ export function isOrdinaryAttendanceDay(code: string): boolean {
  * The cap matters: 54h squeezed into 4 long days still cannot earn more than the
  * 4 days that were expected — overtime is not extra attendance.
  */
-export function daysFromMinutes(workedMinutes: number, expectedDays: number): number {
+export function daysFromMinutes(
+  workedMinutes: number,
+  expectedDays: number,
+  /**
+   * What ONE day of attendance is worth in minutes FOR THIS EMPLOYEE. Defaults
+   * to the full-time 9h so existing callers are unchanged, but a part-timer
+   * must pass their own 4.5h — otherwise their full 27h week divides by 9h and
+   * reports 3 days earned out of 6, i.e. a phantom shortfall that prices real
+   * money out of their pay.
+   */
+  dayMinutes: number = FULL_DAY_MINUTES,
+): number {
   if (expectedDays <= 0) return 0;
-  const raw = workedMinutes / FULL_DAY_MINUTES;
+  const perDay = dayMinutes > 0 ? dayMinutes : FULL_DAY_MINUTES;
+  const raw = workedMinutes / perDay;
   const halfSteps = Math.round(raw * 2) / 2;
   return Math.max(0, Math.min(halfSteps, expectedDays));
 }
@@ -78,7 +90,11 @@ export interface HoursRuleDay {
  * week by week. Ordinary days in a week are pooled and converted from hours;
  * every other day keeps its own credited value.
  */
-export function payableDaysByHours(days: HoursRuleDay[]): number {
+export function payableDaysByHours(
+  days: HoursRuleDay[],
+  /** This employee's own day length in minutes (see `daysFromMinutes`). */
+  dayMinutes: number = FULL_DAY_MINUTES,
+): number {
   const byWeek = new Map<string, HoursRuleDay[]>();
   for (const d of days) {
     const arr = byWeek.get(d.weekKey);
@@ -99,7 +115,7 @@ export function payableDaysByHours(days: HoursRuleDay[]): number {
         total += d.dayValue;
       }
     }
-    total += daysFromMinutes(ordinaryMinutes, ordinaryDays);
+    total += daysFromMinutes(ordinaryMinutes, ordinaryDays, dayMinutes);
   }
   // Keep the half-day granularity clean of float drift.
   return Math.round(total * 2) / 2;

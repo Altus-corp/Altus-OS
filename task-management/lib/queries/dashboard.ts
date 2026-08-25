@@ -1,7 +1,20 @@
-import { and, gte, lt, inArray, getTableColumns, sql } from "drizzle-orm";
+import { and, or, gte, lt, inArray, getTableColumns, sql } from "drizzle-orm";
 import { db, employees, tasks, taskEvents, holidays } from "@/lib/db";
 import type { Task } from "@/lib/db";
-import type { DashboardData, DashboardFilters, KpiSet, InitiatorBoard } from "@/lib/types";
+import type {
+  DashboardData,
+  DashboardFilters,
+  KpiSet,
+  KpiWithDelta,
+  InitiatorBoard,
+  WmsSummary,
+} from "@/lib/types";
+import {
+  KPI_BUCKET_KEYS,
+  type KpiBucketKey,
+  inKpiBucket,
+  isOpenTask,
+} from "@/lib/dashboard/kpi-buckets";
 import { isFounderEmail } from "@/lib/auth/founder";
 import {
   distributeDoneFine,
@@ -15,7 +28,9 @@ import {
   computeKpiTotals,
   computeAgingByDate,
   computeWeekOverWeekDelta,
-  computeDailySparkline,
+  bucketForAge,
+  computeTrendSeries,
+  computeTrendWindows,
   computeTopPerformers,
   pickPerformersForEmployees,
   generatePullQuote,
@@ -27,7 +42,7 @@ import {
   computeInitiatorScorecard,
   countWorkingDays,
 } from "@/lib/transforms";
-import { AGE_BUCKETS, PENDING_STATUSES } from "@/db/enums";
+import { PENDING_STATUSES } from "@/db/enums";
 import { effectiveDueAtSql } from "@/lib/tasks/effective-due";
 import type { TaskStatus } from "@/db/enums";
 import type { AgingHeatmapData } from "@/lib/types";
@@ -39,6 +54,53 @@ import { unstable_cache } from "next/cache";
 import { CACHE_TAGS } from "@/lib/cache-tags";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** How deep the Top Performers leaderboard runs: 3 podium cards + 7 list rows.
+ *  The view caps to the same number (components/dashboard/top-performers.tsx),
+ *  so neither side can quietly become the real limit. */
+const TOP_PERFORMER_COUNT = 10;
+
+/**
+ * A real Date, or null — never a string that merely has the Date TYPE.
+ *
+ * Columns projected through raw `sql` fragments (the `effectiveDueAtSql()`
+ * COALESCE, for one) are typed by the cast the caller writes, not by what the
+ * driver actually returns, and a timestamp can arrive as an ISO string. Date
+ * arithmetic on a string silently yields NaN, which turns a bucket count into
+ * garbage rather than an error you can see.
+ */
+function toDateOrNull(value: unknown): Date | null {
+  if (value == null) return null;
+  const d = value instanceof Date ? value : new Date(value as string);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/**
+ * COERCE `dueAt` IN PLACE, ONCE, AT THE SOURCE.
+ *
+ * `taskCols()` projects `dueAt` as `effectiveDueAtSql()` — a raw
+ * `sql<Date>\`COALESCE(revised_target_date, due_at)\`` fragment. That type
+ * parameter is an ASSERTION, not a conversion: drizzle runs its driver decoder
+ * over real COLUMNS, not over raw fragments, so the value arrives as an ISO
+ * STRING while the type system swears it is a Date.
+ *
+ * Every consumer then inherits a landmine. `summarize()` called `.getTime()` on
+ * it and threw `t.dueAt.getTime is not a function`, which the page turned into
+ * "Dashboard is taking longer than usual" — a crash wearing a timeout's
+ * clothes. The quieter half is worse: anything doing date ARITHMETIC on the
+ * string got NaN and silently produced garbage counts instead of an error,
+ * which is exactly what the comment on toDateOrNull warned about.
+ *
+ * Fixed here rather than at each call site so no future transform has to know.
+ * Mutates in place: these arrays are freshly built by the query above and owned
+ * by this function, and re-spreading every row of three full scans would cost
+ * real memory on a big period.
+ */
+function coerceDueAt(rows: { dueAt: unknown }[]): void {
+  for (const r of rows) {
+    if (!(r.dueAt instanceof Date)) r.dueAt = toDateOrNull(r.dueAt);
+  }
+}
 
 // All task columns EXCEPT the large free-text fields. The dashboard transforms
 // never read them, and shipping them on every row of three full scans bloats the
@@ -78,7 +140,24 @@ export async function loadDashboardData(
   filters: DashboardFilters,
 ): Promise<DashboardData> {
   const keyParts = [
-    "dashboard-data:v1",
+    // BUMP THIS WHENEVER THE PAYLOAD SHAPE CHANGES.
+    //
+    // v1 -> v2: `doneSpread` and `sentBack` were added to DashboardData without
+    // touching the key, so after deploy this cache kept serving v1-shaped
+    // entries that had neither. The page read `data.sentBack.total` on them and
+    // threw a TypeError during RENDER — past the try/catch around the fetch, so
+    // it surfaced as the generic error page with a digest ref rather than the
+    // dashboard's own load-error card.
+    //
+    // The key is the real fix: a shape change and a stale entry cannot coexist.
+    // The consumers are also defensive now, but that is the belt, not the
+    // braces — the next field added still needs a bump here.
+    //
+    // v2 -> v3: the KPI payload changed shape again — `KpiWithDelta` gained
+    // `window` / `changePct` / `trend`, and `wmsSummaryByKpi` was added. A v2
+    // entry served after this deploy would hand the card a `trend` of
+    // `undefined` and the tooltip would read `.length` off it during render.
+    "dashboard-data:v3",
     filters.startDate?.toISOString() ?? "_",
     filters.endDate?.toISOString() ?? "_",
     filters.view,
@@ -98,7 +177,10 @@ export async function loadDashboardData(
   return { ...data, generatedAt: new Date() };
 }
 
-async function loadDashboardDataUncached(
+/** Exported for diagnostics: scripts/diag-dashboard.ts calls this directly
+ *  because unstable_cache needs a Next request context that a tsx script has
+ *  no way to provide. Application code should call loadDashboardData(). */
+export async function loadDashboardDataUncached(
   filters: DashboardFilters,
 ): Promise<DashboardData> {
   const start =
@@ -109,16 +191,22 @@ async function loadDashboardDataUncached(
   // narrowing. Kept separate so the Top-Performers ranking can run on the
   // base scope — a user filtered to themselves must see their TRUE position
   // in the whole team, not "1st of 1".
+  // Scope = the filters that are NOT about the date window (priority, subject).
+  // Split out of `baseConditions` because the 14-day TREND scan needs them
+  // without the date window — see `trendConditions` below.
+  const scopeConditions = [];
+  if (filters.priorities.length > 0) {
+    scopeConditions.push(inArray(tasks.priority, filters.priorities));
+  }
+  if (filters.subjects.length > 0) {
+    scopeConditions.push(inArray(tasks.subject, filters.subjects));
+  }
+
   const baseConditions = [
     gte(tasks.createdAt, start),
     lt(tasks.createdAt, new Date(end.getTime() + MS_PER_DAY)),
+    ...scopeConditions,
   ];
-  if (filters.priorities.length > 0) {
-    baseConditions.push(inArray(tasks.priority, filters.priorities));
-  }
-  if (filters.subjects.length > 0) {
-    baseConditions.push(inArray(tasks.subject, filters.subjects));
-  }
 
   const peopleConditions = [];
   let departmentEmployeeIds: string[] = [];
@@ -143,11 +231,30 @@ async function loadDashboardDataUncached(
 
   const fourteenAgo = new Date(Date.now() - 14 * MS_PER_DAY);
 
+  // THE 14-DAY TREND SCAN. Two things were wrong with it:
+  //
+  //  1. It ignored every active filter. Filter the dashboard to one person and
+  //     their card read (say) 12 while the trend line under it and the "vs last
+  //     week" badge beside it still described the whole company. It now carries
+  //     the same priority / subject / employee / department narrowing as the
+  //     cards; only the DATE window differs, because a 14-day trend is by
+  //     definition a different window from the one the user picked.
+  //
+  //  2. It keyed on `created_at` alone, so the completed series could never see
+  //     a task created 3 weeks ago and finished yesterday — the exact rows that
+  //     make up most of a week's throughput. The window is now an OR over
+  //     created_at / completed_at.
+  const trendConditions = [
+    or(gte(tasks.createdAt, fourteenAgo), gte(tasks.completedAt, fourteenAgo))!,
+    ...scopeConditions,
+    ...peopleConditions,
+  ];
+
   const [allEmployees, periodTasksRaw, wideTasksRaw, departmentMap, rankingTasksRaw] =
     await Promise.all([
       db.select().from(employees),
       db.select(taskCols()).from(tasks).where(and(...conditions)),
-      db.select(taskCols()).from(tasks).where(gte(tasks.createdAt, fourteenAgo)),
+      db.select(taskCols()).from(tasks).where(and(...trendConditions)),
       getEmployeeDepartmentMap(),
       // Ranking scope: only fetched when a people filter narrows the period
       // set — otherwise the period set IS the ranking set.
@@ -162,6 +269,13 @@ async function loadDashboardDataUncached(
   // `dueAt` as the EFFECTIVE date and selects the raw column alongside it, but
   // the plain `Task` cast hid that second field from the type system while it
   // was present at runtime. The heatmap's drill-down reads it.
+  // Before any cast: all three scans project `dueAt` through the raw COALESCE
+  // fragment, so all three need the same coercion. `rankingTasksRaw` is skipped
+  // when it is null (it then aliases periodTasksRaw, already coerced).
+  coerceDueAt(periodTasksRaw);
+  coerceDueAt(wideTasksRaw);
+  if (rankingTasksRaw) coerceDueAt(rankingTasksRaw);
+
   const periodTasks = periodTasksRaw as unknown as (Task & { originalDueAt: Date | null })[];
   const wideTasks = wideTasksRaw as unknown as Task[];
   const rankingTasks = (rankingTasksRaw ?? periodTasksRaw) as unknown as Task[];
@@ -213,61 +327,39 @@ async function loadDashboardDataUncached(
 
   const totals = computeKpiTotals(periodTasks);
 
-  const approvedCount = periodTasks.filter((t) => t.status === "approved").length;
-
-  const sparklineFor = (predicate: (s: TaskStatus) => boolean) =>
-    computeDailySparkline(
-      wideTasks.filter((t) => predicate(t.status)),
+  // ── The six cards, all off ONE classification ────────────────────────────
+  //
+  // `current` is the count in the ACTIVE FILTER (what the big number shows).
+  // `trend` / `window` / `previous` describe the rolling 14- and 7-day windows,
+  // computed over the same filtered scope. Both halves now ask
+  // `inKpiBucket(task, key)` — previously the number and the line beneath it
+  // used two different definitions of the same bucket.
+  const buildKpi = (key: KpiBucketKey, current: number): KpiWithDelta => {
+    const trend = computeTrendSeries(
+      wideTasks.filter((t) => inKpiBucket(t, key)),
       now,
       14,
     );
-
-  const wow = (predicate: (s: TaskStatus) => boolean) =>
-    computeWeekOverWeekDelta(
-      wideTasks.filter((t) => predicate(t.status)),
-      now,
-    );
-
-  const isDone = (s: TaskStatus) => s === "done" || s === "approved";
-  // Tier-3 (2026-05-20) — `pending` covers every non-terminal status EXCEPT
-  // the dedicated `need_info` tile + `not_started` (which has its own tile).
-  // That mirrors computeKpiTotals. (need_help retired 2026-06-10 → need_info.)
-  const PENDING_SET = new Set<TaskStatus>(PENDING_STATUSES);
-  const isPending = (s: TaskStatus) =>
-    PENDING_SET.has(s) && s !== "not_started" && s !== "need_info";
-  const isNeedHelp = (s: TaskStatus) => s === "need_info";
+    const windows = computeTrendWindows(trend, 7, "created");
+    return {
+      current,
+      previous: windows.previous,
+      window: windows.current,
+      changePct: windows.changePct,
+      // The bare-number series the area sparkline draws. Same days as `trend`,
+      // so the tooltip and the line can never point at different dates.
+      sparkline: trend.map((p) => p.created),
+      trend,
+    };
+  };
 
   const kpis: KpiSet = {
-    total: {
-      current: totals.total,
-      previous: wow(() => true).previous,
-      sparkline: sparklineFor(() => true),
-    },
-    pending: {
-      current: totals.pending,
-      previous: wow(isPending).previous,
-      sparkline: sparklineFor(isPending),
-    },
-    notStarted: {
-      current: totals.notStarted,
-      previous: wow((s) => s === "not_started").previous,
-      sparkline: sparklineFor((s) => s === "not_started"),
-    },
-    needHelp: {
-      current: totals.needHelp,
-      previous: wow(isNeedHelp).previous,
-      sparkline: sparklineFor(isNeedHelp),
-    },
-    done: {
-      current: totals.done,
-      previous: wow(isDone).previous,
-      sparkline: sparklineFor(isDone),
-    },
-    notApproved: {
-      current: totals.notApproved,
-      previous: wow((s) => s === "not_approved").previous,
-      sparkline: sparklineFor((s) => s === "not_approved"),
-    },
+    total: buildKpi("total", totals.total),
+    pending: buildKpi("pending", totals.pending),
+    notStarted: buildKpi("notStarted", totals.notStarted),
+    needHelp: buildKpi("needHelp", totals.needHelp),
+    done: buildKpi("done", totals.done),
+    notApproved: buildKpi("notApproved", totals.notApproved),
   };
 
   // ── WMS operational summary (shown when a KPI card is expanded) ──────────
@@ -275,17 +367,12 @@ async function loadDashboardDataUncached(
   // day comparison classifies them correctly without timezone drift.
   const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const tomorrowUTC = new Date(todayUTC.getTime() + MS_PER_DAY);
-  const weekUTC = new Date(todayUTC.getTime() + 7 * MS_PER_DAY);
-
-  const openTasks = periodTasks.filter((t) => !t.archived && PENDING_SET.has(t.status));
-  const doneTasks = periodTasks.filter((t) => isDone(t.status));
-  const approvedN = periodTasks.filter(
-    (t) => t.status === "approved" || t.approvalStatus === "approved",
-  ).length;
-  const notApprovedN = periodTasks.filter(
-    (t) => t.status === "not_approved" || t.approvalStatus === "not_approved",
-  ).length;
-  const completed = periodTasks.filter((t) => t.completedAt != null);
+  // END OF WEEK = the instant after Sunday, the calendar week the user is
+  // standing in. It used to be `today + 7 days`, a rolling window: on a
+  // Thursday that reached into the middle of NEXT week, so "Due This Week"
+  // counted work the reader would not call this week's.
+  const daysToSunday = (7 - todayUTC.getUTCDay()) % 7;
+  const endOfWeekUTC = new Date(todayUTC.getTime() + (daysToSunday + 1) * MS_PER_DAY);
 
   const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : 0);
   const avgDays = (rows: Task[], to: (t: Task) => number) =>
@@ -293,18 +380,60 @@ async function loadDashboardDataUncached(
       ? Math.round(rows.reduce((s, t) => s + (to(t) - t.createdAt.getTime()), 0) / rows.length / MS_PER_DAY)
       : 0;
 
-  const wmsSummary = {
-    overdue: openTasks.filter((t) => t.dueAt < todayUTC).length,
-    dueToday: openTasks.filter((t) => t.dueAt >= todayUTC && t.dueAt < tomorrowUTC).length,
-    dueThisWeek: openTasks.filter((t) => t.dueAt >= todayUTC && t.dueAt < weekUTC).length,
-    completionRate: pct(doneTasks.length, totals.total),
-    approvalRate: pct(approvedN, approvedN + notApprovedN),
-    avgAgeDays: avgDays(openTasks, () => now.getTime()),
-    avgTimeToDoneDays: avgDays(completed, (t) => t.completedAt!.getTime()),
+  /**
+   * The seven operational chips, over an arbitrary slice of the filtered
+   * period. Computed PER CARD (below) so expanding NOT APPROVED answers
+   * "how overdue is the sent-back work" rather than repeating the org-wide
+   * figures under every card — which is what it did when there was one
+   * global summary shared by all six.
+   *
+   * "Open" is `isOpenTask`: countable and not delivered. That is wider than
+   * the old PENDING_STATUSES test, which silently dropped sent-back tasks
+   * from Overdue even though they are the most overdue work there is.
+   */
+  const summarize = (rows: (Task & { dueAt: Date | null })[]): WmsSummary => {
+    const open = rows.filter(isOpenTask);
+    const dated = (t: { dueAt: Date | null }) => t.dueAt != null;
+    const doneRows = rows.filter((t) => inKpiBucket(t, "done"));
+    const approvedN = doneRows.length;
+    const notApprovedN = rows.filter((t) => inKpiBucket(t, "notApproved")).length;
+    const completed = rows.filter((t) => t.completedAt != null);
+    const countable = rows.filter((t) => inKpiBucket(t, "total")).length;
+
+    return {
+      overdue: open.filter((t) => dated(t) && t.dueAt!.getTime() < todayUTC.getTime()).length,
+      dueToday: open.filter(
+        (t) =>
+          dated(t) &&
+          t.dueAt!.getTime() >= todayUTC.getTime() &&
+          t.dueAt!.getTime() < tomorrowUTC.getTime(),
+      ).length,
+      // Everything still open and due on or before the end of this week —
+      // overdue work included, per the brief's `due_date <= END_OF_WEEK`.
+      // It is therefore a SUPERSET of Overdue and Due Today, not a third
+      // slice beside them.
+      dueThisWeek: open.filter((t) => dated(t) && t.dueAt!.getTime() < endOfWeekUTC.getTime())
+        .length,
+      completionRate: pct(doneRows.length, countable),
+      approvalRate: pct(approvedN, approvedN + notApprovedN),
+      avgAgeDays: avgDays(open, () => now.getTime()),
+      avgTimeToDoneDays: avgDays(completed, (t) => t.completedAt!.getTime()),
+    };
   };
 
+  // One summary per card. `total` is the whole filtered period, so it is also
+  // what `wmsSummary` (the pre-expansion default) reports.
+  const wmsSummaryByKpi = Object.fromEntries(
+    KPI_BUCKET_KEYS.map((key) => [
+      key,
+      summarize(periodTasks.filter((t) => inKpiBucket(t, key))),
+    ]),
+  ) as Record<KpiBucketKey, WmsSummary>;
+
+  const wmsSummary = wmsSummaryByKpi.total;
+
   const wowDone = computeWeekOverWeekDelta(
-    wideTasks.filter((t) => isDone(t.status)),
+    wideTasks.filter((t) => inKpiBucket(t, "done")),
     now,
   );
 
@@ -320,10 +449,15 @@ async function loadDashboardDataUncached(
     filters.employeeIds.length > 0
       ? filters.employeeIds
       : departmentEmployeeIds;
+  // TEN, not six. THIS was the cap — the component slices 3 for the podium and
+  // renders whatever is left as the list, so a payload of six could only ever
+  // yield three list rows no matter what the view asked for. The filtered
+  // branch already sent 10; the two now agree, so the leaderboard is the same
+  // depth whether or not a people filter is on.
   const topPerformers =
     focusEmployeeIds.length > 0
-      ? pickPerformersForEmployees(globalRanking, focusEmployeeIds, allEmployees, 10)
-      : globalRanking.slice(0, 6);
+      ? pickPerformersForEmployees(globalRanking, focusEmployeeIds, allEmployees, TOP_PERFORMER_COUNT)
+      : globalRanking.slice(0, TOP_PERFORMER_COUNT);
 
   // Aging heatmap shows EVERY pending task (any non-terminal status),
   // sourced from the canonical enum list so Tier-3 statuses appear.
@@ -334,14 +468,37 @@ async function loadDashboardDataUncached(
   const byCell: AgingHeatmapData["byCell"] = {};
   for (const t of periodTasks) {
     if (!PENDING_AGES.has(t.status)) continue;
+    // THE LANE COUNT AND THIS LIST MUST BE THE SAME PASS, IN EFFECT.
+    //
+    // The number on a heatmap cell comes from computeEmployeeAgingTable; the
+    // rows the drawer shows when you click that cell come from here. Two walks
+    // over the same tasks, and they bucketed differently:
+    //
+    //   • the count uses `bucketForAge`, which FALLS BACK to "60+" for an age
+    //     that matches no range;
+    //   • this loop used `AGE_BUCKETS.find(...)` and `continue`d — it DROPPED
+    //     the task.
+    //
+    // The ranges cover 0..Infinity contiguously, so the only ages that match
+    // nothing are NEGATIVE ones: a task created in the future by clock skew, a
+    // back-dated import, or a timezone artifact. Those were counted in the 60+
+    // lane and then missing from its drawer — a cell reading 3 that opens onto
+    // 2 rows, which is the "half-empty drawer" this was reported as.
+    //
+    // Reading the same helper the count reads makes that impossible by
+    // construction rather than by both sides being careful.
     const ageDays = Math.floor((now.getTime() - t.createdAt.getTime()) / MS_PER_DAY);
-    const bucket = AGE_BUCKETS.find((b) => ageDays >= b.min && ageDays <= b.max);
-    if (!bucket) continue;
+    const bucketId = bucketForAge(ageDays);
+    // The count also skips tasks whose doer is not on the roster (`if (!emp)
+    // continue`), because it has no row to put them in. Skipped here too, or
+    // the drawer gains rows the lane never counted — the same divergence in
+    // the other direction.
+    if (!nameById.has(t.doerId)) continue;
     if (!byCell[t.doerId]) byCell[t.doerId] = {};
     const empBuckets = byCell[t.doerId];
     if (!empBuckets) continue;
-    if (!empBuckets[bucket.id]) empBuckets[bucket.id] = [];
-    const bucketList = empBuckets[bucket.id];
+    if (!empBuckets[bucketId]) empBuckets[bucketId] = [];
+    const bucketList = empBuckets[bucketId];
     if (!bucketList) continue;
     bucketList.push({
       id: t.id,
@@ -414,25 +571,16 @@ async function loadDashboardDataUncached(
   // exactly the pending tasks that reached a cell — a bounded set, one extra
   // round trip — and attach it. The big scan stays lean; the drill-down gets
   // real text.
-  const cellTaskIds = Object.values(byCell)
-    .flatMap((buckets) => Object.values(buckets))
-    .flat()
-    .map((t) => t.id);
-
-  if (cellTaskIds.length > 0) {
-    const descRows = await db
-      .select({ id: tasks.id, description: tasks.description })
-      .from(tasks)
-      .where(inArray(tasks.id, cellTaskIds))
-      .catch(() => [] as { id: string; description: string | null }[]);
-    const descById = new Map(descRows.map((r) => [r.id, r.description] as const));
-    for (const buckets of Object.values(byCell)) {
-      for (const list of Object.values(buckets)) {
-        for (const t of list) t.description = descById.get(t.id) ?? null;
-      }
-    }
-  }
-
+  // ── ONE parallel batch for everything still outstanding ───────────────────
+  //
+  // These reads used to run as FOUR SEQUENTIAL awaits appended to the end of
+  // this function, two of them unbounded scans. On a real dataset that is four
+  // round trips in series on the critical page-load path, and it is what made
+  // /dashboard time out. They do not depend on each other, so they run
+  // together.
+  //
+  // The two description back-fills are also merged into ONE query: they read
+  // the same column of the same table and differed only in their id list.
   const initiator = { d3: board(threeAgo, 3), d7: board(sevenAgo, 7) };
 
   const statusTable = computeEmployeeStatusTable(
@@ -442,84 +590,118 @@ async function loadDashboardDataUncached(
     departmentMap,
   );
 
-  // SAME BACK-FILL AS THE HEATMAP CELLS ABOVE, for the same reason.
-  //
-  // The status table's hover previews are built from `periodTasks`, which the
-  // main scan strips `description` from — so every preview row resolved to its
-  // placeholder. The heatmap path was fixed; this one has the identical defect
-  // and was missed. Both now read real text.
+  const cellTaskIds = Object.values(byCell)
+    .flatMap((buckets) => Object.values(buckets))
+    .flat()
+    .map((t) => t.id);
   const previewIds = statusTable.flatMap((row) =>
     Object.values(row.previews ?? {}).flatMap((list) => (list ?? []).map((t) => t.id)),
   );
-  if (previewIds.length > 0) {
-    const rows = await db
-      .select({ id: tasks.id, description: tasks.description })
+  const descIds = [...new Set([...cellTaskIds, ...previewIds])];
+
+  const [descRows, sentBackRows, doneForSpread] = await Promise.all([
+    descIds.length > 0
+      ? db
+          .select({ id: tasks.id, description: tasks.description })
+          .from(tasks)
+          .where(inArray(tasks.id, descIds))
+          .catch(() => [] as { id: string; description: string | null }[])
+      : Promise.resolve([] as { id: string; description: string | null }[]),
+
+    db
+      .select({ doerId: tasks.doerId, effectiveDueAt: effectiveDueAtSql() })
       .from(tasks)
-      .where(inArray(tasks.id, previewIds))
-      .catch(() => [] as { id: string; description: string | null }[]);
-    const byId = new Map(rows.map((r) => [r.id, r.description] as const));
+      .where(
+        and(
+          sql`(${tasks.status} = 'not_approved' OR ${tasks.approvalStatus} = 'not_approved')`,
+          sql`${tasks.archived} = false`,
+        ),
+      )
+      .catch(() => [] as { doerId: string; effectiveDueAt: unknown }[]),
+
+    db
+      .select({ completedAt: tasks.completedAt, originalDueAt: tasks.dueAt })
+      .from(tasks)
+      .where(and(sql`${tasks.status} = 'done'`, sql`${tasks.archived} = false`))
+      .catch(() => [] as { completedAt: Date | null; originalDueAt: Date | null }[]),
+  ]);
+
+  // Descriptions land on BOTH consumers from the one result set. The main scan
+  // drops `description` for payload size, so anything reading it off
+  // `periodTasks` sees null; these are the two paths that need real text.
+  if (descRows.length > 0) {
+    const descById = new Map(descRows.map((r) => [r.id, r.description] as const));
+    for (const buckets of Object.values(byCell)) {
+      for (const list of Object.values(buckets)) {
+        for (const t of list) t.description = descById.get(t.id) ?? null;
+      }
+    }
     for (const row of statusTable) {
       for (const list of Object.values(row.previews ?? {})) {
-        for (const t of list ?? []) t.description = byId.get(t.id) ?? null;
+        for (const t of list ?? []) t.description = descById.get(t.id) ?? null;
       }
     }
   }
 
-  // SENT-BACK WORK — also moved off the Task Analytics report.
+  // SENT-BACK WORK — declined by status OR approval_status, not archived, and
+  // deliberately NOT scoped to the dashboard's period: a task sent back weeks
+  // ago is still on someone's plate today.
   //
-  // Same predicate the report used: declined by status OR approval_status, not
-  // archived, and NOT scoped to the dashboard's period — a task sent back six
-  // weeks ago is still sitting on someone's plate today, so filtering it out by
-  // date would under-report exactly the work this widget exists to surface.
-  const sentBackRows = await db
-    .select({ doerId: tasks.doerId, effectiveDueAt: effectiveDueAtSql() })
-    .from(tasks)
-    .where(
-      and(
-        sql`(${tasks.status} = 'not_approved' OR ${tasks.approvalStatus} = 'not_approved')`,
-        sql`${tasks.archived} = false`,
-      ),
-    )
-    .catch(() => [] as { doerId: string; effectiveDueAt: unknown }[]);
+  // FAIL-OPEN, LIKE THE READ ABOVE IT. The query already degrades to `[]` via
+  // its own `.catch`, but the assembly did not: `distributePendingFine` reads a
+  // date off every row, and one row whose `effective_due_at` came back as
+  // something other than a Date threw HERE — outside any catch, in the middle
+  // of loadDashboardData, which takes the WHOLE dashboard down to its load-error
+  // card rather than just this widget. A fail-open read whose transform can
+  // still throw is not fail-open.
+  const sentBack = ((): DashboardData["sentBack"] => {
+    try {
+      const perCount = new Map<string, number>();
+      for (const r of sentBackRows) {
+        if (!r?.doerId) continue;
+        perCount.set(r.doerId, (perCount.get(r.doerId) ?? 0) + 1);
+      }
+      const names = new Map(allEmployees.map((e) => [e.id, e.name] as const));
+      const byPerson: NotApprovedPersonRow[] = [...perCount.entries()]
+        .map(([employeeId, count]) => ({
+          employeeId,
+          employeeName: names.get(employeeId) ?? "Unknown",
+          count,
+        }))
+        .sort((a, b) => b.count - a.count || a.employeeName.localeCompare(b.employeeName));
 
-  const sentBackPerCount = new Map<string, number>();
-  for (const r of sentBackRows) {
-    sentBackPerCount.set(r.doerId, (sentBackPerCount.get(r.doerId) ?? 0) + 1);
-  }
-  const sentBackNames = new Map(allEmployees.map((e) => [e.id, e.name] as const));
-  const sentBackByPerson: NotApprovedPersonRow[] = [...sentBackPerCount.entries()]
-    .map(([employeeId, count]) => ({
-      employeeId,
-      employeeName: sentBackNames.get(employeeId) ?? "Unknown",
-      count,
-    }))
-    .sort((a, b) => b.count - a.count || a.employeeName.localeCompare(b.employeeName));
+      // Coerced, not cast. `effectiveDueAt` is a COALESCE over two columns and
+      // the driver can hand back a string for it; `as Date | null` only silenced
+      // the type system, it did not make the value a Date, so the bucketing
+      // maths ran on a string and produced NaN — or threw.
+      const dist = distributePendingFine(
+        sentBackRows.map((r) => ({ effectiveDue: toDateOrNull(r.effectiveDueAt) })),
+        now,
+      );
 
-  const sentBackDist = distributePendingFine(
-    sentBackRows.map((r) => ({ effectiveDue: (r.effectiveDueAt as Date | null) ?? null })),
-    now,
-  );
+      return {
+        // DERIVED FROM byPerson, not counted separately. The header badge
+        // renders this number directly above a list whose rows are the
+        // `byPerson` counts, so a reader adds the rows up and expects to land
+        // on it. Two independent tallies of "the same" set is how those two
+        // stop matching — and there was already a way in: the loop above skips
+        // any row with no `doerId`, which `sentBackRows.length` still counted.
+        // (`tasks.doer_id` is NOT NULL today, so that guard is a backstop
+        // rather than a live path — but the badge should not depend on a
+        // schema constraint holding.)
+        total: byPerson.reduce((sum, p) => sum + p.count, 0),
+        byPerson,
+        buckets: dist.buckets,
+        undated: dist.undated,
+      };
+    } catch (err) {
+      console.error("[dashboard] sent-back rollup failed:", err);
+      return { total: 0, byPerson: [], buckets: [], undated: 0 };
+    }
+  })();
 
-  const sentBack = {
-    total: sentBackRows.length,
-    byPerson: sentBackByPerson,
-    buckets: sentBackDist.buckets,
-    undated: sentBackDist.undated,
-  };
-
-  // DELIVERY SPREAD — moved onto this dashboard from the Task Analytics report.
-  //
-  // Computed over EVERY non-archived done task, deliberately NOT over
-  // `periodTasks`. The report built it from the same unfiltered set, and the
-  // brief was to move the widget without changing its numbers; scoping it to
-  // the dashboard's date filter would silently restate the on-time percentage
-  // the moment anyone narrowed the range.
-  const doneForSpread = await db
-    .select({ completedAt: tasks.completedAt, originalDueAt: tasks.dueAt })
-    .from(tasks)
-    .where(and(sql`${tasks.status} = 'done'`, sql`${tasks.archived} = false`))
-    .catch(() => [] as { completedAt: Date | null; originalDueAt: Date | null }[]);
-
+  // DELIVERY SPREAD — every non-archived done task, matching how the Task
+  // Analytics report computed it so the on-time percentage reads the same here.
   const spreadParts = distributeDoneFine(
     doneForSpread.map((r) => ({ effectiveDue: r.originalDueAt, completedAt: r.completedAt })),
   );
@@ -535,9 +717,11 @@ async function loadDashboardDataUncached(
     late: spreadLate,
   };
 
+
   return {
     kpis,
     wmsSummary,
+    wmsSummaryByKpi,
     punctuality,
     pullQuote: generatePullQuote({
       doneThisWeek: wowDone.current,

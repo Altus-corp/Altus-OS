@@ -34,7 +34,10 @@ import {
   monApproveGateOn,
   checkoutCloseoutGateOn,
   punchPlanGateOn,
+  weekLossAckGateOn,
 } from "@/lib/goals/flag";
+import { acknowledgeWeek, getWeekReportState } from "@/lib/attendance/week-report";
+import { reportedWeekFor, weekLabel } from "@/lib/attendance/week-loss";
 import { isDayClosedOut } from "@/lib/queries/daily-checklist";
 import { assertMonthEditable } from "@/lib/reports/attendance-freeze";
 import { weekCommitSatisfied, managerApproveSatisfied } from "@/lib/goals/gates-predicates";
@@ -62,6 +65,20 @@ const PunchSchema = z
   .object({
     kind: z.enum(["in", "out"]),
     note: z.string().trim().max(500).optional(),
+    location: z
+      .object({
+        lat: z.number().finite(),
+        lng: z.number().finite(),
+        accuracyM: z.number().finite().nonnegative(),
+      })
+      .optional(),
+  })
+  .strict();
+
+/** Input for `syncDayPunch` — the Start/Finish My Day automation layer. */
+const SyncDayPunchSchema = z
+  .object({
+    kind: z.enum(["in", "out"]),
     location: z
       .object({
         lat: z.number().finite(),
@@ -219,6 +236,37 @@ export async function punchAttendance(input: {
     }
   }
 
+  // ── WEEK-LOSS ACKNOWLEDGEMENT (Sir) ──────────────────────────────────
+  // On the first punch of a NEW WEEK, the employee must have seen last week's
+  // ATTENDANCE LOST + MONEY LOST report and dismissed it. The dialog that shows
+  // it lives on the attendance page (components/attendance/week-loss-dialog.tsx)
+  // and calls `acknowledgeWeekLoss` below; this is the server-side half that
+  // makes it a real gate rather than a dialog you can navigate around.
+  //
+  // NOT "Monday only": keyed on the WEEK, so someone who was on leave on Monday
+  // still gets the report on the first day they actually punch. Once dismissed,
+  // it does not reappear until the next week.
+  //
+  // CHECK-IN ONLY. Gating the check-OUT would strand someone mid-shift with no
+  // way to close their day, and the report is about starting the week anyway.
+  //
+  // FAIL-OPEN, twice over: `getWeekReportState` swallows its own errors, and the
+  // `.catch()` here covers anything left. A report that cannot be computed must
+  // never be a locked door — 2026-07-27 is why.
+  if (kind === "in" && weekLossAckGateOn()) {
+    const week = await getWeekReportState(me.id, today).catch(() => ({
+      loss: null,
+      pending: false,
+      weekStart: "",
+    }));
+    if (week.pending && week.loss) {
+      return {
+        ok: false,
+        error: `Read last week's attendance and money-lost report (${weekLabel(week.loss.weekStart, week.loss.weekEnd)}) before you clock in — it is on this page.`,
+      };
+    }
+  }
+
   // ── Monday manager-approval gate (NEW, default OFF) ──────────────────
   // On Monday a manager can't clock IN until they've approved their downline's
   // LAST-week progress + THIS-week committed goals (Goals Module 3). FAIL-OPEN;
@@ -355,18 +403,33 @@ async function targetTz(employeeId: string): Promise<string | null> {
 
 /** Load the notify-relevant slice of the target employee (for Task A8 admin
  *  triggers). Returns null if the employee is gone. */
+/** Selects the FULL schedule slice — worker type and the official start/end
+ *  included. Selecting only late-after/early-before is what let the notifier
+ *  grade against org defaults instead of the employee's own configuration. */
 async function targetForNotify(employeeId: string): Promise<{
   id: string;
   timezone: string;
+  workerType: string | null;
+  attOfficialStart: string | null;
+  attOfficialEnd: string | null;
   attLateAfter: string | null;
   attEarlyBefore: string | null;
+  attFullDayMinutes: number | null;
+  attHalfDayMinutes: number | null;
+  weeklyTargetMinutes: number | null;
 } | null> {
   const [row] = await db
     .select({
       id: employees.id,
       timezone: employees.timezone,
+      workerType: employees.workerType,
+      attOfficialStart: employees.attOfficialStart,
+      attOfficialEnd: employees.attOfficialEnd,
       attLateAfter: employees.attLateAfter,
       attEarlyBefore: employees.attEarlyBefore,
+      attFullDayMinutes: employees.attFullDayMinutes,
+      attHalfDayMinutes: employees.attHalfDayMinutes,
+      weeklyTargetMinutes: employees.weeklyTargetMinutes,
     })
     .from(employees)
     .where(eq(employees.id, employeeId))
@@ -750,6 +813,28 @@ export async function punchRemote(form: FormData): Promise<ActionResult<{ date: 
 
   const tz = me.timezone || "Asia/Kolkata";
   const today = localDateString(tz);
+
+  // ── WEEK-LOSS ACKNOWLEDGEMENT — the same gate as the office punch ──────
+  // A remote check-in is still a check-IN, and it is a self-service one, so
+  // leaving it open would make the rule optional for anyone who taps "working
+  // from home" instead. Checked BEFORE the photo is uploaded, so a refusal
+  // never leaves an orphaned file in the bucket.
+  //
+  // CHECK-IN ONLY and FAIL-OPEN, exactly as in `punchAttendance`.
+  if (kind === "in" && weekLossAckGateOn()) {
+    const week = await getWeekReportState(me.id, today).catch(() => ({
+      loss: null,
+      pending: false,
+      weekStart: "",
+    }));
+    if (week.pending && week.loss) {
+      return {
+        ok: false,
+        error: `Read last week's attendance and money-lost report (${weekLabel(week.loss.weekStart, week.loss.weekEnd)}) before you check in — open the Attendance page.`,
+      };
+    }
+  }
+
   const safe = photo.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "photo.jpg";
   const path = `attendance/remote/${me.id}/${today}-${kind}-${crypto.randomUUID()}/${safe}`;
 
@@ -787,3 +872,121 @@ export async function punchRemote(form: FormData): Promise<ActionResult<{ date: 
   revalidatePath("/attendance");
   return { ok: true, date: today };
 }
+
+/**
+ * START MY DAY / FINISH MY DAY → the EXISTING check-in / check-out.
+ *
+ * An automation layer, not a second attendance system. It performs no punch of
+ * its own: it either recognises the punch that is already on file, or delegates
+ * to `punchAttendance` — the same action the Attendance page's buttons call, so
+ * every gate (geofence, office IP, the Saturday commit rule, the goals rituals,
+ * the plan minimum) still applies exactly as it does today. Nothing about the
+ * manual Check In / Check Out flow changes; this only removes the need to go
+ * and press it.
+ *
+ * ── IDEMPOTENT BY READING FIRST ────────────────────────────────────────────
+ * `attendance_logs` has a UNIQUE (employee_id, log_date, kind), so a second
+ * punch could never create a duplicate row — it would fail. That failure is the
+ * wrong answer here: someone who checked in manually and then hits Start My Day
+ * has done nothing wrong, and must not be shown an error. So this reads the
+ * day's row first and reports `already: true`, which the caller renders as
+ * reassurance rather than a problem.
+ *
+ * Returns the punch time either way, so the UI can say WHEN the day started
+ * rather than just that it did.
+ */
+export async function syncDayPunch(input: {
+  kind: "in" | "out";
+  /** Best-effort GPS from the browser. Omitted when the user declined or the
+   *  fix timed out — `punchAttendance` decides whether that is acceptable. */
+  location?: { lat: number; lng: number; accuracyM: number };
+}): Promise<ActionResult<{ date: string; already: boolean; at: string | null }>> {
+  const me = await requireUser();
+
+  const parsed = SyncDayPunchSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
+  }
+  const { kind, location } = parsed.data;
+
+  const tz = me.timezone || "Asia/Kolkata";
+  const today = localDateString(tz);
+
+  // Already on file — manual punch, an earlier click, or a double submit.
+  // Deliberately a READ, not a caught constraint violation: the difference
+  // between "already done" and "failed" has to be visible to the caller.
+  const existing = await db
+    .select({ loggedAt: attendanceLogs.loggedAt })
+    .from(attendanceLogs)
+    .where(
+      and(
+        eq(attendanceLogs.employeeId, me.id),
+        eq(attendanceLogs.logDate, today),
+        eq(attendanceLogs.kind, kind),
+      ),
+    )
+    .limit(1);
+
+  if (existing[0]) {
+    return {
+      ok: true,
+      date: today,
+      already: true,
+      at: existing[0].loggedAt?.toISOString() ?? null,
+    };
+  }
+
+  // Not punched yet → the real thing. Every rule lives in there, and this call
+  // is indistinguishable from the button on the Attendance page.
+  const res = await punchAttendance({ kind, location });
+  if (!res.ok) return res;
+
+  return { ok: true, date: res.date, already: false, at: new Date().toISOString() };
+}
+
+/**
+ * "I have read last week's report" — the Cancel button on the Monday dialog.
+ *
+ * SELF-ONLY and PERIOD-PINNED: it always writes for the caller, and always for
+ * the week `reportedWeekFor(today)` resolves to on the SERVER. Nothing about
+ * whose row this is, or which week it clears, comes off the wire — so a crafted
+ * request cannot acknowledge someone else's report, and cannot pre-clear a week
+ * that has not happened yet to skip a future dialog.
+ *
+ * The FIGURES do come from the client, because they are a record of what was on
+ * the screen rather than an input to any decision (see the migration note). They
+ * are clamped to sane bounds so a tampered payload cannot write nonsense into
+ * the audit trail, and they gate nothing at all.
+ *
+ * Idempotent: the unique (employee, week) index absorbs a double-click.
+ */
+export async function acknowledgeWeekLoss(input: {
+  daysLost: number;
+  moneyLost: number;
+}): Promise<ActionResult<{ weekStart: string }>> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id, "write");
+  if (limited) return limited;
+
+  const tz = me.timezone || "Asia/Kolkata";
+  const { weekStart } = reportedWeekFor(localDateString(tz));
+
+  // Record-keeping only — clamped, never trusted, never used in a decision.
+  const clamp = (n: unknown, hi: number) => {
+    const v = Number(n);
+    return Number.isFinite(v) ? Math.min(Math.max(v, 0), hi) : 0;
+  };
+
+  try {
+    await acknowledgeWeek(me.id, weekStart, {
+      daysLost: clamp(input?.daysLost, 31),
+      moneyLost: clamp(input?.moneyLost, 100_000_000),
+    });
+    // The punch card and the dialog both live on this page, and the gate above
+    // reads the row we just wrote — so the page has to re-render for the clock
+    // to unlock.
+    revalidatePath("/attendance");
+    return { ok: true, weekStart };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }}

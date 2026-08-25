@@ -59,6 +59,30 @@ export function ratio(x: number, n: number): Ratio {
   return { x: safeX, n: safeN, pct: safeN === 0 ? 0 : Math.round((safeX / safeN) * 100) };
 }
 
+/**
+ * The four discipline headline ratios, each as a share of days actually
+ * attended.
+ *
+ * PURE, and it lives here rather than beside the loader on purpose: this is
+ * arithmetic over an already-fetched `AttendanceMetrics`, and the salary screen
+ * renders it from a CLIENT component. Keeping it in the server-only query module
+ * dragged `server-only` (and with it drizzle and the db handle) into the client
+ * bundle, which fails the build outright. Nothing here touches I/O.
+ */
+export function headlineRatios(m: AttendanceMetrics): {
+  late: Ratio;
+  lateWaived: Ratio;
+  startedEarly: Ratio;
+  leftEarly: Ratio;
+} {
+  return {
+    late: ratio(m.lateDays, m.attendedDays),
+    lateWaived: ratio(m.lateWaivedDays, m.attendedDays),
+    startedEarly: ratio(m.startedEarlyDays, m.attendedDays),
+    leftEarly: ratio(m.leftEarlyDays, m.attendedDays),
+  };
+}
+
 /** "3/30" */
 export function fmtRatio(r: Ratio): string {
   return `${trimNum(r.x)}/${trimNum(r.n)}`;

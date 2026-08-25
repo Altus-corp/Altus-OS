@@ -5,8 +5,14 @@ import {
   computeSalary,
   computeHourlySalary,
   computeFixedFeeSalary,
+  computeScheduleHourlySalary,
 } from "@/lib/salary/compute";
-import { type WorkerType, type PayBasis, payBasisFor } from "@/lib/attendance/worker-type";
+import {
+  type WorkerType,
+  type PayBasis,
+  earnsOvertime,
+  payBasisFor,
+} from "@/lib/attendance/worker-type";
 import { daysInMonth, fyForMonth } from "@/lib/salary/period";
 import {
   listSalaryProfiles,
@@ -43,10 +49,58 @@ export interface MonthInputRow {
   workedMinutes: number; // actual worked minutes this month (hourly basis)
   hourlyProfile: { monthlyPayAtTarget: number; weeklyTargetHours: number };
   feeProfile: { monthlyFee: number };
+  /**
+   * SCHEDULE-BASED HOURLY PAYROLL (spec §1/§13/§14).
+   *
+   * Present only for app-graded months (SALARY_PUNCH_CUTOVER onward). When set,
+   * pay is `floor(payableHours) × (monthlySalary ÷ monthlyTargetHours)` instead
+   * of the old `per-day rate × payable days`. Absent on frozen historical
+   * months, which deliberately keep computing exactly as they were paid.
+   */
+  payroll?: {
+    monthlyTargetHours: number;
+    payableHoursRaw: number;
+    dailyTargetHours: number;
+    chargeableHalfDays: number;
+    /**
+     * Month-end surplus that survived covering every short week, in hours.
+     * Raw and worker-type-blind: whether it becomes MONEY is decided below by
+     * `earnsOvertime`. A full-timer accrues exactly the same surplus and simply
+     * is not paid for it.
+     */
+    netSurplusHours: number;
+  };
 }
 
 /** Route a MonthInputRow to the correct pure pay function by its basis. */
 export function computeForRow(r: MonthInputRow): SalaryBreakdown {
+  // ── HOUR-BASED PAY (spec §14) ────────────────────────────────────────────
+  // The primary method for anyone whose pay tracks attendance. Applies only
+  // when the month carries a schedule-derived payroll view — i.e. app-graded
+  // months. Fixed-fee (project/remote) is excluded on purpose: a retainer is
+  // not hours. Frozen historical months fall through to the legacy paths
+  // below and are never re-derived.
+  if (r.payroll && r.payBasis !== "fixed_fee" && r.payroll.monthlyTargetHours > 0) {
+    const monthlySalary =
+      r.payBasis === "hourly" ? r.hourlyProfile.monthlyPayAtTarget : r.annualCtc / 12;
+    return computeScheduleHourlySalary({
+      monthlySalary,
+      monthlyTargetHours: r.payroll.monthlyTargetHours,
+      payableHoursRaw: r.payroll.payableHoursRaw,
+      chargeableHalfDays: r.payroll.chargeableHalfDays,
+      dailyTargetHours: r.payroll.dailyTargetHours,
+      // THE overtime gate. Interns (part-time + afternoon/college shift) are
+      // paid the leftover surplus at their normal hourly rate; everyone else
+      // gets 0, so their surplus stays what it always was — credit against a
+      // short week inside the same month, never cash.
+      overtimeHours: earnsOvertime(r.workerType) ? r.payroll.netSurplusHours : 0,
+      ptExempt: r.input.ptExempt,
+      tdsMonthly: r.input.tdsMonthly,
+      advances: r.input.advances,
+      pendingBalanceIn: r.input.pendingBalanceIn,
+    });
+  }
+
   if (r.payBasis === "hourly") {
     return computeHourlySalary({
       monthlyPayAtTarget: r.hourlyProfile.monthlyPayAtTarget,
@@ -112,10 +166,32 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
   // payableDays + late for day-based pay, plus workedMinutes for hourly (part-
   // time) pay — both come from the same attendance summary.
   let payableFor: (id: string) => { payableDays: number; late: number; workedMinutes: number };
+  /**
+   * Schedule-derived payroll view, per employee (spec §13). Populated ONLY for
+   * app-graded months — the frozen sheet era keeps its day-based figures so
+   * already-paid history never moves.
+   */
+  let payrollFor: (id: string) => MonthInputRow["payroll"] = () => undefined;
   if (month >= "2026-08") {
     const dash = await getMonthDashboard(y, m, today);
     const byId = new Map(dash.map((r) => [r.employeeId, r.summary]));
+    const payrollById = new Map(dash.map((r) => [r.employeeId, r.payroll]));
     payableFor = (id) => ({ payableDays: byId.get(id)?.payableDays ?? 0, late: byId.get(id)?.late ?? 0, workedMinutes: byId.get(id)?.totalWorkedMinutes ?? 0 });
+    payrollFor = (id) => {
+      const pr = payrollById.get(id);
+      if (!pr) return undefined;
+      return {
+        monthlyTargetHours: pr.targetHours,
+        // Precise hours in, rounded DOWN inside computeScheduleHourlySalary —
+        // the exact figure stays available for reporting (spec §2).
+        payableHoursRaw: pr.payableMinutesRaw / 60,
+        dailyTargetHours: pr.dailyTargetMinutes / 60,
+        chargeableHalfDays: pr.chargeableHalfDays,
+        // Netted across the WHOLE month by `payableHoursForMonth` — a short week
+        // cancels a long one, so this is genuine extra time rather than a swing.
+        netSurplusHours: pr.netSurplusMinutes / 60,
+      };
+    };
   } else if (month === "2026-07") {
     const dash = await getMonthDashboardMerged(y, m, today);
     const byId = new Map(dash.map((r) => [r.employeeId, r.summary]));
@@ -128,6 +204,7 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
   const rows: MonthInputRow[] = [];
   for (const p of profiles) {
     const { payableDays, late, workedMinutes } = payableFor(p.employeeId);
+    const payroll = payrollFor(p.employeeId);
     const payBasis = payBasisFor(p.workerType);
     // part-timers are hourly and earn below the PT threshold → PT-exempt.
     const ptExempt = payBasis === "hourly" ? true : isPtExempt({
@@ -151,6 +228,7 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
       daysInMonth: dim,
       annualCtc: p.annualCtc,
       hasProfile,
+      payroll,
       input: {
         annualCtc: p.annualCtc,
         payableDays,

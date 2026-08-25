@@ -1,10 +1,17 @@
 "use client";
 
 /**
- * Task Attachments card. Renders a task's files as clickable cards (open the
- * short-TTL signed URL in a new tab), with hover-to-delete and, when editable,
- * a dashed add tile backed by a hidden file input. Uploads go through the
- * attachment Server Actions and refresh the server-rendered list.
+ * Task Attachments card. Renders a task's files as a horizontal strip of
+ * cards (click opens the short-TTL signed URL in a new tab), with hover-to-
+ * delete and, when editable, a dashed add tile backed by a hidden file input.
+ * Uploads go through the attachment Server Actions and refresh the
+ * server-rendered list.
+ *
+ * Images get a hover lightbox. It is positioned `fixed` off a measured
+ * `getBoundingClientRect()` rather than `absolute` inside the card, because the
+ * strip is an `overflow-x-auto` scroller — an absolutely positioned popover
+ * would be clipped by it on every axis, which is the whole reason a preview
+ * that "works" in isolation shows up as a sliver in a scrolling row.
  */
 import { useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -36,6 +43,9 @@ function FileTypeIcon({ mime }: { mime: string | null }) {
   return <FileIcon className="h-5 w-5 text-ink-subtle" aria-hidden />;
 }
 
+/** The hovered image and where on screen to hang its preview. */
+type Preview = { id: string; url: string; name: string; left: number; top: number };
+
 export function TaskAttachments({
   taskId,
   items,
@@ -48,6 +58,7 @@ export function TaskAttachments({
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [uploading, setUploading] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   function handleFiles(fileList: FileList | null) {
@@ -83,10 +94,29 @@ export function TaskAttachments({
   const isEmpty = items.length === 0;
 
   return (
-    <section className="rounded-2xl border border-hairline bg-white p-4 sm:p-5">
+    <section className="rounded-2xl border border-[#EBE7E0] bg-white p-4 shadow-xs">
+      {/* Hover lightbox. `pointer-events-none` so it can never sit between the
+          cursor and the card that spawned it — which would flicker it on and
+          off as the two fought over the pointer. */}
+      {preview && (
+        <div
+          className="pointer-events-none fixed z-[80] w-64 -translate-x-1/2 -translate-y-full rounded-xl border border-[#EBE7E0] bg-white p-1.5 shadow-2xl"
+          style={{ left: preview.left, top: preview.top - 8 }}
+        >
+          <img
+            src={preview.url}
+            alt=""
+            className="h-40 w-full rounded-lg bg-[#F7F4EF] object-contain"
+          />
+          <p className="truncate px-1 pt-1.5 text-[11px] font-medium text-slate-500" title={preview.name}>
+            {preview.name}
+          </p>
+        </div>
+      )}
+
       <div className="flex items-center justify-between gap-3">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-ink-strong">
-          <FileIcon className="h-4 w-4 text-ink-subtle" aria-hidden />
+          <FileIcon className="h-4 w-4 text-slate-400" aria-hidden />
           Attachments
         </h3>
         {items.length > 0 && (
@@ -95,15 +125,31 @@ export function TaskAttachments({
       </div>
 
       {isEmpty && !canEdit ? (
-        <p className="mt-4 rounded-xl border border-dashed border-hairline bg-surface-soft/50 px-3 py-6 text-center text-sm text-ink-subtle">
+        <p className="mt-4 rounded-xl border border-dashed border-[#E6E1D8] bg-[#F7F4EF] px-3 py-6 text-center text-sm text-slate-500">
           No attachments.
         </p>
       ) : (
-        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        // A horizontal shelf, not a grid: attachments are a short list read
+        // left-to-right, and a 2-col grid made three files occupy two rows of
+        // half-empty cards. `-mx-1 px-1` keeps focus rings from being clipped
+        // by the scroller's own edge.
+        <div className="-mx-1 mt-3 flex snap-x gap-3 overflow-x-auto px-1 pb-1">
           {items.map((att) => (
             <div
               key={att.id}
-              className="group relative flex items-center gap-3 rounded-xl border border-hairline bg-surface-soft/40 p-3 transition-colors hover:bg-surface-soft"
+              onMouseEnter={(e) => {
+                if (!att.mime?.startsWith("image/") || !att.url) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setPreview({
+                  id: att.id,
+                  url: att.url,
+                  name: att.fileName,
+                  left: r.left + r.width / 2,
+                  top: r.top,
+                });
+              }}
+              onMouseLeave={() => setPreview((prev) => (prev?.id === att.id ? null : prev))}
+              className="group relative flex w-[230px] shrink-0 snap-start items-center gap-3 rounded-xl border border-[#E6E1D8] bg-[#F7F4EF] p-3 transition-colors hover:bg-white"
             >
               <a
                 href={att.url ?? undefined}
@@ -115,14 +161,14 @@ export function TaskAttachments({
                   if (!att.url) e.preventDefault();
                 }}
               >
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-hairline bg-white">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-[#E6E1D8] bg-white">
                   <FileTypeIcon mime={att.mime} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-ink-strong" title={att.fileName}>
+                  <span className="block truncate text-sm font-medium text-slate-800" title={att.fileName}>
                     {att.fileName}
                   </span>
-                  <span className="block text-xs tabular-nums text-ink-subtle">
+                  <span className="block text-xs tabular-nums text-slate-500">
                     {formatBytes(att.sizeBytes)}
                     {att.uploadedByName ? ` · ${att.uploadedByName}` : ""}
                   </span>
@@ -148,7 +194,7 @@ export function TaskAttachments({
               type="button"
               onClick={() => fileRef.current?.click()}
               disabled={uploading || isPending}
-              className="flex min-h-[68px] items-center justify-center gap-2 rounded-xl border border-dashed border-hairline bg-white px-3 py-3 text-sm font-medium text-ink-muted transition-colors hover:border-altus-red/40 hover:bg-surface-soft/60 hover:text-ink-strong disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex min-h-[68px] w-[150px] shrink-0 snap-start items-center justify-center gap-2 rounded-xl border border-dashed border-[#E6E1D8] bg-white px-3 py-3 text-sm font-medium text-slate-500 transition-colors hover:border-[#B80D22]/40 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
               aria-label="Add attachment"
             >
               {uploading ? (
