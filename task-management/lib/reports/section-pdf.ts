@@ -48,6 +48,7 @@ const COLORS = {
   headBg: "#0f172a",
   ink: "#0f172a",
   inkSoft: "#475569",
+  inkMuted: "#64748B",
   inkFaint: "#94a3b8",
   rule: "#e2e8f0",
   ruleBrand: "#fecaca",
@@ -55,22 +56,30 @@ const COLORS = {
   nest: "#f1f5f9",
 };
 
-/* ── The layout grid, stated once ─────────────────────────────────────────
-   Every number the renderer positions against lives here. Scattered magic
-   offsets are how the first version drifted into collision. */
-// 60pt is 80px at 96dpi — the `h-20` band the brief asks for, and it is the
-// height the CONTENT actually needs: the logo box runs 34→70, the sub-tag sits
-// at 72 and descends to ~84 at 10pt, so a 46pt band put the rule at 80 and drew
-// it straight through the words "Operational Insights". Measured, not guessed.
-const HEADER_H = 60; // branding band
-const HEADER_GAP = 14; // rule → title
-const TITLE_H = 20;
-const SUBTITLE_H = 16;
-const META_H = 14;
-const ROW_H = 17;
-const NEST_ROW_H = 15;
-const HEAD_ROW_H = 22;
-const FOOTER_H = 30;
+/* ── THE VERTICAL BUDGET ─────────────────────────────────────────
+   Every number the renderer positions against lives here, and they are not
+   guesses — they are solved for a target: TWENTY-FIVE rows on one A4 landscape
+   sheet. On a 595.28pt page with 12mm (34pt) margins:
+
+     floor  = 595.28 - 34 (margin) - 26 (footer)          = 535.3
+     table  = 34 + BRAND_H(32) + GAP(12) + TITLE(22)
+              + SUBTITLE(13) + PILL(21) + META(12) + 6    = 152
+              + HEAD_ROW_H(20)                            = 172
+     rows   = 535.3 - 172 = 363.3 available
+     25 rows x ROW_H(14) = 350                            ✓ fits, 13pt spare
+
+   Change any constant here and that sum has to be re-run; the row-capacity
+   test in tests/unit/section-pdf.test.ts re-runs it for you. */
+const BRAND_H = 32; // logo + stamp band
+const HEADER_GAP = 12; // rule → title
+const TITLE_H = 22; // 18pt bold
+const SUBTITLE_H = 13; // 10pt muted
+const PILL_H = 21; // the count badge, on its own row
+const META_H = 12;
+const ROW_H = 14;
+const NEST_ROW_H = 12.5;
+const HEAD_ROW_H = 20;
+const FOOTER_H = 26;
 
 type Doc = InstanceType<typeof PDFDocument>;
 
@@ -108,107 +117,94 @@ function alignOf(col: ReportColumn, i: number): "left" | "right" | "center" {
 }
 
 /**
- * The branding band and the title block.
+ * THREE STACKED ROWS, each owning its own band. Returns the y the table starts
+ * at.
  *
- * Two fixed columns that split the content width in half, so the left-hand
- * branding and the right-hand metadata cannot reach each other however long
- * either grows. Returns the y the table should start at.
+ *   Row 1  logo left · generated stamp right — two halves that cannot meet
+ *   Row 2  title, then subtitle, each on its own full-width line
+ *   Row 3  the count pill, alone, BELOW the title
+ *
+ * The pill used to sit inline after the subtitle, which was safe only while the
+ * subtitle was short. On its own row it cannot be pushed anywhere near the
+ * branding no matter how long either string gets.
  */
 function header(doc: Doc, report: SectionReport, left: number, width: number, now: Date): number {
   const top = doc.page.margins.top;
   const half = width / 2 - 12;
   const rightX = left + width - half;
 
-  // LEFT — logo in a fixed 120x36 box, contained. `fit` constrains both axes;
-  // `width` alone is what let a 973x1074 asset become 119pt tall.
-  let brandTextY = top;
+  // ROW 1 — logo in a fixed 110x28 box, contained. `fit` constrains BOTH axes;
+  // `width` alone is what let a 973x1074 asset become 119pt tall and run
+  // through everything below it.
   if (existsSync(LOGO_PATH)) {
     try {
       // `fit` alone — left/top is pdfkit's default anchor, and its types only
       // accept center/right and center/bottom for the overrides.
-      doc.image(LOGO_PATH, left, top, { fit: [120, 36] });
-      brandTextY = top + 36 + 2;
+      doc.image(LOGO_PATH, left, top, { fit: [110, 28] });
     } catch {
       /* missing or corrupt asset — the band still renders as text */
     }
   }
   doc
     .font("Helvetica-Bold")
-    .fontSize(10)
-    .fillColor(COLORS.inkSoft)
-    .text("Altus Corp · Operational Insights", left, brandTextY, {
-      width: half,
-      lineBreak: false,
-      ellipsis: true,
-    });
-
-  // RIGHT — metadata, right-aligned inside its own half.
-  doc
-    .font("Helvetica-Bold")
-    .fontSize(9)
+    .fontSize(8.5)
     .fillColor(COLORS.ink)
-    .text(`Generated: ${stamp(now)}`, rightX, top + 2, {
+    .text(`Generated ${stamp(now)}`, rightX, top + 4, {
       width: half,
       align: "right",
       lineBreak: false,
     });
   doc
     .font("Helvetica")
-    .fontSize(8.5)
+    .fontSize(7.5)
     .fillColor(COLORS.inkFaint)
-    .text("Filter: Active View Snapshot", rightX, top + 15, {
+    .text("Altus Corp · Executive Dashboard Report", rightX, top + 16, {
       width: half,
       align: "right",
       lineBreak: false,
     });
 
   // The band's closing rule, at a FIXED offset — not wherever the text ended.
-  const ruleY = top + HEADER_H;
+  const ruleY = top + BRAND_H;
   doc.save().moveTo(left, ruleY).lineTo(left + width, ruleY).lineWidth(1).stroke(COLORS.ruleBrand).restore();
 
   let cursor = ruleY + HEADER_GAP;
 
-  // TITLE — its own full-width line, below the band. This is what stops it
-  // running under the timestamp: the two are no longer on the same row.
+  // ROW 2 — title on its own full-width line. This is what stops it running
+  // under the timestamp: the two are no longer on the same row.
   doc
     .font("Helvetica-Bold")
-    .fontSize(15)
+    .fontSize(18)
     .fillColor(COLORS.ink)
     .text(report.title.toUpperCase(), left, cursor, {
       width,
       lineBreak: false,
       ellipsis: true,
-      characterSpacing: 0.6,
+      characterSpacing: 0.4,
     });
   cursor += TITLE_H;
 
-  // SUBTITLE, with the record-count pill INLINE after it — measured, never
-  // floated, so it cannot land on top of the branding above.
-  if (report.subtitle || report.summary) {
-    const subtitle = report.subtitle ?? "";
-    doc.font("Helvetica").fontSize(8.5).fillColor(COLORS.inkSoft);
-    const subW = subtitle ? Math.min(doc.widthOfString(subtitle), width * 0.7) : 0;
-    if (subtitle) {
-      doc.text(subtitle, left, cursor + 3, { width: subW + 2, lineBreak: false, ellipsis: true });
-    }
-    if (report.summary) {
-      doc.font("Helvetica-Bold").fontSize(8);
-      const pillW = doc.widthOfString(report.summary) + 16;
-      const pillX = subtitle ? left + subW + 10 : left;
-      doc
-        .save()
-        .roundedRect(pillX, cursor, pillW, 15, 7.5)
-        .fill(COLORS.brandSoft)
-        .restore();
-      doc
-        .fillColor(COLORS.brandInk)
-        .text(report.summary, pillX, cursor + 4, {
-          width: pillW,
-          align: "center",
-          lineBreak: false,
-        });
-    }
+  if (report.subtitle) {
+    doc
+      .font("Helvetica")
+      .fontSize(10)
+      .fillColor(COLORS.inkMuted)
+      .text(report.subtitle, left, cursor, { width, lineBreak: false, ellipsis: true });
     cursor += SUBTITLE_H;
+  }
+
+  // ROW 3 — the count badge, standalone. Measured so the capsule wraps the
+  // text rather than the text being centred in a guessed box.
+  if (report.summary) {
+    doc.font("Helvetica-Bold").fontSize(8);
+    const pillW = doc.widthOfString(report.summary) + 20;
+    doc.save().roundedRect(left, cursor + 2, pillW, 16, 8).fill(COLORS.brandSoft).restore();
+    doc.fillColor(COLORS.brandInk).text(report.summary, left, cursor + 7, {
+      width: pillW,
+      align: "center",
+      lineBreak: false,
+    });
+    cursor += PILL_H;
   }
 
   // FILTER LINE — what the reader had applied. Without it a printed table is a
@@ -290,6 +286,7 @@ export function renderSectionPdf(report: SectionReport, now: Date = new Date()):
       // Landscape: these tables run to eleven columns, and portrait would
       // either clip them or shrink the type past reading size.
       layout: "landscape",
+      // 12mm all round, the `@page { margin: 12mm }` the brief asks for.
       margins: { top: 34, bottom: 34, left: 34, right: 34 },
       // REQUIRED for the footer pass: "Page 1 of N" cannot be written until the
       // body is laid out, and without buffering pdfkit has already flushed the
@@ -351,7 +348,7 @@ export function renderSectionPdf(report: SectionReport, now: Date = new Date()):
         const hot = col.tone === "count" && cell !== "0" && cell !== "" && cell !== "—";
         doc
           .font(hot || (depth === 0 && i === 0) ? "Helvetica-Bold" : "Helvetica")
-          .fontSize(depth > 0 ? 7.5 : 8.5)
+          .fontSize(depth > 0 ? 7 : 8)
           .fillColor(hot ? COLORS.brandInk : depth > 0 ? COLORS.inkSoft : COLORS.ink)
           .text(cell, left + cols.x[i]! + 6 + indent, y + (rowH - 9) / 2, {
             width: cols.w[i]! - 12 - indent,

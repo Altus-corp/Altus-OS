@@ -178,30 +178,39 @@ const find = (items: ReturnType<typeof readText>, needle: string) =>
   items.find((i) => i.text.includes(needle));
 
 describe("nothing overlaps anything", () => {
-  it("stacks branding, title, subtitle, filters and the table in that order", async () => {
+  it("stacks the band, title, subtitle, pill, filters and table in that order", async () => {
     const items = readText(await renderSectionPdf(wide, AT));
-    const brand = find(items, "Operational Insights")!;
-    const stampRow = find(items, "Generated:")!;
+    const stampRow = find(items, "Generated ")!;
+    const bandTag = find(items, "Executive Dashboard Report")!;
     const title = find(items, "WHO IS DELEGATING")!;
+    const subtitle = find(items, "Targets for this window")!;
+    const pill = find(items, "14 managers")!;
     const filters = find(items, "Date Range:")!;
     const head = find(items, "MANAGER / MEMBER")!;
 
-    // The stamp shares the band with the branding but lives in the RIGHT half —
-    // this is the pair that used to collide when the title ran full width.
-    expect(stampRow.x).toBeGreaterThan(brand.x + 300);
+    // Row 1 is two halves. The logo occupies the left (an image, so it has no
+    // text run of its own); both text runs must sit in the RIGHT half, which is
+    // what keeps them clear of it.
+    expect(stampRow.x).toBeGreaterThan(400);
+    expect(bandTag.x).toBeGreaterThan(400);
 
-    // Strictly descending down the page, each on its own line.
-    expect(title.top).toBeGreaterThan(brand.top);
-    expect(filters.top).toBeGreaterThan(title.top);
+    // Strictly descending, each element on its own line. The pill is BELOW the
+    // title now — inline after the subtitle was only ever safe while the
+    // subtitle stayed short.
+    expect(title.top).toBeGreaterThan(stampRow.top);
+    expect(subtitle.top).toBeGreaterThan(title.top);
+    expect(pill.top).toBeGreaterThan(subtitle.top);
+    expect(filters.top).toBeGreaterThan(pill.top);
     expect(head.top).toBeGreaterThan(filters.top);
   });
 
-  it("clears the header rule — the sub-tag used to be drawn through it", async () => {
+  it("keeps the band's text above its closing rule", async () => {
     const items = readText(await renderSectionPdf(wide, AT));
-    const brand = find(items, "Operational Insights")!;
-    // Band is 34 → 34 + HEADER_H(60) = 94. A 10pt baseline at 79 descends to
-    // ~82, so it must sit clear of 94 rather than straddling it.
-    expect(brand.top).toBeLessThan(94 - 8);
+    const bandTag = find(items, "Executive Dashboard Report")!;
+    // The rule sits at top(34) + BRAND_H(32) = 66. A 7.5pt baseline at ~56
+    // descends to ~58, so it must clear 66 rather than straddle it — the fault
+    // the old 10pt sub-tag had against a 60pt band.
+    expect(bandTag.top).toBeLessThan(66 - 5);
   });
 
   it("puts the footer at the BOTTOM of every page", async () => {
@@ -212,5 +221,47 @@ describe("nothing overlaps anything", () => {
     expect(feet.length).toBeGreaterThan(1); // one per page
     for (const f of feet) expect(f.top).toBeGreaterThan(PAGE_H * 0.85);
     expect(feet.map((f) => f.text)).toContain("Page 1 of " + feet.length);
+  });
+});
+
+/**
+ * SINGLE-PAGE CAPACITY.
+ *
+ * The vertical budget in section-pdf.ts is solved for 25 rows on one sheet.
+ * That sum is spread across nine constants, so it is exactly the kind of thing
+ * that decays silently when one of them is nudged — a report that used to fit
+ * quietly becomes two pages and nobody notices until it is in an inbox.
+ */
+describe("one page holds 25 rows", () => {
+  const pageCount = (pdf: Buffer) =>
+    (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) ?? []).length;
+
+  const sized = (n: number): SectionReport => ({
+    title: "Overdue Tasks by Person",
+    subtitle: "On-time rate & late spread — heaviest overdue burden first",
+    meta: [{ label: "Date Range", value: "Last 7 Days" }],
+    summary: `${n} People`,
+    columns: [
+      { label: "Person", weight: 3, align: "left" },
+      { label: "On-time rate", weight: 1.4, align: "center" },
+      { label: "15+ late", weight: 1, align: "right", tone: "count" },
+      { label: "Late", weight: 1, align: "right", tone: "count" },
+    ],
+    rows: Array.from({ length: n }, (_, i) => [`Person ${i + 1}`, "80%", String(i % 4), String(i)]),
+  });
+
+  it("fits 25 and only spills at 26", async () => {
+    expect(pageCount(await renderSectionPdf(sized(25), AT))).toBe(1);
+    expect(pageCount(await renderSectionPdf(sized(26), AT))).toBe(2);
+  });
+
+  it("adds no trailing blank page — every sheet carries rows", async () => {
+    // The old footer wrote past `page.maxY()`, and pdfkit answers that by
+    // silently starting a new page. Three writes per page meant 2-3 blank
+    // sheets trailing every export. A page count that tracks the row count
+    // exactly is what proves they are gone.
+    for (const [rows, pages] of [[5, 1], [25, 1], [26, 2], [50, 2], [51, 3]] as const) {
+      expect(pageCount(await renderSectionPdf(sized(rows), AT))).toBe(pages);
+    }
   });
 });

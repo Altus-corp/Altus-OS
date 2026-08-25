@@ -89,6 +89,22 @@ export function reportFilename(title: string, when: Date): string {
   return `Altus_${slug}_${day}${month}${when.getUTCFullYear()}.pdf`;
 }
 
+/**
+ * `Overdue_Tasks_by_Person_Snapshot.pdf` — the EMAIL attachment name.
+ *
+ * Deliberately undated, unlike the download name. A download lands in a folder
+ * beside last week's copy and needs the date to be told apart; an attachment
+ * arrives in a thread that already carries its own timestamp, and a date in the
+ * filename there just makes it longer to read on a phone.
+ */
+export function snapshotFilename(title: string): string {
+  const slug = title
+    .replace(/[^a-zA-Z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 60);
+  return `${slug}_Snapshot.pdf`;
+}
+
 /** The WhatsApp message body. Kept here so the picker and any future caller
  *  cannot drift into two wordings. */
 export function whatsappMessage(employeeName: string, sectionTitle: string): string {
