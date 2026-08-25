@@ -57,28 +57,22 @@ import {
 } from "@/lib/validators/attendance";
 import { getSupabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/supabase/admin";
 import { withTimeout } from "@/lib/db/with-timeout";
+import { CLOSEOUT_BLOCK_MESSAGE, CLOSEOUT_REDIRECT_TO } from "@/lib/attendance/closeout-gate";
 
 type ActionResult<T = unknown> =
   | ({ ok: true } & T)
   | { ok: false; error: string };
 
 /**
- * The close-out redirect contract, shared by the gate below and the Attendance
- * page's punch card.
- *
- * WHY A STRUCTURED FIELD AND NOT A STRING MATCH: the punch card already routes
- * two other ritual gates by sniffing the error text for "Goals › Commit" /
- * "Goals › Approve". That works until someone rewords a message, at which point
- * the deep-link silently stops happening and nobody notices. This gate returns
- * the destination explicitly so a copy edit can never break the navigation.
+ * The close-out redirect contract now lives in `lib/attendance/closeout-gate`
+ * — a `"use server"` module may export ONLY async functions, so declaring these
+ * two constants here was a hard build failure. See that file for why the gate
+ * returns a destination rather than relying on the message text.
  *
  * `redirectTo` is OPTIONAL on the failure branch — every other refusal in this
  * file keeps returning a plain `{ ok: false, error }` and every existing caller
  * that only reads `.ok` / `.error` is unaffected.
  */
-export const CLOSEOUT_REDIRECT_TO = "/my-day";
-export const CLOSEOUT_BLOCK_MESSAGE =
-  "Please finish your day before checking out. Review your day and click Finish My Day to complete checkout.";
 
 /** `punchAttendance`'s result: the shared shape plus the optional redirect hint. */
 type PunchActionResult =
