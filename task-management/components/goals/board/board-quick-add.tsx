@@ -88,7 +88,6 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
   const [target, setTarget] = React.useState("");
   const [actual, setActual] = React.useState("");
   const [targetDate, setTargetDate] = React.useState("");
-  const [weight, setWeight] = React.useState("100");
   const [team, setTeam] = React.useState<TeamMemberWeight[]>([]);
   // "Part of Project?" — Yes reveals the project + (optional) vendor pickers.
   const [isProject, setIsProject] = React.useState(false);
@@ -158,7 +157,6 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
     setTarget("");
     setActual("");
     setTargetDate("");
-    setWeight("100");
     setTeam([]);
     setIsProject(false);
     setProjectNodeId("");
@@ -179,8 +177,6 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
     setError(null);
     setSaving(true);
 
-    const parsedWeight = Number.parseInt(weight, 10);
-    const w = Number.isFinite(parsedWeight) ? Math.max(0, Math.min(1000, parsedWeight)) : 100;
     const numOrNull = (s: string): string | null => {
       const v = s.trim();
       if (!v) return null;
@@ -196,7 +192,6 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
       actualQty: numOrNull(actual),
       teamInvolved: team.length ? team : null,
       notes: notes.trim() || null,
-      weight: w,
       // "Part of Project?" — the refs only ride along when the answer is Yes.
       isProject,
       projectNodeId: isProject ? projectNodeId || null : null,
@@ -218,7 +213,7 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
       actualQty: fields.actualQty,
       teamInvolved: fields.teamInvolved,
       notes: fields.notes,
-      weight: fields.weight,
+      weight: 100,
       targetDate: fields.targetDate,
       parentGoalId: props.parent?.id ?? null,
     };
@@ -452,8 +447,8 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
             />
           </label>
 
-          {/* 3 · Actual · Target · Weight — one row. */}
-          <div className="grid gap-3 sm:grid-cols-3">
+          {/* 2 · Actual · Target — one row. */}
+          <div className="grid gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-[12px] font-bold text-ink-soft">Actual</span>
               <input
@@ -472,20 +467,6 @@ export const BoardQuickAdd = React.forwardRef<BoardQuickAddHandle, Props>(
                 onChange={(e) => setTarget(e.target.value)}
                 inputMode="decimal"
                 placeholder="e.g. 100"
-                className={`h-10 w-full rounded-md border bg-white px-2.5 text-[14px] font-bold tabular-nums text-ink-strong focus:border-altus-red ${FOCUS_RING}`}
-                style={{ borderColor: "var(--color-hairline-strong)" }}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[12px] font-bold text-ink-soft">Weight</span>
-              <input
-                type="number"
-                min={0}
-                max={1000}
-                step={1}
-                value={weight}
-                onChange={(e) => setWeight(e.target.value)}
-                placeholder="100"
                 className={`h-10 w-full rounded-md border bg-white px-2.5 text-[14px] font-bold tabular-nums text-ink-strong focus:border-altus-red ${FOCUS_RING}`}
                 style={{ borderColor: "var(--color-hairline-strong)" }}
               />

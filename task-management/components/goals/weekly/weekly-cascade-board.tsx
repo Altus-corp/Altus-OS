@@ -293,7 +293,7 @@ export function WeeklyCascadeBoard({
     [completion, areaFilter, typeFilter, goalTypeLabel],
   );
 
-  // Sort comparator — mirrors the level boards' (Sr. No. / Score / Weight /
+  // Sort comparator — mirrors the level boards' (Sr. No. / Score /
   // At-risk / A→Z).
   const sortCmp = React.useCallback(
     (a: GoalDTO, b: GoalDTO): number => {
@@ -303,8 +303,6 @@ export function WeeklyCascadeBoard({
           return effectiveGoalPct(b) - effectiveGoalPct(a) || posTie;
         case "score-asc":
           return effectiveGoalPct(a) - effectiveGoalPct(b) || posTie;
-        case "weight":
-          return b.weight - a.weight || posTie;
         case "risk":
           return (
             statusBand(effectiveGoalPct(a)) - statusBand(effectiveGoalPct(b)) ||
@@ -332,11 +330,11 @@ export function WeeklyCascadeBoard({
 
   // ── Export the CURRENTLY-VISIBLE goals to CSV (client-side Blob) ──────
   const exportCsv = React.useCallback(() => {
-    const header = ["Sr", "Goal", "Area", "Weight", "% done", "Status"];
+    const header = ["Sr", "Goal", "Area", "% done", "Status"];
     const body = displayed.map((g, i) => {
       const pct = effectiveGoalPct(g);
       const status = pct >= 100 ? "Done" : pct >= 50 ? "On track" : "At risk";
-      return [String(i + 1), g.title, g.area ?? "", String(g.weight), String(pct), status];
+      return [String(i + 1), g.title, g.area ?? "", String(pct), status];
     });
     const csv = [header, ...body].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8;" });
@@ -854,7 +852,7 @@ function RitualChip({
 /* ------------------------------------------------------------------ */
 /* Weekly quick-add — create ONE weekly goal in the week + person in    */
 /* view. Mirrors board-quick-add's UX AND its full field set            */
-/* (Area · Goal · Measure · Type · Actual · Target · Weight · Team       */
+/* (Area · Goal · Measure · Type · Actual · Target · Team               */
 /* Members) plus the weekly-only "Monthly goal" link. Writes through the */
 /* CASCADE weekly action `addWeekGoal`, which now persists every field   */
 /* onto the weekly_goals row. Keeps the WeeklyGoalDrawer, save-and-add-  */
@@ -895,7 +893,6 @@ const WeeklyQuickAdd = React.forwardRef<
   const [actual, setActual] = React.useState("");
   const [target, setTarget] = React.useState("");
   const [targetDate, setTargetDate] = React.useState("");
-  const [weight, setWeight] = React.useState("100");
   const [team, setTeam] = React.useState<TeamMemberWeight[]>([]);
   const [monthGoalId, setMonthGoalId] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
@@ -921,7 +918,6 @@ const WeeklyQuickAdd = React.forwardRef<
     setActual("");
     setTarget("");
     setTargetDate("");
-    setWeight("100");
     setTeam([]);
     setMonthGoalId("");
     setError(null);
@@ -943,8 +939,6 @@ const WeeklyQuickAdd = React.forwardRef<
     setError(null);
     setSaving(true);
 
-    const parsedWeight = Number.parseInt(weight, 10);
-    const w = Number.isFinite(parsedWeight) ? Math.max(0, Math.min(1000, parsedWeight)) : 100;
     const numOrNull = (s: string): string | null => {
       const v = s.trim();
       if (!v) return null;
@@ -961,7 +955,6 @@ const WeeklyQuickAdd = React.forwardRef<
       category: type.trim() || null,
       actualQty: numOrNull(actual),
       targetQty: numOrNull(target),
-      weight: w,
       teamInvolved: team.length ? team : null,
       monthGoalId: monthGoalId || null,
       targetDate: targetDate.trim() || null,
@@ -1180,23 +1173,6 @@ const WeeklyQuickAdd = React.forwardRef<
             <span className="mt-1 block text-[11.5px] font-medium text-ink-subtle">
               When should this be done? Amber ≤7 days out, red once overdue.
             </span>
-          </label>
-
-          {/* Weight — share of the weekly weighted-completion score. */}
-          <label className="block">
-            <span className="mb-1 block text-[12px] font-bold text-ink-soft">Weight</span>
-            <input
-              type="number"
-              min={0}
-              max={1000}
-              step={1}
-              value={weight}
-              onChange={(e) => setWeight(e.target.value)}
-              placeholder="100"
-              className={`h-10 w-full rounded-md border bg-white px-2.5 text-[14px] font-bold tabular-nums text-ink-strong focus:border-altus-red ${QUICK_ADD_FOCUS_RING}`}
-              style={{ borderColor: "var(--color-hairline-strong)" }}
-            />
-            <span className="mt-1 block text-[11.5px] font-medium text-ink-subtle">share of the week&apos;s score</span>
           </label>
 
           {/* Team members (each with their OWN weight). */}

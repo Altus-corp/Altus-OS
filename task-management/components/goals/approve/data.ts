@@ -29,7 +29,6 @@ export function toApproveGoal(r: typeof weeklyGoals.$inferSelect): ApproveGoal {
     uom: r.uom,
     targetDone: r.targetDone,
     notes: r.notes,
-    weight: r.weight,
     status: r.status,
     pctDone: r.pctDone,
     acceptPct: r.acceptPct,

@@ -20,8 +20,6 @@ export interface BulkGridRow {
   actual: string | null;
   target: string | null;
   category: string | null;
-  /** Explicit weight, or null = auto-distribute the bucket's remaining budget. */
-  weight: number | null;
   delegatedTo: { employeeId: string; name: string; pct: number }[];
 }
 
@@ -46,15 +44,14 @@ interface Draft {
   actual: string;
   target: string;
   category: string;
-  weight: string;
   delegates: Delegate[];
 }
 
 let _seq = 1;
-const blank = (): Draft => ({ id: _seq++, area: "", title: "", uom: "", actual: "", target: "", category: "", weight: "", delegates: [] });
+const blank = (): Draft => ({ id: _seq++, area: "", title: "", uom: "", actual: "", target: "", category: "", delegates: [] });
 
-type CellKey = "area" | "title" | "uom" | "actual" | "target" | "category" | "weight";
-/** Columns in order (matches the xlsx template: Area·Goal·Measure·Actual·Target·Type·Weight). */
+type CellKey = "area" | "title" | "uom" | "actual" | "target" | "category";
+/** Columns in order (matches the xlsx template: Area·Goal·Measure·Actual·Target·Type). */
 const COLS: { key: CellKey; label: string; kind: "select-area" | "select-measure" | "select-type" | "text" | "num"; minW: number }[] = [
   { key: "area", label: "Area", kind: "select-area", minW: 110 },
   { key: "title", label: "Goal Title", kind: "text", minW: 300 },
@@ -62,7 +59,6 @@ const COLS: { key: CellKey; label: string; kind: "select-area" | "select-measure
   { key: "actual", label: "Actual", kind: "num", minW: 78 },
   { key: "target", label: "Target", kind: "num", minW: 78 },
   { key: "category", label: "Type", kind: "select-type", minW: 120 },
-  { key: "weight", label: "Weight", kind: "num", minW: 78 },
 ];
 
 const CELL =
@@ -218,7 +214,7 @@ export function GoalsBulkGrid(props: {
     const text = e.clipboardData.getData("text/plain");
     if (!text || !/[\t\n]/.test(text)) return;
     e.preventDefault();
-    const order: CellKey[] = ["area", "title", "uom", "actual", "target", "category", "weight"];
+    const order: CellKey[] = ["area", "title", "uom", "actual", "target", "category"];
     const parsed: Draft[] = text
       .replace(/\r/g, "")
       .split("\n")
@@ -240,7 +236,6 @@ export function GoalsBulkGrid(props: {
     const out: BulkGridRow[] = rows
       .filter((r) => r.title.trim().length > 0)
       .map((r) => {
-        const w = Number(String(r.weight).replace(/[^0-9.\-]/g, ""));
         return {
           area: r.area.trim() || null,
           title: r.title.trim(),
@@ -248,8 +243,6 @@ export function GoalsBulkGrid(props: {
           actual: r.actual.trim() || null,
           target: r.target.trim() || null,
           category: r.category.trim() || null,
-          // Blank weight → null (server distributes the remaining ≤100% budget).
-          weight: r.weight.trim() && Number.isFinite(w) ? w : null,
           // Per-member accountability weight, edited in the Delegate chip.
           delegatedTo: r.delegates.map((d) => ({ employeeId: d.id, name: d.name, pct: d.pct })),
         };
@@ -258,10 +251,6 @@ export function GoalsBulkGrid(props: {
   }
 
   const filledCount = rows.filter((r) => r.title.trim()).length;
-  const explicitWeight = rows
-    .filter((r) => r.title.trim() && r.weight.trim())
-    .reduce((s, r) => s + (Number(r.weight.replace(/[^0-9.]/g, "")) || 0), 0);
-  const overCap = explicitWeight > 100;
 
   return (
     <div>
@@ -311,7 +300,7 @@ export function GoalsBulkGrid(props: {
                         value={r[c.key]}
                         onChange={(e) => setCell(r.id, c.key, e.target.value)}
                         inputMode="decimal"
-                        placeholder={c.key === "weight" ? "auto" : "0"}
+                        placeholder="0"
                         className={`${CELL} text-center`}
                       />
                     ) : (
@@ -357,13 +346,6 @@ export function GoalsBulkGrid(props: {
           >
             <Plus size={14} strokeWidth={2.6} /> Add row
           </button>
-          <span
-            className="text-[12px] font-bold tabular-nums"
-            style={{ color: overCap ? "var(--color-altus-red)" : "var(--color-ink-subtle)" }}
-            title="Weights per period must total ≤ 100%. Leave a cell blank to auto-split the remainder."
-          >
-            Weights: {explicitWeight}% {overCap ? "— over 100%!" : "· blanks auto-split the rest"}
-          </span>
         </div>
         <button
           type="button"

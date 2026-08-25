@@ -43,7 +43,6 @@ import {
   Gauge,
   Network,
   ShieldCheck,
-  HandCoins,
   Boxes,
   BarChart3,
   LayoutDashboard,
@@ -93,7 +92,6 @@ import {
   buildQuarterBreakdown,
   matchesFilters,
   computeDelegationStats,
-  computeWeightConcentration,
   computeAreaTypeMatrix,
   buildSmartInsights,
   aggregateMeasures,
@@ -436,11 +434,8 @@ export function GoalsDashboard(props: GoalsDashboardProps) {
         </div>
       </div>
 
-      {/* ── Weight distribution beside area × type matrix ── */}
-      <div className="grid grid-cols-2 gap-4 max-lg:grid-cols-1">
-        <WeightDistributionPanel rows={viewRows} />
-        <AreaTypeMatrixPanel rows={viewRows} />
-      </div>
+      {/* ── Area × type matrix ── */}
+      <AreaTypeMatrixPanel rows={viewRows} />
 
       {/* ── 8 · Actual vs target ── */}
       {m.rupee || m.qty ? <ActualVsTargetPanel rows={viewRows} /> : <AccountabilityCallout model={m} />}
@@ -820,8 +815,6 @@ function KpiRow({
   onDrill: (d: Drill) => void;
   reduce: boolean;
 }) {
-  const delegatedWeightPct = model.totalWeight > 0 ? Math.round((model.accountability.delegatedWeight / model.totalWeight) * 100) : 0;
-
   const kpis: Kpi[] = [];
 
   kpis.push({
@@ -852,16 +845,6 @@ function KpiRow({
   });
 
   kpis.push({
-    key: "weight",
-    icon: <Boxes size={16} strokeWidth={2.4} />,
-    label: "Total weight",
-    value: String(model.totalWeight),
-    numeric: model.totalWeight,
-    sub: `across ${model.total} goal${model.total === 1 ? "" : "s"}`,
-    accent: PURPLE,
-  });
-
-  kpis.push({
     key: "delegatedCount",
     icon: <Share2 size={16} strokeWidth={2.4} />,
     label: "Delegated goals",
@@ -873,16 +856,6 @@ function KpiRow({
       model.accountability.delegated > 0
         ? { id: "kpi:delegated", label: "Delegated goals", color: ORANGE, test: (r) => (r.g.delegatedTo ?? []).length > 0 }
         : undefined,
-  });
-
-  kpis.push({
-    key: "delegatedWeight",
-    icon: <HandCoins size={16} strokeWidth={2.4} />,
-    label: "Delegated weight",
-    value: `${delegatedWeightPct}%`,
-    numeric: delegatedWeightPct,
-    sub: `${model.accountability.delegatedWeight} of ${model.totalWeight}`,
-    accent: YELLOW,
   });
 
   kpis.push({
@@ -1392,9 +1365,6 @@ function CoveragePanel({
               >
                 <span className="size-1.5 shrink-0 rounded-full" style={{ background: RED }} />
                 <span className="truncate">{r.g.title}</span>
-                {r.g.weight > 0 && (
-                  <span className="shrink-0 text-[10.5px] tabular-nums text-ink-subtle">w{r.g.weight}</span>
-                )}
               </li>
             ))}
             {coverage.orphans.length > 8 && (
@@ -1510,93 +1480,6 @@ function GroupedBreakdownPanel({
             onBarClick={(row) => onPick(row.label)}
           />
           {activeLabel && <p className="mt-2 text-[11px] font-semibold text-ink-subtle">Selected: {activeLabel}</p>}
-        </>
-      )}
-    </section>
-  );
-}
-
-/* ====================================================================== */
-/* 6b · Weight distribution — heaviest goals in the rollup                */
-/* ====================================================================== */
-
-function WeightDistributionPanel({ rows }: { rows: Row[] }) {
-  const weighted = [...rows].filter((r) => r.g.weight > 0).sort((a, b) => b.g.weight - a.g.weight);
-  const top = weighted.slice(0, 8);
-  const totalWeight = weighted.reduce((s, r) => s + r.g.weight, 0);
-  const maxWeight = top[0]?.g.weight ?? 0;
-  const concentration = computeWeightConcentration(rows);
-
-  return (
-    <section className="wg-rise rounded-2xl px-5 py-4" style={PANEL}>
-      <SectionHeader
-        icon={<Boxes size={17} strokeWidth={2.2} />}
-        title="Weight distribution"
-        subtitle="Which goals carry the most weight in the rollup"
-      />
-
-      {top.length === 0 ? (
-        <p className="py-3 text-[13px] font-semibold text-ink-subtle">No weighted goals yet.</p>
-      ) : (
-        <>
-          <ul className="flex flex-col gap-3">
-            {top.map((r) => {
-              const pct = totalWeight > 0 ? Math.round((r.g.weight / totalWeight) * 100) : 0;
-              const barPct = maxWeight > 0 ? Math.round((r.g.weight / maxWeight) * 100) : 0;
-              const type = pillarOf(r.g);
-              const area = r.g.area?.trim() ? r.g.area.trim() : "Unassigned";
-              return (
-                <li key={r.g.id} className="min-w-0">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="truncate text-[13px] font-bold text-ink-strong" title={r.g.title}>
-                      {r.g.title?.trim() || "Untitled"}
-                    </span>
-                    <span className="shrink-0 text-[12.5px] font-black tabular-nums text-ink-strong">
-                      {r.g.weight} <span className="font-semibold text-ink-subtle">· {pct}%</span>
-                    </span>
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] font-semibold text-ink-subtle">
-                    {area}
-                    {type ? ` · ${type}` : ""}
-                  </div>
-                  <div
-                    className="relative mt-1.5 h-2 w-full overflow-hidden rounded-full"
-                    style={{ background: "var(--color-surface-soft)" }}
-                  >
-                    <span
-                      className="absolute inset-y-0 left-0 rounded-full"
-                      style={{ width: `${barPct}%`, background: BAND_META[r.band].color }}
-                    />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-
-          {weighted.length > top.length && (
-            <p className="mt-3 text-[11px] font-semibold text-ink-subtle tabular-nums">
-              +{weighted.length - top.length} more · {totalWeight} total weight in this view
-            </p>
-          )}
-
-          {concentration && (
-            <div
-              className="mt-3.5 flex items-center gap-2.5 rounded-xl px-3 py-2.5"
-              style={{ background: "color-mix(in srgb, var(--color-altus-red) 6%, transparent)" }}
-            >
-              <span
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg"
-                style={{ background: "color-mix(in srgb, var(--color-altus-red) 14%, transparent)", color: "var(--color-altus-red-deep)" }}
-              >
-                <Boxes size={15} strokeWidth={2.6} />
-              </span>
-              <p className="text-[12.5px] font-semibold leading-snug text-ink-soft">
-                <span className="font-black text-ink-strong tabular-nums">{concentration.topN}</span> goal
-                {concentration.topN === 1 ? "" : "s"} carr{concentration.topN === 1 ? "ies" : "y"}{" "}
-                <span className="font-black text-ink-strong tabular-nums">{concentration.topPct}%</span> of total weight.
-              </p>
-            </div>
-          )}
         </>
       )}
     </section>

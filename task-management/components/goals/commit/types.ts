@@ -13,7 +13,6 @@ export interface CommitGoalRow {
   subject: string | null;
   area: string | null;
   uom: string | null;
-  weight: number;
   /** Owner self-rating 0–100. */
   pctDone: number;
   /** Manager-accepted % (null = not reviewed). Display only. */

@@ -39,7 +39,6 @@ interface FieldState {
   teamInvolved: TeamMember[];
   teamDependencyPct: string;
   delegatedTo: DelegRef[];
-  weight: string;
   notes: string;
   targetDate: string;
 }
@@ -62,7 +61,6 @@ function initial(mode: Mode): FieldState {
         name: d.name,
         pct: d.pct,
       })),
-      weight: String(g.weight),
       notes: g.notes ?? "",
       targetDate: g.targetDate ?? "",
     };
@@ -70,7 +68,7 @@ function initial(mode: Mode): FieldState {
   return {
     area: "", title: "", uom: "", targetQty: "", targetAmount: "",
     actualQty: "", actualAmount: "", teamInvolved: [], teamDependencyPct: "",
-    delegatedTo: [], weight: "100", notes: "", targetDate: "",
+    delegatedTo: [], notes: "", targetDate: "",
   };
 }
 
@@ -151,7 +149,6 @@ export function GoalEditDialog({
       targetAmount: f.targetAmount.trim() === "" ? null : f.targetAmount.trim(),
       teamInvolved: f.teamInvolved.length ? f.teamInvolved : null,
       teamDependencyPct: f.teamDependencyPct.trim() === "" ? null : num(f.teamDependencyPct) ?? null,
-      weight: num(f.weight) ?? 100,
       notes: f.notes.trim() || null,
       // Target date only on month goals (the server ignores it for year/quarter).
       ...(isMonth ? { targetDate: f.targetDate.trim() || null } : {}),
@@ -326,15 +323,9 @@ export function GoalEditDialog({
             </div>
           )}
 
-          <div className="grid grid-cols-[1fr_auto] gap-3">
-            <div>
-              <label className={labelCls}>Notes</label>
-              <textarea value={f.notes} onChange={(e) => upd("notes", e.target.value)} rows={2} className={`${inputCls} mt-1 resize-none`} placeholder="Context, dependencies…" />
-            </div>
-            <div className="w-24">
-              <label className={labelCls}>Weight</label>
-              <input value={f.weight} onChange={(e) => upd("weight", e.target.value)} className={`${inputCls} mt-1`} inputMode="numeric" />
-            </div>
+          <div>
+            <label className={labelCls}>Notes</label>
+            <textarea value={f.notes} onChange={(e) => upd("notes", e.target.value)} rows={2} className={`${inputCls} mt-1 resize-none`} placeholder="Context, dependencies…" />
           </div>
         </div>
 

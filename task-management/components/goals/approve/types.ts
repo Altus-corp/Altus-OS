@@ -16,7 +16,6 @@ export interface ApproveGoal {
   uom: string | null;
   targetDone: string | null;
   notes: string | null;
-  weight: number;
   status: TaskStatus;
   pctDone: number;
   acceptPct: number | null;

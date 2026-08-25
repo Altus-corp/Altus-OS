@@ -11,7 +11,7 @@
  *   · alive progress — effective % (AnimatedNumber), TargetVsActual bars,
  *     ProgressDelta vs the prior period, the RollupProjection (a clearly
  *     LABELED projection — locked decision 1) and the health chip
- *   · structure — owner · timeline (periodBounds → days left) · weight
+ *   · structure — owner · timeline (periodBounds → days left)
  *   · inline editing — pct slider + chips, category, notes + mic, team
  *   · placeholder sections — linked entities / comments / activity (the
  *     collaboration phase fills these; honest "arrives later" stubs)
@@ -687,7 +687,7 @@ function GoalPanel({ g }: { g: GoalDTO }): React.JSX.Element {
         )}
       </section>
 
-      {/* ── Owner · timeline · weight (§2.4: collapsible, default OPEN) ── */}
+      {/* ── Owner · timeline (§2.4: collapsible, default OPEN) ── */}
       <Collapsible id="timeline" defaultOpen label="Owner · timeline" icon={<CalendarRange size={12} strokeWidth={2.6} />}>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <span className="inline-flex items-center gap-1.5">
@@ -704,13 +704,6 @@ function GoalPanel({ g }: { g: GoalDTO }): React.JSX.Element {
             <span className="font-bold" style={{ color: ACCENT_DEEP }}>
               · {t.leftLabel}
             </span>
-          </span>
-          <span
-            className="rounded-chip px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.08em] tabular-nums"
-            style={{ color: "var(--color-ink-muted)", background: "var(--color-surface-soft)" }}
-            title="Weight in the weighted rollup"
-          >
-            wt {g.weight}
           </span>
           {numericTarget(g) == null && (
             <span

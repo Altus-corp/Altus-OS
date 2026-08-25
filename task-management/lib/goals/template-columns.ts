@@ -61,8 +61,8 @@ export interface GoalTemplateColumn {
    * Position (1-based) in the LEAN bulk-ENTRY template — the sheet users
    * actually download to add new goals. Only columns with `entry` set are
    * rendered, in `entry` order, so the template matches the live board table
-   * (and the UI's promise: Area · Goal · Measure · Actual · Target · Type ·
-   * Weight). The full manifest still backs the import PARSER (every alias is
+   * (and the UI's promise: Area · Goal · Measure · Actual · Target · Type).
+   * The full manifest still backs the import PARSER (every alias is
    * accepted), so nothing that used to import stops importing. Omit → the
    * column is export/advanced-only and never shown on the entry sheet.
    */
@@ -296,13 +296,6 @@ export const GOAL_TEMPLATE_COLUMNS: readonly GoalTemplateColumn[] = [
     aliases: ["targetdate", "deadline", "duedate", "due"],
     examples: ["", "2026-07-31"],
     help: "Deadline (YYYY-MM-DD) — MONTH goals only (year/quarter roll up from children).",
-  },
-  {
-    field: "weight", header: "Weight", schemaField: "weight",
-    writable: true, persisted: true, locked: false, source: null, width: 11, entry: 7,
-    aliases: ["weight", "weightage", "wt"],
-    examples: ["150", "100"],
-    help: "Relative weight 0–1000 (default 100).",
   },
   // ── People ─────────────────────────────────────────────────────────
   {

@@ -429,10 +429,6 @@ function GoalBoardCardImpl({
                 <TargetDateChip iso={goal.targetDate} />
               </>
             )}
-            <Sep />
-            <span className="tabular-nums" title="Rollup weight">
-              wt <b style={{ color: "var(--color-ink-soft)" }}>{goal.weight}</b>
-            </span>
             {childCount > 0 && (
               <>
                 <Sep />
@@ -678,13 +674,6 @@ function GoalBoardCardImpl({
                 {goal.area}
               </span>
             )}
-            <span
-              className="inline-flex items-center rounded-full px-1.5 py-[1px] text-[10px] font-bold tabular-nums"
-              style={{ background: "var(--color-surface-soft)", color: "var(--color-ink-soft)" }}
-              title="Weight in this bucket"
-            >
-              {goal.weight ?? 100}% wt
-            </span>
             {goalTakesTargetDate(goal.period) && goal.targetDate && (
               <TargetDateChip iso={goal.targetDate} compact />
             )}
@@ -874,30 +863,6 @@ function GoalBoardCardImpl({
               />
               <p className="text-[12px] font-medium" style={{ color: "var(--color-ink-subtle)" }}>
                 Link this goal to one event or task from the Monthly Events Master.
-              </p>
-            </FieldGroup>
-
-            <FieldGroup title="Weight">
-              <Field label="Weight">
-                <input
-                  type="number"
-                  min={0}
-                  max={1000}
-                  defaultValue={goal.weight}
-                  disabled={ro}
-                  aria-describedby={`goal-weight-hint-${goal.id}`}
-                  onBlur={(e) => {
-                    const raw = e.target.value.trim();
-                    const v =
-                      raw === "" ? 100 : Math.max(0, Math.min(1000, Math.round(Number(raw) || 0)));
-                    if (v !== goal.weight) save({ weight: v }, () => editGoal({ id: goal.id, weight: v }));
-                  }}
-                  className={`w-40 rounded-md border border-hairline bg-white px-2.5 py-2 text-[14px] font-bold tabular-nums text-ink-strong focus:border-altus-red/50 disabled:opacity-60 disabled:bg-surface-soft ${FOCUS_RING}`}
-                />
-              </Field>
-              <p id={`goal-weight-hint-${goal.id}`} className="text-[12px] font-medium" style={{ color: "var(--color-ink-subtle)" }}>
-                This goal&apos;s share of the period score (100 = an even share). Editable at every
-                level — change it even on a goal that cascaded down from a parent.
               </p>
             </FieldGroup>
 

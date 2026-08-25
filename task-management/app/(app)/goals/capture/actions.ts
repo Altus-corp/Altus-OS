@@ -67,7 +67,6 @@ export async function captureGoals(input: {
     area: r.area,
     title: r.title,
     uom: r.uom,
-    weight: r.weight ?? undefined,
     targetQty: r.targetQty,
     actualQty: r.actualQty,
     category: r.category,

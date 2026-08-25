@@ -797,7 +797,6 @@ function ParentCard({
           <DetailCell label="Area" value={goal.area || "—"} />
           <DetailCell label="Measure" value={goal.uom || "—"} />
           <DetailCell label="Target · Actual" value={targetLine} wide />
-          <DetailCell label="Weight" value={String(goal.weight)} />
           <DetailCell label="Sr. No." value={`#${srNo}`} />
         </dl>
       )}

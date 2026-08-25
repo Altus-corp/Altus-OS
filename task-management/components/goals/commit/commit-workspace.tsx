@@ -472,9 +472,6 @@ function NextWeekCard({
                 </p>
               )}
             </div>
-            <span className="shrink-0 rounded-pill bg-surface-card px-2 py-0.5 text-[11px] font-bold text-ink-muted">
-              {g.weight}%
-            </span>
             {g.committed && (
               <Lock size={14} style={{ color: ACCENT_DEEP }} aria-label="Frozen" />
             )}

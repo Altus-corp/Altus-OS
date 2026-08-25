@@ -45,7 +45,7 @@ function templateUrl(level: GoalPeriod, periodKey: string): string {
 /* Header auto-map (accept common variants) — finds the header ROW too */
 /* ------------------------------------------------------------------ */
 
-type Field = "area" | "title" | "uom" | "weight" | "target" | "actual" | "category";
+type Field = "area" | "title" | "uom" | "target" | "actual" | "category";
 
 const norm = normKey;
 
@@ -55,7 +55,6 @@ const BOARD_FIELD: Record<string, Field> = {
   title: "title",
   area: "area",
   uom: "uom",
-  weight: "weight",
   targetQty: "target",
   actualQty: "actual",
   category: "category",
@@ -90,8 +89,6 @@ interface Row {
   area: string | null;
   title: string;
   uom: string | null;
-  /** Explicit weight, or null = auto-distribute the bucket's remaining ≤100%. */
-  weight: number | null;
   target: string | null;
   actual: string | null;
   category: string | null;
@@ -122,7 +119,6 @@ function evaluate(rows: Row[], existing: Set<string>): Row[] {
   return rows.map((r) => {
     const errors: string[] = [];
     if (!r.title.trim()) errors.push("Goal is required");
-    if (r.weight != null && (r.weight < 0 || r.weight > 1000)) errors.push("Weight must be 0–1000");
 
     const key = norm(r.title);
     let dup: Dup = null;
@@ -156,16 +152,8 @@ function parseRows(matrix: unknown[][], existing: Set<string>): { rows: Row[]; m
     const category = str(cell("category"), 60);
     const targetRaw = str(cell("target"), 40);
     const actualRaw = str(cell("actual"), 40);
-    const wRawStr = str(cell("weight"), 40);
     // Fully-blank row → skip silently.
-    if (!area && !title && !uom && !category && !targetRaw && !actualRaw && !wRawStr) continue;
-
-    // Weight → 0–1000, default 100 when blank.
-    let weight = 100;
-    if (wRawStr) {
-      const w = Math.round(Number(wRawStr.replace(/[^0-9.\-]/g, "")));
-      weight = Number.isFinite(w) ? w : -1; // -1 → flagged by evaluate()
-    }
+    if (!area && !title && !uom && !category && !targetRaw && !actualRaw) continue;
 
     const t = numericString(cell("target"));
     const a = numericString(cell("actual"));
@@ -176,7 +164,6 @@ function parseRows(matrix: unknown[][], existing: Set<string>): { rows: Row[]; m
       area,
       title,
       uom,
-      weight,
       target: t.ok ? t.value : null,
       actual: a.ok ? a.value : null,
       category,
@@ -278,7 +265,7 @@ export function GoalsBulkUpload(props: Props) {
         }
         const { rows: parsed, mappedCols } = parseRows(matrix, existingSet);
         if (mappedCols === 0) {
-          setError("Couldn't recognise any columns. Use the template headers (Area, Goal, Measure, Actual, Target, Type, Weight).");
+          setError("Couldn't recognise any columns. Use the template headers (Area, Goal, Measure, Actual, Target, Type).");
           return;
         }
         if (parsed.length === 0) {
@@ -331,7 +318,6 @@ export function GoalsBulkUpload(props: Props) {
       area: g.area,
       title: g.title,
       uom: g.uom,
-      weight: g.weight,
       target: g.target,
       actual: g.actual,
       category: g.category,
@@ -351,7 +337,6 @@ export function GoalsBulkUpload(props: Props) {
         area: r.area,
         title: r.title,
         uom: r.uom,
-        weight: r.weight ?? undefined,
         targetQty: r.target,
         actualQty: r.actual,
         category: r.category,
@@ -526,7 +511,7 @@ export function GoalsBulkUpload(props: Props) {
                   <p className="mt-4 text-[13.5px] font-medium" style={{ color: "var(--color-ink-muted)", lineHeight: 1.5 }}>
                     Download the <strong className="text-ink-soft">{levelName}</strong> template, fill one goal per row, then upload
                     the Excel/CSV. Columns:{" "}
-                    <strong className="text-ink-soft">Area · Goal · Measure · Actual · Target · Type · Weight</strong>. Only{" "}
+                    <strong className="text-ink-soft">Area · Goal · Measure · Actual · Target · Type</strong>. Only{" "}
                     <strong className="text-ink-soft">Goal</strong> is required — % Done is computed from Actual ÷ Target.
                     Duplicates (of an existing goal or another row) are flagged so you can rename or drop them before importing.
                   </p>
@@ -567,7 +552,7 @@ export function GoalsBulkUpload(props: Props) {
                       <table className="w-full border-collapse text-[13px]">
                         <thead>
                           <tr style={{ background: "var(--color-surface-soft)" }}>
-                            {["", "Goal (editable)", "Area", "Measure", "Actual", "Target", "Type", "Wt", "Status", ""].map((h, i) => (
+                            {["", "Goal (editable)", "Area", "Measure", "Actual", "Target", "Type", "Status", ""].map((h, i) => (
                               <th
                                 key={i}
                                 className="whitespace-nowrap px-2.5 py-2 text-left text-[11px] font-bold uppercase tracking-[0.05em]"
@@ -628,7 +613,6 @@ export function GoalsBulkUpload(props: Props) {
                                 <td className="px-2.5 py-2 align-top tabular-nums text-ink-soft">{r.actual ?? "—"}</td>
                                 <td className="px-2.5 py-2 align-top tabular-nums text-ink-soft">{r.target ?? "—"}</td>
                                 <td className="px-2.5 py-2 align-top text-ink-soft">{r.category ?? "—"}</td>
-                                <td className="px-2.5 py-2 align-top tabular-nums text-ink-soft">{r.weight == null ? "auto" : r.weight < 0 ? "—" : r.weight}</td>
                                 <td className="px-2.5 py-2 align-top">
                                   {isDup ? (
                                     <span

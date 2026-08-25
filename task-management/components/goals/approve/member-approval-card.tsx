@@ -208,9 +208,6 @@ function ReviewRow({
   return (
     <li className="rounded-md border border-hairline bg-surface-card p-3">
       <div className="mb-2 flex items-start gap-2">
-        <span className="mt-0.5 shrink-0 rounded-full bg-ink-strong/5 px-2 py-0.5 text-[11px] font-black tabular-nums text-ink-soft">
-          {goal.weight}
-        </span>
         <p className="min-w-0 flex-1 text-[14px] font-semibold text-ink-strong">
           {goal.subject || goal.targetDone || <span className="text-ink-muted">Untitled goal</span>}
         </p>
@@ -268,9 +265,6 @@ function CommitRow({
   return (
     <li className="rounded-md border border-hairline bg-surface-card p-3">
       <div className="flex items-start gap-2">
-        <span className="mt-0.5 shrink-0 rounded-full bg-ink-strong/5 px-2 py-0.5 text-[11px] font-black tabular-nums text-ink-soft">
-          {goal.weight}
-        </span>
         <div className="min-w-0 flex-1">
           <p className="text-[14px] font-semibold text-ink-strong">
             {goal.subject || goal.targetDone || <span className="text-ink-muted">Untitled goal</span>}

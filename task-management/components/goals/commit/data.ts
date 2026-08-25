@@ -30,7 +30,6 @@ type GoalSelect = {
   targetDone: string | null;
   area: string | null;
   uom: string | null;
-  weight: number;
   pctDone: number;
   pctUpdatedAt: Date | null;
   acceptPct: number | null;
@@ -47,7 +46,6 @@ function toRow(g: GoalSelect): CommitGoalRow {
     subject: g.subject,
     area: g.area,
     uom: g.uom,
-    weight: g.weight,
     pctDone: g.pctDone,
     acceptPct: g.acceptPct,
     filled: g.pctUpdatedAt != null,
@@ -88,7 +86,6 @@ export async function loadCommitData(me: {
         targetDone: weeklyGoals.targetDone,
         area: weeklyGoals.area,
         uom: weeklyGoals.uom,
-        weight: weeklyGoals.weight,
         pctDone: weeklyGoals.pctDone,
         pctUpdatedAt: weeklyGoals.pctUpdatedAt,
         acceptPct: weeklyGoals.acceptPct,

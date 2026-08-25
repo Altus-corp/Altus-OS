@@ -47,7 +47,6 @@ export interface CapturedRow {
   targetQty: number | null;
   actualQty: number | null;
   category: string | null;
-  weight: number | null;
   period: GoalPeriod;
   periodKey: string;
 }
@@ -64,7 +63,6 @@ const RawRow = z.object({
   target: z.union([z.number(), z.string(), z.null()]).optional(),
   actual: z.union([z.number(), z.string(), z.null()]).optional(),
   type: z.union([z.string(), z.null()]).optional(),
-  weight: z.union([z.number(), z.string(), z.null()]).optional(),
   period: z.union([z.string(), z.null()]).optional(),
   periodKey: z.union([z.string(), z.null()]).optional(),
 });
@@ -105,13 +103,12 @@ function systemPrompt(ctx: CaptureContext): string {
   return [
     "You convert a person's plain-language description of their work goals into structured rows.",
     "Return ONLY a JSON object: {\"goals\":[ ...rows ]}. No prose, no markdown fences.",
-    "Each row: {title, area, uom, target, actual, type, weight, period, periodKey}.",
+    "Each row: {title, area, uom, target, actual, type, period, periodKey}.",
     "- title: the goal, one line, required.",
     `- area: the focus pillar. Prefer one of: ${ctx.areas.join(", ")}. If none fit, use the best short label.`,
     `- uom: unit of measure. Prefer one of: ${ctx.measures.join(", ")}.`,
     "- target/actual: numbers only (or null). actual defaults 0.",
     `- type: prefer one of: ${ctx.types.join(", ")} (or null).`,
-    "- weight: 0-1000 or null.",
     bucketNote,
     "Split multiple goals into separate rows. Do not invent goals that were not mentioned.",
     `Return at most ${MAX_ROWS} rows.`,
@@ -199,7 +196,6 @@ export async function structureGoals(
       const r = RawRow.safeParse(item);
       if (!r.success) continue;
       const { period, periodKey } = resolvePeriod(ctx, r.data.period, r.data.periodKey);
-      const w = num(r.data.weight);
       rows.push({
         title: r.data.title.trim().slice(0, 400),
         area: str(r.data.area, 160),
@@ -207,7 +203,6 @@ export async function structureGoals(
         targetQty: num(r.data.target),
         actualQty: num(r.data.actual),
         category: str(r.data.type, 60),
-        weight: w !== null ? Math.max(0, Math.min(1000, Math.round(w))) : null,
         period,
         periodKey,
       });

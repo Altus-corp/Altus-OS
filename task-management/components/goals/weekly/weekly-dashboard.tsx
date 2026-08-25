@@ -48,7 +48,6 @@ import {
   pillarOf,
   buildModel,
   matchesFilters,
-  computeWeightConcentration,
   buildSmartInsights,
   type DisplayBand,
   type Group,
@@ -938,7 +937,6 @@ function Breakdown({
 }) {
   const a = model.accountability;
   const bands = BAND_ORDER.filter((b) => model.counts[b] > 0);
-  const concentration = computeWeightConcentration(rows);
   const insights = buildSmartInsights(model, rows);
 
   return (
@@ -953,7 +951,7 @@ function Breakdown({
         />
         <SectionLabel>Breakdown</SectionLabel>
         <span className="text-[11.5px] font-medium text-ink-subtle">
-          Pace · pillar · area · accountability · measures · weight · insights
+          Pace · pillar · area · accountability · measures · insights
         </span>
       </summary>
 
@@ -1026,11 +1024,6 @@ function Breakdown({
             <FactRow label="Assigned" value={String(a.assigned)} hint="given by a manager" />
             <FactRow label="Delegated" value={String(a.delegated)} hint="handed to a member" tone={a.delegated > 0 ? BLUE : undefined} />
             <FactRow
-              label="Delegated weight"
-              value={a.delegatedWeight > 0 ? String(a.delegatedWeight) : "—"}
-              hint="handed off"
-            />
-            <FactRow
               label="Team dependency"
               value={a.depCount > 0 ? `${a.avgDep}%` : "—"}
               hint={a.depCount > 0 ? `max ${a.maxDep}%` : "no exposure"}
@@ -1069,20 +1062,6 @@ function Breakdown({
               No ₹ or quantity targets on this week&apos;s goals — attainment comes from self-rated
               and reviewed progress only.
             </p>
-          )}
-        </div>
-
-        <div>
-          <SectionLabel>Weight</SectionLabel>
-          {concentration ? (
-            <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">
-              <span className="font-bold tabular-nums text-ink-strong">{concentration.topN}</span> goal
-              {concentration.topN === 1 ? "" : "s"} carr{concentration.topN === 1 ? "ies" : "y"}{" "}
-              <span className="font-bold tabular-nums text-ink-strong">{concentration.topPct}%</span> of this
-              week&apos;s total weight.
-            </p>
-          ) : (
-            <p className="mt-2 text-[12px] leading-relaxed text-ink-muted">Not enough weighted goals to say.</p>
           )}
         </div>
 

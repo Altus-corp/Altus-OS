@@ -360,7 +360,7 @@ export async function importGoals(
       incentiveEnabled: get("incentiveEnabled") ? yesNoToBool(get("incentiveEnabled")) : false,
       incentiveAmount: parseMoney(get("incentiveAmount")),
       incentiveKind: incentiveKindToCode(get("incentiveKind")),
-      weight: parseIntOr(get("weight"), 100) ?? 100,
+      weight: 100,
       targetDate,
       adopted: true,
       source: "import",

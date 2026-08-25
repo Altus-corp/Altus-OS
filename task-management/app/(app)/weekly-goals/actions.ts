@@ -665,7 +665,6 @@ type ImportField =
   | "link"
   | "employee"
   // Redesign (additive): Planning columns.
-  | "weight"
   | "targetDate"
   | "notes";
 
@@ -680,7 +679,6 @@ function mapHeader(raw: string): ImportField | null {
   if (h.includes("priority") || h === "prio") return "priority";
   if (h.includes("incentive")) return "incentive";
   if (h.includes("kpi")) return "kpi";
-  if (h.includes("weight")) return "weight";
   // "Target Date"/"Due Date" → the per-goal date; plain "Target" stays the Goal text.
   if (h.includes("targetdate") || h.includes("duedate") || (h.includes("target") && h.includes("date")))
     return "targetDate";
@@ -723,13 +721,6 @@ function cleanText(raw: unknown, max: number): string | null {
   const s = String(raw ?? "").trim();
   if (!s) return null;
   return s.slice(0, max);
-}
-
-/** Parse an import Weight cell → integer in [1, 1000]; defaults to 100 when blank/invalid. */
-function parseWeight(raw: unknown): number {
-  const n = Math.round(Number(String(raw ?? "").replace(/[^0-9.\-]/g, "")));
-  if (!Number.isFinite(n) || n <= 0) return 100;
-  return Math.max(1, Math.min(1000, n));
 }
 
 /**
@@ -868,7 +859,7 @@ export async function importWeeklyGoals(
       pctDone: parsePct(get("pctDone")),
       explanation,
       linkUrl,
-      weight: parseWeight(get("weight")),
+      weight: 100,
       targetDate: parseYmd(get("targetDate")),
       notes: cleanText(get("notes"), 4000),
       createdById: me.id,

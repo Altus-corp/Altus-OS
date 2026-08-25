@@ -7,14 +7,14 @@ import { Upload, Loader2, FileSpreadsheet, X, Download } from "lucide-react";
 import { importWeeklyGoals } from "@/app/(app)/weekly-goals/actions";
 
 // Columns the importer recognises (order is just for the sample file). Plain
-// "Target" maps to the goal text; the redesign fields (Weight/Target Date/Notes)
+// "Target" maps to the goal text; the redesign fields (Target Date/Notes)
 // are recognised too. An Employee column lets admins fan rows across people.
 const TEMPLATE_HEADERS = [
-  "Client", "Subject", "Priority", "Weight", "Target Date", "Incentive", "KPI",
+  "Client", "Subject", "Priority", "Target Date", "Incentive", "KPI",
   "Target", "% Done", "Explanation", "Notes", "Link", "Employee",
 ];
 const TEMPLATE_EXAMPLE = [
-  "Acme Corp", "Onboarding", "Important", "100", "2026-06-20", "Yes", "Yes",
+  "Acme Corp", "Onboarding", "Important", "2026-06-20", "Yes", "Yes",
   "Ship v2 portal & train the client team", "0", "", "Kickoff is Monday",
   "https://docs.example.com/plan", "ananya@altuscorp.com",
 ];
@@ -136,7 +136,7 @@ export function WeeklyGoalsImport(props: Props) {
                 Recognised headers
               </p>
               <p className="mt-1 text-[13px] font-semibold text-ink-soft">
-                Client · Subject · Priority · Weight · Target Date · Incentive · KPI · Target ·
+                Client · Subject · Priority · Target Date · Incentive · KPI · Target ·
                 % Done · Explanation · Notes · Link
                 {props.isAdmin && " · Employee (name or email)"}
               </p>

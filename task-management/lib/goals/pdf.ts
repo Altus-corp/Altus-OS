@@ -273,7 +273,6 @@ function sheet(doc: Doc, left: number, right: number, width: number, opts: Sheet
     { key: "amt", label: "TGT AMT", w: 74, align: "right" as const },
     { key: "self", label: "% SELF", w: 50, align: "right" as const },
     { key: "acc", label: "ACCEPT%", w: 58, align: "right" as const },
-    { key: "wt", label: "WT", w: 36, align: "right" as const },
   ];
   const totalW = cols.reduce((s, c) => s + c.w, 0);
   const scale = width / totalW;
@@ -370,7 +369,6 @@ function sheet(doc: Doc, left: number, right: number, width: number, opts: Sheet
       cell(6, "—");
       cell(7, "—");
     }
-    cell(8, String(g.weight ?? 0));
 
     doc.y = y + ROW_H;
     doc

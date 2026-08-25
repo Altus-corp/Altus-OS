@@ -31,8 +31,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ViewingSelect } from "@/components/goals/shared/viewing-select";
 import { QuarterWindowNav } from "./quarter-window-nav";
 import { MonthWindowNav, monthWindowQuarters } from "./month-window-nav";
-import { BoardQuickChips, type QuickChip } from "@/components/weekly-goals/board-quick-chips";
 import { fireToast } from "@/lib/toast";
+
+/** Progress-band quick filter shown next to the level heading. */
+type ProgressFilter = "all" | "done" | "p75" | "p50" | "p25" | "below25" | "unstarted";
 import { goalPolicy } from "@/lib/goals/policy";
 import {
   quartersOfFy,
@@ -94,7 +96,7 @@ const VIEW_STORE_KEY = "goals-board-view";
  *  save predates them and reconcileColOrder's position-aware merge only
  *  fires on THIS key going forward — a fresh key sidesteps needing it for
  *  that one-time gap too. */
-const COL_ORDER_STORE_KEY = "goals-board-col-order-v3";
+const COL_ORDER_STORE_KEY = "goals-board-col-order-v4";
 
 /** Loads/persists the table's column drag-order. A stored order missing a
  *  since-added column (or naming one that no longer exists) is reconciled
@@ -136,12 +138,11 @@ const EMPTY_KEYS: string[] = [];
 
 /** Sort modes for the rendered list. Sr. No. keeps the drag-reorder line alive;
  *  every other key is a read-only projection (drag is paused while it's on). */
-export type SortKey = "position" | "score-desc" | "score-asc" | "weight" | "risk" | "az";
+export type SortKey = "position" | "score-desc" | "score-asc" | "risk" | "az";
 export const SORT_OPTIONS: { value: SortKey; label: string }[] = [
   { value: "position", label: "Sr. No." },
   { value: "score-desc", label: "Score high → low" },
   { value: "score-asc", label: "Score low → high" },
-  { value: "weight", label: "Weight" },
   { value: "risk", label: "At-risk first" },
   { value: "az", label: "A → Z" },
 ];
@@ -433,7 +434,7 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
   // ── Filters (search + quick chips) ──────────────────────────────────
   const [search, setSearch] = React.useState("");
   const deferredSearch = React.useDeferredValue(search);
-  const [completion, setCompletion] = React.useState<QuickChip>("all");
+  const [completion, setCompletion] = React.useState<ProgressFilter>("all");
   const [sortKey, setSortKey] = React.useState<SortKey>("position");
   // Area / Type filters — empty set = no restriction (matches every goal).
   const [areaFilter, setAreaFilter] = React.useState<Set<string>>(new Set());
@@ -470,10 +471,12 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
     (g: GoalDTO) => {
       if (completion !== "all") {
         const p = effectiveGoalPct(g);
-        if (completion === "behind" && p >= 50) return false;
-        if (completion === "ontrack" && (p < 50 || p >= 100)) return false;
         if (completion === "done" && p < 100) return false;
-        if (completion === "unfilled" && p > 0) return false;
+        if (completion === "p75" && !(p >= 75 && p < 100)) return false;
+        if (completion === "p50" && !(p >= 50 && p < 75)) return false;
+        if (completion === "p25" && !(p >= 25 && p < 50)) return false;
+        if (completion === "below25" && !(p > 0 && p < 25)) return false;
+        if (completion === "unstarted" && p > 0) return false;
       }
       if (areaFilter.size > 0 && !areaFilter.has(g.area ?? "")) return false;
       if (typeFilter.size > 0 && !typeFilter.has(goalTypeLabel(g))) return false;
@@ -497,8 +500,6 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
           return effectiveGoalPct(b) - effectiveGoalPct(a) || posTie;
         case "score-asc":
           return effectiveGoalPct(a) - effectiveGoalPct(b) || posTie;
-        case "weight":
-          return b.weight - a.weight || posTie;
         case "risk":
           return (
             statusBand(effectiveGoalPct(a)) - statusBand(effectiveGoalPct(b)) ||
@@ -549,14 +550,24 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
   // Chip counts scope with the view: the selected bucket in list view, the
   // child lanes in Kanban (the chips filter every lane).
   const chipScope = kanban ? kanbanChildScope : inBucket;
-  const chipCounts = React.useMemo<Record<QuickChip, number>>(() => {
-    const c: Record<QuickChip, number> = { all: chipScope.length, behind: 0, ontrack: 0, done: 0, unfilled: 0 };
+  const chipCounts = React.useMemo<Record<ProgressFilter, number>>(() => {
+    const c: Record<ProgressFilter, number> = {
+      all: chipScope.length,
+      done: 0,
+      p75: 0,
+      p50: 0,
+      p25: 0,
+      below25: 0,
+      unstarted: 0,
+    };
     for (const g of chipScope) {
       const p = effectiveGoalPct(g);
-      if (p < 50) c.behind++;
-      if (p >= 50 && p < 100) c.ontrack++;
       if (p >= 100) c.done++;
-      if (p <= 0) c.unfilled++;
+      else if (p >= 75) c.p75++;
+      else if (p >= 50) c.p50++;
+      else if (p >= 25) c.p25++;
+      else if (p > 0) c.below25++;
+      else c.unstarted++;
     }
     return c;
   }, [chipScope]);
@@ -589,7 +600,7 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
   // ── Export the CURRENTLY-VISIBLE goals to CSV (client-side Blob) ──────
   const exportCsv = React.useCallback(() => {
     const header = [
-      "Sr", "Goal", "Area", "Category", "Weight", "% done", "Status", "Incentive", "Monthly-Master", "Origin",
+      "Sr", "Goal", "Area", "Category", "% done", "Status", "Incentive", "Monthly-Master", "Origin",
     ];
     const body = displayed.map((g, i) => {
       const pct = effectiveGoalPct(g);
@@ -602,7 +613,6 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
         g.title,
         g.area ?? "",
         categoryStyle(g.category, false).label,
-        String(g.weight),
         String(pct),
         status,
         incentive,
@@ -1049,18 +1059,39 @@ export function GoalsLevelBoard(props: GoalsLevelBoardProps) {
                 onClick={() => setCompletion(completion === "done" ? "all" : "done")}
               />
               <GoalStatChip
-                label="On track"
-                value={chipCounts.ontrack}
-                tone="amber"
-                active={completion === "ontrack"}
-                onClick={() => setCompletion(completion === "ontrack" ? "all" : "ontrack")}
+                label="75-100%"
+                value={chipCounts.p75}
+                tone="blue"
+                active={completion === "p75"}
+                onClick={() => setCompletion(completion === "p75" ? "all" : "p75")}
               />
               <GoalStatChip
-                label="Behind"
-                value={chipCounts.behind}
+                label="50-75%"
+                value={chipCounts.p50}
+                tone="yellow"
+                active={completion === "p50"}
+                onClick={() => setCompletion(completion === "p50" ? "all" : "p50")}
+              />
+              <GoalStatChip
+                label="25-50%"
+                value={chipCounts.p25}
+                tone="orange"
+                active={completion === "p25"}
+                onClick={() => setCompletion(completion === "p25" ? "all" : "p25")}
+              />
+              <GoalStatChip
+                label="<25%"
+                value={chipCounts.below25}
                 tone="red"
-                active={completion === "behind"}
-                onClick={() => setCompletion(completion === "behind" ? "all" : "behind")}
+                active={completion === "below25"}
+                onClick={() => setCompletion(completion === "below25" ? "all" : "below25")}
+              />
+              <GoalStatChip
+                label="Not Started"
+                value={chipCounts.unstarted}
+                tone="slate"
+                active={completion === "unstarted"}
+                onClick={() => setCompletion(completion === "unstarted" ? "all" : "unstarted")}
               />
             </div>
           </div>
@@ -1597,7 +1628,7 @@ export function GoalStatChip({
 }: {
   label: string;
   value: number;
-  tone: "slate" | "green" | "amber" | "red";
+  tone: "slate" | "green" | "amber" | "red" | "blue" | "yellow" | "orange";
   active: boolean;
   onClick: () => void;
 }) {

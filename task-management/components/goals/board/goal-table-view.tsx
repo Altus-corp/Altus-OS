@@ -132,7 +132,7 @@ export interface GoalTableViewProps {
   /** Detail row (Notes/Attachments) node kind — "cascade" (default) or "weekly". */
   detailKind?: "cascade" | "weekly";
   /** Which OPTIONAL columns to show — the toolbar's Columns picker. Keys:
-   *  "measure" | "actual" | "teamPct" | "weight" | "delegate" | "type" | "notes".
+   *  "measure" | "actual" | "teamPct" | "delegate" | "type" | "notes".
    *  Omitted → falls back to the simplified table's original fixed set
    *  (type + notes visible, the rest hidden) so every other caller is
    *  unaffected. Area / Goal are never optional — they're structural,
@@ -1845,8 +1845,6 @@ function headerCellsFor(key: string): { reactKey: string; label: string; classNa
       return [{ reactKey: "pct", label: "% Done", className: cn(TH, "px-1.5 w-[70px]") }];
     case "teamPct":
       return [{ reactKey: "teamPct", label: "Team %", className: cn(TH, "px-1.5 w-[54px]") }];
-    case "weight":
-      return [{ reactKey: "weight", label: "Weight", className: cn(TH, "px-1.5 w-[58px]") }];
     case "delegate":
       return [{ reactKey: "delegate", label: "Delegated", className: cn(TH, "px-1.5 min-w-[28px]") }];
     case "targetDate":
@@ -1885,7 +1883,6 @@ export const OPTIONAL_COLUMNS: { key: string; label: string }[] = [
   { key: "measure", label: "Measure" },
   { key: "actual", label: "Actual" },
   { key: "teamPct", label: "Team %" },
-  { key: "weight", label: "Weight" },
   { key: "delegate", label: "Delegated" },
   { key: "owner", label: "Owner" },
   { key: "type", label: "Type" },
@@ -1894,7 +1891,7 @@ export const OPTIONAL_COLUMNS: { key: string; label: string }[] = [
 
 /** The simplified table's original fixed column set, unchanged for any
  *  caller that doesn't pass `visibleCols` (the Columns picker). */
-export const DEFAULT_VISIBLE_COLS = new Set(["actual", "weight", "delegate", "owner", "type"]);
+export const DEFAULT_VISIBLE_COLS = new Set(["actual", "delegate", "owner", "type"]);
 
 /** Every optional column shown — used where the caller wants the Columns
  *  picker to start fully expanded (the level board defaults to this). */
@@ -1916,7 +1913,6 @@ export const REORDERABLE_COLUMNS: { key: string; label: string; pickable: boolea
   { key: "target", label: "Target", pickable: false },
   { key: "pct", label: "% Done", pickable: false },
   { key: "teamPct", label: "Team %", pickable: true },
-  { key: "weight", label: "Weight", pickable: true },
   { key: "delegate", label: "Delegated", pickable: true },
   { key: "owner", label: "Owner", pickable: true },
   { key: "type", label: "Type", pickable: true },
@@ -1974,7 +1970,6 @@ const NAV_COLUMN_KEYS = new Set([
   "target",
   "pct",
   "teamPct",
-  "weight",
   "delegate",
   "type",
 ]);
@@ -2107,7 +2102,7 @@ export function GoalTableView(props: GoalTableViewProps) {
   const someSelected = selected.size > 0 && !allSelected;
   const locked = !canWrite;
   // Every level gets the same slimmer table: Measure / Actual / Team % /
-  // Weight / Delegated drop out of the grid, Notes gets its own column
+  // Delegated drop out of the grid, Notes gets its own column
   // (attachments listed inline), and selecting a row opens a centered
   // summary popup (instead of the corner hover tooltip) that hands off to
   // the standalone full-detail screen. Originally Quarterly-only; now
@@ -2415,20 +2410,6 @@ export function GoalTableView(props: GoalTableViewProps) {
         },
       },
       {
-        // #14 — Weightage editable inline at EVERY level (year/quarter/month/week),
-        // even when the goal was cascaded from a parent (editGoal has no weight lock).
-        key: "weight",
-        label: "Weight",
-        read: (g) => String(g.weight ?? 100),
-        editable: () => !locked,
-        parse: (raw, g) => {
-          const n = Number(raw.trim());
-          if (!Number.isFinite(n)) return null;
-          const v = clampInt(n, 0, 1000);
-          return { partial: { weight: v }, run: () => A.editGoal({ id: g.id, weight: v }) };
-        },
-      },
-      {
         // Delegate is NOT typeable/pasteable (its {employeeId, name, pct} payload
         // has no sane TSV round-trip, like Members) — but it IS a navigable grid
         // column so arrow-nav can land on it and Enter opens the picker. read()
@@ -2473,7 +2454,7 @@ export function GoalTableView(props: GoalTableViewProps) {
     // rendered cell for "project" (a Members-style non-round-trippable column
     // in the FULL table only), so that entry is always dropped here.
     if (simplified) {
-      const optionalGridKeys = ["measure", "actual", "teamPct", "weight", "delegate", "type"];
+      const optionalGridKeys = ["measure", "actual", "teamPct", "delegate", "type"];
       const hidden = new Set(optionalGridKeys.filter((k) => !visibleCols.has(k)));
       const byKey = new Map(cols.map((c) => [c.key, c]));
       // Reorder to match the rendered DOM order (orderedColumnKeys) so
@@ -2699,20 +2680,6 @@ export function GoalTableView(props: GoalTableViewProps) {
               ariaLabel="Team participation percent"
               className="w-[56px]"
               onCommit={(raw) => grid.commit("teamPct", g, raw)}
-            />
-          </td>,
-        ];
-      case "weight":
-        return [
-          <td key="weight" {...grid.cellProps(i, grid.ci("weight"), "px-1.5 py-0 align-middle")}>
-            <NumBox
-              value={String(g.weight ?? 100)}
-              min={0}
-              max={1000}
-              disabled={locked}
-              ariaLabel="Goal weightage"
-              className="w-[60px]"
-              onCommit={(raw) => grid.commit("weight", g, raw)}
             />
           </td>,
         ];

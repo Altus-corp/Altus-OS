@@ -173,7 +173,6 @@ export function GoalDetails({ goal, ownerName, onClose }: GoalDetailsProps) {
             <Row label="Measure">{goal.uom || null}</Row>
             <Row label="Target">{target ?? null}</Row>
             <Row label="Actual">{actual ?? null}</Row>
-            <Row label="Weight">{goal.weight != null ? `${goal.weight}%` : null}</Row>
             <Row label="Team %">{goal.teamDependencyPct != null ? `${goal.teamDependencyPct}%` : null}</Row>
             <Row label="Team">
               {team.length
