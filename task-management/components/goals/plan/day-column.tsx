@@ -188,7 +188,7 @@ export function DayColumn({
         }}
       >
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-          <ul className="flex flex-col gap-1.5">
+          <ul className="flex flex-col gap-1">
             <AnimatePresence initial={false}>
               {day.items.map((item) => (
                 <PlanItemCard

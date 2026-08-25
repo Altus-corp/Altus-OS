@@ -80,6 +80,13 @@ export interface PlanItem {
   description?: string | null;
   /** When the row was committed to a plan. */
   createdYmd?: string | null;
+  /**
+   * The same moment as `createdYmd` but to the millisecond — the key the
+   * board's Oldest ↔ Newest control orders on (see lib/goals/plan-sort.ts).
+   * Absent on an optimistic row that has not come back from the server yet,
+   * which the ordering treats as "age unknown" and sorts last.
+   */
+  createdAtMs?: number | null;
   /** Whole IST days since `createdYmd`. */
   ageDays?: number | null;
   /** Rolled forward from an earlier, unfinished day (`moved_from_date`). This

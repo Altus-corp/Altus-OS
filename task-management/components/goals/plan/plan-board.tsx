@@ -37,8 +37,15 @@ import { PRIORITY_LABELS, TASK_PRIORITIES } from "@/db/enums";
 import { fireToast } from "@/lib/toast";
 import { autoPunch } from "@/components/attendance/auto-punch";
 import { blockLabel } from "@/lib/goals/plan-time";
+import {
+  PLAN_SORT_DEFAULT,
+  PLAN_SORT_LABELS,
+  sortPlanItems,
+  type PlanSort,
+} from "@/lib/goals/plan-sort";
 import { SourceCard } from "./source-card";
 import { DayColumn, DAY_DROP } from "./day-column";
+import { PlanQuickDock } from "./plan-quick-dock";
 import { DayReview } from "./day-review";
 import { SourceTag } from "./source-tag";
 import { HoverTip } from "@/components/ui/hover-tip";
@@ -112,6 +119,15 @@ interface Props {
    * — and out of anywhere else this board is ever embedded.
    */
   dashboardHref?: Route;
+  /**
+   * Pin the floating Add Commitment + Start My Day dock to the viewport.
+   *
+   * OPT-IN for the same reason `dashboardHref` is: this board is also embedded
+   * in the Goals canvas day drawer, and a `position: fixed` bar belongs to a
+   * PAGE — inside a drawer it would break out of its container and hang over
+   * the canvas. The Daily Goals page passes it; nothing else does.
+   */
+  quickDock?: boolean;
 }
 
 const GOALS_ACCENT = "#E10600";
@@ -137,7 +153,7 @@ const nonGhost = (items: PlanItem[]) => items.filter((i) => i.id !== GHOST_ID);
  * the four decisions (Done / → tomorrow / → day after / Pending). There is no
  * percentage anywhere: a commitment was delivered or it wasn't.
  */
-export function PlanBoard({ target, payload, dashboardHref }: Props) {
+export function PlanBoard({ target, payload, dashboardHref, quickDock }: Props) {
   const [phase, setPhase] = React.useState(payload.initialPhase);
   const [starting, setStarting] = React.useState(false);
   const [days, setDays] = React.useState<PlanDayColumn[]>(payload.days);
@@ -153,6 +169,10 @@ export function PlanBoard({ target, payload, dashboardHref }: Props) {
   // board already holds the whole window, so typing filters instantly with no
   // round-trip and no spinner.
   const [query, setQuery] = React.useState("");
+  // How each day column is ordered. ALWAYS opens on Oldest → Newest, and is
+  // deliberately NOT persisted to the URL or storage: the default is the
+  // product rule, so a stale "newest" must never be what greets you tomorrow.
+  const [sort, setSort] = React.useState<PlanSort>(PLAN_SORT_DEFAULT);
   const [active, setActive] = React.useState<
     | { type: "source"; title: string; kind: SourceKind }
     | { type: "plan"; item: PlanItem }
@@ -210,11 +230,21 @@ export function PlanBoard({ target, payload, dashboardHref }: Props) {
       !q || text.some((t) => (t ?? "").toLowerCase().includes(q)),
     [q],
   );
-  /** The kanban, filtered. Untouched when the box is empty. */
-  const shownDays = React.useMemo(
-    () => (searching ? days.map((d) => ({ ...d, items: d.items.filter((i) => matches(i.title)) })) : days),
-    [days, searching, matches],
-  );
+  /**
+   * The kanban as it is DRAWN — filtered by the search box, then ordered by the
+   * sort control.
+   *
+   * A VIEW, never the stored plan. `days` keeps the server's own order (which
+   * is `position` — what drag-to-reorder writes), so dragging still persists
+   * exactly what it always did and the ghost/reorder handlers keep working off
+   * the real list. Sorting only decides what you look at.
+   */
+  const shownDays = React.useMemo(() => {
+    const filtered = searching
+      ? days.map((d) => ({ ...d, items: d.items.filter((i) => matches(i.title)) }))
+      : days;
+    return filtered.map((d) => ({ ...d, items: sortPlanItems(d.items, sort) }));
+  }, [days, searching, matches, sort]);
 
   /**
    * Jump to writing a commitment — used by the toolbar button AND the "C"
@@ -604,10 +634,15 @@ export function PlanBoard({ target, payload, dashboardHref }: Props) {
   }, []);
 
   /**
-   * The card's × — off the plan, and into the RECYCLE BIN when a WMS task backs
-   * it (Sir). Only task-linked rows can actually be recycled, so the toast
-   * reports what the server really did rather than promising a bin entry that
-   * a typed commitment could never have.
+   * The card's × — off the plan, and BACK TO WHATEVER OWNS IT. A WMS task
+   * returns to Tasks, a goal to Goals → Pull Tasks, and only a typed commitment
+   * goes to the Recycle Bin (see `abandonPlanItem`, which decides). The toast
+   * names the destination, because "removed" alone leaves the one question that
+   * matters — where did my task go? — unanswered.
+   *
+   * The refresh afterwards is what re-offers the freed task or goal in the pull
+   * rail: both source lists exclude anything already filed on a planner day, so
+   * dropping the row is exactly what puts the card back.
    */
   const onRemove = React.useCallback(
     (item: PlanItem) => {
@@ -620,7 +655,12 @@ export function PlanBoard({ target, payload, dashboardHref }: Props) {
           return;
         }
         fireToast({
-          message: res.abandoned ? "Moved to the Recycle Bin." : "Removed from the plan.",
+          message:
+            res.destination === "tasks"
+              ? "Off your day — the task is back in Tasks."
+              : res.destination === "goals"
+                ? "Off your day — the goal is back under Pull Work."
+                : "Moved to the Recycle Bin.",
         });
         refresh();
       });
@@ -848,6 +888,8 @@ export function PlanBoard({ target, payload, dashboardHref }: Props) {
       // The review is TODAY-only, so a "how many columns" control has nothing
       // to act on there (Sir) — it would change a board that isn't on screen.
       showSpan={!reviewing}
+      sort={sort}
+      onSort={setSort}
       railOpen={railOpen}
       onToggleRail={() => setRailOpen((v) => !v)}
       onPick={(off) => goToWindow(Math.min(off, maxWindowStart))}
@@ -969,6 +1011,25 @@ export function PlanBoard({ target, payload, dashboardHref }: Props) {
           ) : null}
         </div>
       )}
+
+      {/* THE FLOATING DAY ACTIONS (Daily Goals page only — see `quickDock`).
+          Both controls delegate to the handlers the header already uses, so
+          Start My Day keeps its attendance automation and a commitment typed
+          down here is the same row the column composer files. It follows the
+          board's FIRST VISIBLE day, which is the day those buttons are about. */}
+      {quickDock && firstDay && !onReviewScreen ? (
+        <PlanQuickDock
+          dayLabel={`${firstDay.word} ${firstDay.date}`}
+          onAdd={(title) => void onAddCommitment(firstDay.offset, title)}
+          phase={phase}
+          isToday={firstDay.offset === 0}
+          met={met}
+          minItems={minItems}
+          starting={starting}
+          onStart={onStartDay}
+          onCloseout={() => setPhase("closeout")}
+        />
+      ) : null}
 
       <DragOverlay dropAnimation={{ duration: 160, easing: "cubic-bezier(0.2,0,0,1)" }}>
         {active ? (
@@ -1278,6 +1339,8 @@ function DaySwitcher({
   minWindowStart,
   windowDays,
   showSpan,
+  sort,
+  onSort,
   railOpen,
   onPick,
   onSpan,
@@ -1294,6 +1357,9 @@ function DaySwitcher({
   windowDays: number;
   /** Hidden during the review, which shows one day and no columns to span. */
   showSpan: boolean;
+  /** How each day column is ordered — see lib/goals/plan-sort.ts. */
+  sort: PlanSort;
+  onSort: (s: PlanSort) => void;
   /** The pull rail's state — "Pull Work" only shows while it is folded away. */
   railOpen: boolean;
   onPick: (off: number) => void;
@@ -1365,6 +1431,20 @@ function DaySwitcher({
           <option value={7}>7 days</option>
         </select>
       ) : null}
+
+      {/* SORT — beside the day controls, because it is the same kind of thing:
+          neither changes the plan, both change what of it you are looking at.
+          It is a VIEW over each column (lib/goals/plan-sort.ts) — drag-to-reorder
+          still writes the real order underneath, and is what breaks ties here. */}
+      <select
+        value={sort}
+        onChange={(e) => onSort(e.target.value as PlanSort)}
+        aria-label="Order the day's work"
+        className="min-w-0 flex-1 rounded-xl border border-hairline bg-surface-card px-3 text-center text-[15px] font-bold text-ink-strong outline-none hover:border-hairline-strong focus:border-altus-red"
+      >
+        <option value="oldest">{PLAN_SORT_LABELS.oldest}</option>
+        <option value="newest">{PLAN_SORT_LABELS.newest}</option>
+      </select>
 
       <button
         type="button"

@@ -108,7 +108,7 @@ export function PlanItemCard({
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.16, ease: "easeOut" }}
-        className="group @container min-w-0 rounded-chip border bg-surface-card px-2 py-2 shadow-[0_1px_2px_rgba(15,23,42,0.05)]"
+        className="group @container min-w-0 rounded-chip border bg-surface-card px-2 py-1 shadow-[0_1px_2px_rgba(15,23,42,0.05)]"
         style={{
           borderColor: item.done
             ? "color-mix(in srgb, var(--color-green) 38%, transparent)"
@@ -119,11 +119,11 @@ export function PlanItemCard({
           ...(isDragging ? { boxShadow: "0 10px 30px rgba(15,23,42,0.16)" } : {}),
         }}
       >
-        <div className="flex items-start gap-1.5">
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             aria-label={`Move or reorder ${item.title}`}
-            className="mt-0.5 shrink-0 cursor-grab touch-none rounded text-ink-muted/40 hover:text-ink-muted focus-visible:outline-2"
+            className="shrink-0 cursor-grab touch-none rounded text-ink-muted/40 hover:text-ink-muted focus-visible:outline-2"
             style={{ outlineColor: GOALS_ACCENT }}
             {...attributes}
             {...listeners}
@@ -146,24 +146,23 @@ export function PlanItemCard({
                   }
                 }}
                 aria-label={`Open full details for ${item.title}`}
+                /* ONE LINE (Sir). The clamp used to run to three, which set the
+                   card's height by its longest title and left every short one
+                   sitting in empty space — the single biggest reason so few
+                   rows fitted on screen. Nothing is lost: the full text is one
+                   hover away in the panel this sits inside, and one click away
+                   in the detail dialog. */
                 className={
-                  "text-[13px] leading-[17px] " +
+                  "truncate text-[13px] leading-[17px] " +
                   (onRename && !item.done ? "cursor-pointer " : "") +
                   (item.done ? "font-medium text-ink-muted line-through" : "font-semibold text-ink-strong")
                 }
-                style={{
-                  display: "-webkit-box",
-                  WebkitLineClamp: 3,
-                  WebkitBoxOrient: "vertical",
-                  overflow: "hidden",
-                  overflowWrap: "anywhere",
-                }}
               >
                 {item.title}
               </div>
               </PlanItemHoverCard>
 
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] leading-[14px] text-ink-muted">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] leading-[13px] text-ink-muted">
               <SourceTag kind={item.kind} />
 
               {/* WHEN this gets done, and HOW LONG it will take (Sir).
@@ -252,10 +251,17 @@ export function PlanItemCard({
           <button
             type="button"
             onClick={() => onRemove(item)}
+            /* The label names the DESTINATION, and the three destinations are
+               genuinely different (see `abandonPlanItem`): a task goes back to
+               Tasks, a goal back to Pull Work, and only a typed commitment is
+               binned. Promising the Recycle Bin for all three was the part that
+               was actually wrong. */
             aria-label={
               item.taskId
-                ? `Cancel ${item.title} — moves it to the Recycle Bin`
-                : `Remove ${item.title} from this day`
+                ? `Take ${item.title} off this day — the task stays in Tasks`
+                : item.origin === "goal_related" || item.kind === "weekly"
+                  ? `Take ${item.title} off this day — the goal returns to Pull Work`
+                  : `Remove ${item.title} — moves it to the Recycle Bin`
             }
             className="shrink-0 inline-flex size-5 items-center justify-center rounded-full text-ink-muted/50 opacity-0 transition-opacity hover:bg-surface-soft hover:text-ink-strong focus-visible:opacity-100 focus-visible:outline-2 group-hover:opacity-100"
             style={{ outlineColor: GOALS_ACCENT }}
@@ -277,7 +283,7 @@ export function PlanItemCard({
             the 7-day view is 210px, so below that the type and padding step
             down through the container queries on ActionButton until they fit.
             Same five words throughout; only their size changes. */}
-        <div className="mt-1.5 flex flex-nowrap items-center gap-[2px] @min-[230px]:gap-1">
+        <div className="mt-1 flex flex-nowrap items-center gap-[2px] pb-0.5 @min-[230px]:gap-1">
             <ActionButton
               label={item.done ? "Undo" : "Done"}
               tone={item.done ? "muted" : "green"}

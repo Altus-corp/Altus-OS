@@ -416,6 +416,9 @@ async function planRowsForDays(employeeId: string, ymds: string[]) {
       closedAt: dailyChecklist.closedAt,
       carriedForwardAt: dailyChecklist.carriedForwardAt,
       movedFromDate: dailyChecklist.movedFromDate,
+      // WHEN this was committed to the plan — the key the board's
+      // Oldest ↔ Newest control orders on (lib/goals/plan-sort.ts).
+      createdAt: dailyChecklist.createdAt,
       // The commitment's OWN time (0185) — beats the linked task's schedule.
       startMin: dailyChecklist.startMin,
       durationMin: dailyChecklist.durationMin,
@@ -602,6 +605,7 @@ export async function getPlanDayPayload(
           overdueDays: late,
           dueYmd,
           taskId: r.taskId,
+          createdAtMs: r.createdAt ? r.createdAt.getTime() : null,
           // The doer, not the creator: "who is responsible for this".
           assignee: hierarchy.owner ?? null,
         };

@@ -1029,23 +1029,49 @@ export async function setPlanItemPending(itemId: string): Promise<ActionResult> 
 }
 
 /**
- * The card's × — take it OFF the plan and, when it's a WMS task, send that task
- * to the RECYCLE BIN (Sir: "when I click cancel this should go to Recycle Bin").
- *
- * One action rather than two round-trips, so the plan row and the task can't end
- * up disagreeing about whether the work still exists.
- *
- * EVERYTHING LANDS IN THE BIN (Sir). A task-linked card stamps
- * `tasks.abandoned_at`; anything else — a typed commitment, a goal row — is
- * SOFT-deleted via `daily_checklist.abandoned_at` (migration 0186) rather than
- * being erased. Both are restorable from the Recycle Bin, so a mis-click never
- * destroys work.
- *
- * Abandoning obeys the SAME rule as the source-card bin button
- * ({@link abandonTask}): the doer, or an admin. A manager tidying someone else's
- * plan can still drop the row — they just don't silently bin that person's task.
+ * Where a removed card actually goes. The × means "not on my day any more" —
+ * it does not mean the same thing to all three kinds of work, so it no longer
+ * does the same thing to all three.
  */
-export async function abandonPlanItem(itemId: string): Promise<ActionResult<{ abandoned: boolean }>> {
+export type PlanRemoveDestination = "tasks" | "goals" | "recycle_bin";
+
+/**
+ * The card's × — take it OFF the plan, and return it to WHEREVER IT CAME FROM.
+ *
+ * The board shows three different kinds of work side by side, and the × used to
+ * treat all of them as Daily Goals rows: a WMS task had `tasks.abandoned_at`
+ * stamped on it (binning a real task somebody else may be waiting on), and a
+ * pulled goal was soft-deleted out of reach of the module that owns it. Removing
+ * something from today is a much smaller statement than cancelling it, so:
+ *
+ *   · WMS TASK      → the plan row is dropped, the TASK IS LEFT ALONE. It goes
+ *                     straight back to the Tasks module, still open, still due,
+ *                     and shows up again in the board's own WMS To-Do rail —
+ *                     which is exactly `excludePlannedAnyDay` un-excluding it.
+ *                     Cancelling a task for real is the Tasks workflow's job
+ *                     (and the source rail's own bin button, `abandonTask`).
+ *   · GOAL          → the plan row is dropped, the GOAL IS LEFT ALONE, so it
+ *                     reappears under Goals → Pull Tasks ready to be pulled onto
+ *                     another day. `plannedGoalIds` is built from the surviving
+ *                     rows, so deleting this one is what makes the source card
+ *                     offer itself again.
+ *   · DAILY COMMITMENT → unchanged: SOFT-deleted via `daily_checklist.
+ *                     abandoned_at` (migration 0186) into the Recycle Bin, which
+ *                     is the only destination a typed commitment has ever had.
+ *                     Nothing else owns it, so the bin is where it must go to
+ *                     stay restorable.
+ *
+ * NOTHING IS DUPLICATED. In all three cases exactly one `daily_checklist` row
+ * leaves the day; no task, goal or commitment is copied or re-created. The two
+ * source modules keep their single record and simply become reachable again.
+ *
+ * Only the plan owner's row is ever touched — `ownerIfPermitted` already settled
+ * that — so a manager tidying someone else's day drops the row and, now, cannot
+ * bin that person's task as a side effect at all.
+ */
+export async function abandonPlanItem(
+  itemId: string,
+): Promise<ActionResult<{ abandoned: boolean; destination: PlanRemoveDestination }>> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
@@ -1055,45 +1081,43 @@ export async function abandonPlanItem(itemId: string): Promise<ActionResult<{ ab
 
   try {
     const [row] = await db
-      .select({ taskId: dailyChecklist.taskId })
+      .select({
+        taskId: dailyChecklist.taskId,
+        goalId: dailyChecklist.goalId,
+        origin: dailyChecklist.origin,
+      })
       .from(dailyChecklist)
       .where(eq(dailyChecklist.id, itemId))
       .limit(1);
+    if (!row) return { ok: false, error: "That item isn't on your plan." };
 
-    let taskBinned = false;
-    if (row?.taskId) {
-      const [t] = await db
-        .select({ doerId: tasks.doerId, abandonedAt: tasks.abandonedAt })
-        .from(tasks)
-        .where(eq(tasks.id, row.taskId))
-        .limit(1);
-      if (t && !t.abandonedAt && (t.doerId === me.id || me.isAdmin)) {
-        await db
-          .update(tasks)
-          .set({ abandonedAt: new Date(), abandonedById: me.id, updatedAt: new Date() })
-          .where(eq(tasks.id, row.taskId));
-        taskBinned = true;
-      }
-    }
+    // A cascade goal (monthly/quarterly/yearly) is stored as a standalone row
+    // with `origin = 'goal_related'` and no `goal_id`, so BOTH signals matter —
+    // reading only `goal_id` would send those back to the bin.
+    const destination: PlanRemoveDestination = row.taskId
+      ? "tasks"
+      : row.goalId || row.origin === "goal_related"
+        ? "goals"
+        : "recycle_bin";
 
-    // The TASK is the recyclable thing when there is one, so its plan row goes.
-    // Otherwise the plan row IS the work — soft-delete it into the bin.
-    if (taskBinned) {
-      const removed = await db
-        .delete(dailyChecklist)
+    if (destination === "recycle_bin") {
+      const binned = await db
+        .update(dailyChecklist)
+        .set({ abandonedAt: new Date(), abandonedById: me.id, updatedAt: new Date() })
         .where(and(eq(dailyChecklist.id, itemId), eq(dailyChecklist.employeeId, ownerId)))
         .returning({ id: dailyChecklist.id });
-      if (removed.length === 0) return { ok: false, error: "That item isn't on your plan." };
-      return { ok: true, abandoned: true };
+      if (binned.length === 0) return { ok: false, error: "That item isn't on your plan." };
+      return { ok: true, abandoned: true, destination };
     }
 
-    const binned = await db
-      .update(dailyChecklist)
-      .set({ abandonedAt: new Date(), abandonedById: me.id, updatedAt: new Date() })
+    // Task- and goal-backed rows: the plan row is the ONLY thing that existed
+    // here, so removing it is a clean detach. The source record is untouched.
+    const removed = await db
+      .delete(dailyChecklist)
       .where(and(eq(dailyChecklist.id, itemId), eq(dailyChecklist.employeeId, ownerId)))
       .returning({ id: dailyChecklist.id });
-    if (binned.length === 0) return { ok: false, error: "That item isn't on your plan." };
-    return { ok: true, abandoned: true };
+    if (removed.length === 0) return { ok: false, error: "That item isn't on your plan." };
+    return { ok: true, abandoned: false, destination };
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }

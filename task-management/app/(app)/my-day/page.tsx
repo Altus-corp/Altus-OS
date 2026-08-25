@@ -96,7 +96,10 @@ export default async function MyDayPage({
           it covers the viewport without ever intercepting a click or a drag. */}
       <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 bg-white" />
       <DashboardHeader generatedAt={new Date()} />
-      <PageShell width="full" py={false} className="pt-3 pb-10 max-md:pt-2 max-md:pb-8">
+      {/* The tall bottom padding is for the floating dock below: it is fixed to
+          the viewport, so without room reserved here the last card of a long day
+          would sit permanently underneath it. */}
+      <PageShell width="full" py={false} className="pt-3 pb-28 max-md:pt-2 max-md:pb-24">
         {/* No `heading` prop and no separate Recycle Bin row any more: the board
             carries its own title, the employee picker and the Recycle Bin link
             in ONE header bar, so a second row above it would just be chrome. */}
@@ -104,10 +107,14 @@ export default async function MyDayPage({
             board takes the href as an opt-in prop, so the same component
             embedded in the Goals canvas day drawer renders no such button —
             the dashboard belongs to Daily Goals and to nothing else. */}
+        {/* `quickDock` is opt-in for the same reason the dashboard href is: it
+            pins a fixed bar to the VIEWPORT, which only makes sense on a page.
+            The Goals canvas day drawer mounts the same board without it. */}
         <PlanBoard
           target={target}
           payload={payload}
           dashboardHref={"/my-day/dashboard" as Route}
+          quickDock
         />
       </PageShell>
     </>
