@@ -874,54 +874,6 @@ export async function punchRemote(form: FormData): Promise<ActionResult<{ date: 
 }
 
 /**
- * "I have read last week's report" — the Cancel button on the Monday dialog.
- *
- * SELF-ONLY and PERIOD-PINNED: it always writes for the caller, and always for
- * the week `reportedWeekFor(today)` resolves to on the SERVER. Nothing about
- * whose row this is, or which week it clears, comes off the wire — so a crafted
- * request cannot acknowledge someone else's report, and cannot pre-clear a week
- * that has not happened yet to skip a future dialog.
- *
- * The FIGURES do come from the client, because they are a record of what was on
- * the screen rather than an input to any decision (see the migration note). They
- * are clamped to sane bounds so a tampered payload cannot write nonsense into
- * the audit trail, and they gate nothing at all.
- *
- * Idempotent: the unique (employee, week) index absorbs a double-click.
- */
-export async function acknowledgeWeekLoss(input: {
-  daysLost: number;
-  moneyLost: number;
-}): Promise<ActionResult<{ weekStart: string }>> {
-  const me = await requireUser();
-  const limited = rateLimitOrError(me.id, "write");
-  if (limited) return limited;
-
-  const tz = me.timezone || "Asia/Kolkata";
-  const { weekStart } = reportedWeekFor(localDateString(tz));
-
-  // Record-keeping only — clamped, never trusted, never used in a decision.
-  const clamp = (n: unknown, hi: number) => {
-    const v = Number(n);
-    return Number.isFinite(v) ? Math.min(Math.max(v, 0), hi) : 0;
-  };
-
-  try {
-    await acknowledgeWeek(me.id, weekStart, {
-      daysLost: clamp(input?.daysLost, 31),
-      moneyLost: clamp(input?.moneyLost, 100_000_000),
-    });
-    // The punch card and the dialog both live on this page, and the gate above
-    // reads the row we just wrote — so the page has to re-render for the clock
-    // to unlock.
-    revalidatePath("/attendance");
-    return { ok: true, weekStart };
-  } catch (err: unknown) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  }
-}
-
-/**
  * START MY DAY / FINISH MY DAY → the EXISTING check-in / check-out.
  *
  * An automation layer, not a second attendance system. It performs no punch of
@@ -991,3 +943,50 @@ export async function syncDayPunch(input: {
 
   return { ok: true, date: res.date, already: false, at: new Date().toISOString() };
 }
+
+/**
+ * "I have read last week's report" — the Cancel button on the Monday dialog.
+ *
+ * SELF-ONLY and PERIOD-PINNED: it always writes for the caller, and always for
+ * the week `reportedWeekFor(today)` resolves to on the SERVER. Nothing about
+ * whose row this is, or which week it clears, comes off the wire — so a crafted
+ * request cannot acknowledge someone else's report, and cannot pre-clear a week
+ * that has not happened yet to skip a future dialog.
+ *
+ * The FIGURES do come from the client, because they are a record of what was on
+ * the screen rather than an input to any decision (see the migration note). They
+ * are clamped to sane bounds so a tampered payload cannot write nonsense into
+ * the audit trail, and they gate nothing at all.
+ *
+ * Idempotent: the unique (employee, week) index absorbs a double-click.
+ */
+export async function acknowledgeWeekLoss(input: {
+  daysLost: number;
+  moneyLost: number;
+}): Promise<ActionResult<{ weekStart: string }>> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id, "write");
+  if (limited) return limited;
+
+  const tz = me.timezone || "Asia/Kolkata";
+  const { weekStart } = reportedWeekFor(localDateString(tz));
+
+  // Record-keeping only — clamped, never trusted, never used in a decision.
+  const clamp = (n: unknown, hi: number) => {
+    const v = Number(n);
+    return Number.isFinite(v) ? Math.min(Math.max(v, 0), hi) : 0;
+  };
+
+  try {
+    await acknowledgeWeek(me.id, weekStart, {
+      daysLost: clamp(input?.daysLost, 31),
+      moneyLost: clamp(input?.moneyLost, 100_000_000),
+    });
+    // The punch card and the dialog both live on this page, and the gate above
+    // reads the row we just wrote — so the page has to re-render for the clock
+    // to unlock.
+    revalidatePath("/attendance");
+    return { ok: true, weekStart };
+  } catch (err: unknown) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }}

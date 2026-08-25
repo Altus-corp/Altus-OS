@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Search } from "lucide-react";
 import { GlobalSearch } from "@/components/header/global-search";
 import { NewTaskQuickAction } from "@/components/header/new-task-quick-action";
+import { FocusModeToggle } from "@/components/layout/focus-mode-toggle";
 import { workspaceForPath } from "@/lib/workspaces";
 
 /**
@@ -86,6 +87,11 @@ export function AppTopBar({ bell }: { bell?: React.ReactNode }) {
           section of one page and vanished when that section was collapsed. */}
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <NewTaskQuickAction />
+        {/* Focus mode sits between the + and the bell. The + is the action the
+            user came to take and keeps its place; this changes how the whole
+            surface is PRESENTED, which is chrome — so it belongs with the
+            chrome, not ahead of the primary action. */}
+        <FocusModeToggle />
         {bell}
       </div>
     </div>

@@ -4,12 +4,78 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useSearchParams } from "next/navigation";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { ChevronDown, Loader2, ChevronsUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { getPunctualityDrilldown } from "@/app/(app)/dashboard/drilldown-actions";
 import type {
   PunctualityBucket,
   PunctualityDrilldown,
 } from "@/lib/queries/punctuality-drilldown";
+
+type SortKey = "task" | "assignee" | "daysLate";
+type SortState = { key: SortKey; dir: "asc" | "desc" } | null;
+
+/**
+ * THE COLUMN SCHEMA — header label, alignment, and the value each column sorts
+ * on, in one list. Declared as data rather than as three hand-written <th>s so
+ * a heading and the comparator under it cannot end up describing different
+ * fields.
+ *
+ * `task` sorts on the SAME string the row renders — description → subject →
+ * title, in that order. Sorting on `title` instead would order the list by
+ * CLIENT NAME (that is what `title` holds in this schema) while the visible
+ * text stayed put, which reads as a broken sort rather than a different one.
+ */
+const TASK_LABEL = (t: { description: string | null; subject: string | null; title: string }) =>
+  t.description?.trim() || t.subject?.trim() || t.title;
+
+/**
+ * Sort a copy, never the array in state.
+ *
+ * SORT BEFORE SLICING, which is why this takes the whole list rather than the
+ * visible page: `shown` caps how many rows are drawn, and sorting after the
+ * slice would only reorder the first 25 — so "highest days late first" would
+ * show the worst of the first 25, not the worst overall, and pressing "Load
+ * more" would inject rows above the ones already on screen.
+ *
+ * `localeCompare` for strings so accented names order the way a reader expects;
+ * plain subtraction for the numeric column.
+ */
+function sortTasks(
+  tasks: PunctualityDrilldown["tasks"],
+  sort: SortState,
+): PunctualityDrilldown["tasks"] {
+  if (!sort) return tasks;
+  const col = SORT_COLS.find((c) => c.key === sort.key);
+  if (!col) return tasks;
+  const dir = sort.dir === "desc" ? -1 : 1;
+  return [...tasks].sort((a, b) => {
+    const av = col.value(a);
+    const bv = col.value(b);
+    const cmp =
+      typeof av === "string" && typeof bv === "string"
+        ? av.localeCompare(bv)
+        : (av as number) - (bv as number);
+    return cmp * dir;
+  });
+}
+
+const SORT_COLS: {
+  key: SortKey;
+  label: string;
+  right: boolean;
+  value: (t: PunctualityDrilldown["tasks"][number]) => string | number;
+}[] = [
+  { key: "task", label: "Task", right: false, value: (t) => TASK_LABEL(t).toLowerCase() },
+  {
+    key: "assignee",
+    label: "Assignee",
+    right: false,
+    // Unassigned rows render "—"; sorting them as an empty string keeps them
+    // together at one end instead of scattered through the alphabet.
+    value: (t) => (t.doerName ?? "").toLowerCase(),
+  },
+  { key: "daysLate", label: "Days Late", right: true, value: (t) => t.daysLate },
+];
 
 /**
  * The RIGHT panel of the "Delivered On Time" widget — the task breakdown behind
@@ -53,6 +119,21 @@ export function PunctualityTaskList({
   // How many rows are on screen. The list runs to hundreds and a wall of them
   // buries the gauge beside it, so it opens at PAGE and grows on demand.
   const [shown, setShown] = React.useState(PAGE);
+  // Column sort. Null = the order the query returned, which is already
+  // meaningful — worst-first for `late`, most-early-first for `onTime` — so it
+  // stays the default rather than being replaced by an arbitrary column.
+  const [sort, setSort] = React.useState<SortState>(null);
+
+  // desc -> asc -> back to the query's own order. The third click matters here
+  // BECAUSE the default is meaningful: without it there would be no way back to
+  // "worst first" once you had sorted by assignee.
+  const cycleSort = React.useCallback((key: SortKey) => {
+    setSort((cur) => {
+      if (!cur || cur.key !== key) return { key, dir: "desc" };
+      if (cur.dir === "desc") return { key, dir: "asc" };
+      return null;
+    });
+  }, []);
 
   // Keyed by everything the result depends on, so flipping back to a card you
   // already looked at doesn't re-hit the server.
@@ -127,13 +208,64 @@ export function PunctualityTaskList({
             <table className="min-w-full border-collapse">
               <thead className="sticky top-0 z-10 bg-gray-50">
                 <tr className="text-left text-[11px] font-bold uppercase tracking-wider text-gray-500">
-                  <th className="px-3.5 py-2.5">Task</th>
-                  <th className="px-3.5 py-2.5">Assignee</th>
-                  <th className="px-3.5 py-2.5 text-right whitespace-nowrap">Days Late</th>
+                  {SORT_COLS.map((c) => {
+                    const active = sort?.key === c.key;
+                    const dir = active ? sort!.dir : null;
+                    return (
+                      <th
+                        key={c.key}
+                        aria-sort={
+                          active ? (dir === "asc" ? "ascending" : "descending") : "none"
+                        }
+                        className={`px-3.5 py-2.5 whitespace-nowrap ${
+                          c.right ? "text-right" : ""
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => cycleSort(c.key)}
+                          aria-label={
+                            active
+                              ? `${c.label}, sorted ${
+                                  dir === "asc" ? "ascending" : "descending"
+                                }. Activate to ${
+                                  dir === "asc" ? "clear the sort" : "sort ascending"
+                                }.`
+                              : `Sort by ${c.label}, descending`
+                          }
+                          className={`group/sort inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap uppercase tracking-wider transition-colors ${
+                            c.right ? "justify-end" : ""
+                          } ${active ? "font-bold text-slate-900" : "hover:text-slate-700"}`}
+                        >
+                          {c.label}
+                          {/* The same three-state indicator Status by Doer and
+                              Overdue by Person use — a dim ⇅ until this is the
+                              sorted column. Always visible: an affordance that
+                              only appears on hover is one nobody discovers, so
+                              the headings read as plain labels and the sorting
+                              goes unused. */}
+                          {dir === "asc" ? (
+                            <ArrowUp size={13} strokeWidth={2.6} aria-hidden />
+                          ) : dir === "desc" ? (
+                            <ArrowDown size={13} strokeWidth={2.6} aria-hidden />
+                          ) : (
+                            <ChevronsUpDown
+                              size={13}
+                              strokeWidth={2.4}
+                              aria-hidden
+                              className="text-slate-400 transition-colors group-hover/sort:text-slate-600"
+                            />
+                          )}
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
               </thead>
               <tbody>
-                {state.data.tasks.slice(0, shown).map((t) => {
+                {sortTasks(state.data.tasks, sort)
+                  .slice(0, shown)
+                  .map((t) => {
                   // description → subject → client name, in that order. Each
                   // fallback is a real field rather than a placeholder, so a
                   // task with no body still labels itself with something a

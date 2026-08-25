@@ -63,6 +63,7 @@ export const fixtureEmployees: Employee[] = [
     email: "ankit@altus.test",
     role: "both",
     avatarUrl: null,
+    avatarPath: null,
     department: "Operations",
     createdAt: new Date("2025-01-01"),
     firebaseUid: null,
@@ -90,6 +91,7 @@ export const fixtureEmployees: Employee[] = [
     email: "priya@altus.test",
     role: "doer",
     avatarUrl: null,
+    avatarPath: null,
     department: "Underwriting",
     createdAt: new Date("2025-01-01"),
     firebaseUid: null,
@@ -117,6 +119,7 @@ export const fixtureEmployees: Employee[] = [
     email: "ravi@altus.test",
     role: "initiator",
     avatarUrl: null,
+    avatarPath: null,
     department: "Sales",
     createdAt: new Date("2025-01-01"),
     firebaseUid: null,
@@ -150,7 +153,7 @@ function id() {
   return `00000000-0000-0000-0000-${counter.toString().padStart(12, "0")}`;
 }
 
-function task(partial: Partial<Task>): Task {
+export function task(partial: Partial<Task>): Task {
   const createdAt = partial.createdAt ?? new Date("2026-04-01");
   return {
     id: id(),

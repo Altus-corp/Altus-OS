@@ -49,6 +49,7 @@ import {
   LifeBuoy,
   Home,
   CheckCircle2,
+  Users2,
 } from "lucide-react";
 import type { Route } from "next";
 import type { LucideIcon } from "lucide-react";
@@ -75,6 +76,8 @@ interface Props {
   /** Server-resolved: does anyone report directly to this user? Gates the
    *  Productivity module's Team Performance entry (§19 keeps it from employees). */
   isManager?: boolean;
+  /** May see Hand-holding's Access Panel — HR, admin or a roster owner. */
+  canSeeHhAccess?: boolean;
 }
 
 /**
@@ -87,6 +90,10 @@ interface NavItem {
   label: string;
   Icon: LucideIcon;
   adminOnly?: boolean;
+  /** Hand-holding's Access Panel: HR, admins and the named roster owners only.
+   *  Resolved server-side (lib/hh/access), since the rule reads the HR tables
+   *  and the client nav cannot. */
+  hhAccessOnly?: boolean;
   /** Hide unless the viewer manages at least one direct report. Manager status is
    *  derived from the org chart (see lib/productivity/access.ts), never a role
    *  flag — an admin with reports qualifies through the same rule. */
@@ -344,6 +351,23 @@ const WORKSPACE_NAV: Record<WorkspaceId, WorkspaceNav> = {
     top: [{ href: "/billing" as Route, label: "Billing", Icon: ReceiptIndianRupee, exact: true }],
     groups: [],
   },
+  "people-allocation": {
+    // Ambassadors is its OWN entry — the brief keeps it apart from the four
+    // client categories, so it gets its own rail item, not a tab.
+    top: [
+      { href: "/people-allocation" as Route, label: "Hand-holding", Icon: Users2, exact: true },
+      { href: "/people-allocation/participants" as Route, label: "All Participants", Icon: ClipboardList },
+      { href: "/people-allocation/ambassadors" as Route, label: "Ambassadors", Icon: Handshake },
+      { href: "/people-allocation/development" as Route, label: "Development", Icon: Sparkles },
+      {
+        href: "/people-allocation/access" as Route,
+        label: "Admin Panel",
+        Icon: ShieldCheck,
+        hhAccessOnly: true,
+      },
+    ],
+    groups: [],
+  },
   events: {
     // Monthly Events Master — the calendar is the hero; masters/batches/
     // obligations are admin surfaces. (Holidays moved to HR.)
@@ -446,6 +470,7 @@ export function MainNav({
   goalsCanvasEnabled,
   goalsSpace,
   isManager = false,
+  canSeeHhAccess = false,
 }: Props) {
   const pathname = usePathname();
 
@@ -487,7 +512,10 @@ export function MainNav({
 
   function visible(items: NavItem[]): NavItem[] {
     return resolveCanvasItems(items).filter(
-      (it) => (!it.adminOnly || isAdmin) && (!it.managerOnly || isManager || isAdmin),
+      (it) =>
+        (!it.adminOnly || isAdmin) &&
+        (!it.managerOnly || isManager || isAdmin) &&
+        (!it.hhAccessOnly || canSeeHhAccess),
     );
   }
 

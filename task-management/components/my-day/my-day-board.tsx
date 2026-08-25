@@ -11,6 +11,7 @@ import { STATUS_LABELS_FALLBACK } from "@/lib/format";
 import { fireToast } from "@/lib/toast";
 import { OverdueTag, SourceTag, fmtYmd } from "@/components/goals/plan/source-tag";
 import { setItemProgress, closeMyDay, startMyDay } from "@/app/(app)/goals/plan/actions";
+import { autoPunch } from "@/components/attendance/auto-punch";
 import { setTaskStatus } from "@/app/(app)/tasks/actions";
 import type { MyDayItem, MyDayPayload } from "@/app/(app)/my-day/payload";
 
@@ -98,14 +99,25 @@ export function MyDayBoard({ payload }: { payload: MyDayPayload }) {
   const onStartDay = React.useCallback(() => {
     setDayBusy("start");
     void startMyDay()
-      .then((r) => (r.ok ? setStarted(true) : fireToast({ message: r.error, type: "error" })))
+      .then((r) => {
+        if (!r.ok) return fireToast({ message: r.error, type: "error" });
+        setStarted(true);
+        // Start My Day → the existing Check In.
+        void autoPunch("in");
+      })
       .finally(() => setDayBusy(null));
   }, []);
 
   const onFinishDay = React.useCallback(() => {
     setDayBusy("finish");
     void closeMyDay()
-      .then((r) => (r.ok ? setClosed(true) : fireToast({ message: r.error, type: "error" })))
+      .then((r) => {
+        if (!r.ok) return fireToast({ message: r.error, type: "error" });
+        setClosed(true);
+        // Finish My Day → the existing Check Out, so nobody has to go to
+        // Employees › Attendance to clock out.
+        void autoPunch("out");
+      })
       .finally(() => setDayBusy(null));
   }, []);
 

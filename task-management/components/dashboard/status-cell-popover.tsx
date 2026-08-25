@@ -22,7 +22,37 @@ const BUCKET_META: Record<
     label: "Critical",
     params: () => new URLSearchParams({ prio: "imp_urgent" }),
   },
+  // ── One entry per status column ──────────────────────────────────────────
+  // The label is the COLUMN's label, verbatim, so the popover header names the
+  // thing the reader is pointing at. The params reproduce that column's exact
+  // set in /tasks — `status` is comma-separated there (lib/task-filters.ts),
+  // which is what lets the collapsed columns list every status they fold in.
+  approved: { label: "Approved", params: () => new URLSearchParams({ status: "approved" }) },
   done: { label: "Done", params: () => new URLSearchParams({ status: "done" }) },
+  transferred: {
+    label: "Transferred",
+    params: () => new URLSearchParams({ status: "transferred" }),
+  },
+  // Follow Up counts the legacy numbered variants too, so the link has to name
+  // all four or it would open a shorter list than the badge promised.
+  followUp: {
+    label: "Follow Up",
+    params: () =>
+      new URLSearchParams({ status: "follow_up,follow_up_1,follow_up_2,follow_up_3" }),
+  },
+  // "Need Info" absorbed the retired `need_help` (2026-06-10); historical rows
+  // still carry it and the column still counts them.
+  needHelp: {
+    label: "Need Info",
+    params: () => new URLSearchParams({ status: "need_info,need_help" }),
+  },
+  initiated: { label: "Initiated", params: () => new URLSearchParams({ status: "initiated" }) },
+  notStarted: {
+    label: "Not Started",
+    params: () => new URLSearchParams({ status: "not_started" }),
+  },
+  dontKnow: { label: "Not Read", params: () => new URLSearchParams({ status: "dont_know" }) },
+  onHold: { label: "On Hold", params: () => new URLSearchParams({ status: "on_hold" }) },
   pendingTotal: {
     label: "Pending",
     // The exact set computeEmployeeStatusTable counts as pending. `dont_know`
@@ -79,7 +109,9 @@ export function StatusCellPopover({
   // Scope to the person the row is about — by DOER or INITIATOR, matching the
   // dimension the table was aggregated on, or the link would open a list that
   // counts differently.
-  params.set(view === "doer" ? "emp" : "initiator", employeeId);
+  // `doer` is the assignee alias /tasks understands (lib/task-filters.ts folds
+  // it into `emp`), so the link reads the way the board describes it.
+  params.set(view === "doer" ? "doer" : "initiator", employeeId);
   const href = `/tasks?${params.toString()}` as Route;
 
   return (
@@ -96,8 +128,11 @@ export function StatusCellPopover({
             collisionPadding={16}
             className="z-50 rounded-lg border shadow-lg"
             style={{
-              width: 340,
-              maxWidth: "calc(100vw - 32px)",
+              width: 320,
+              // 380 is the ceiling, not the width: a long description gets room
+              // to breathe where the viewport allows, and the clamp still wins
+              // on a narrow screen.
+              maxWidth: "min(380px, calc(100vw - 32px))",
               background: "var(--color-surface-card)",
               borderColor: "var(--color-hairline-strong)",
             }}
@@ -113,10 +148,14 @@ export function StatusCellPopover({
 
             <ul className="flex flex-col border-t" style={{ borderColor: "var(--color-hairline)" }}>
               {tasks.map((t) => {
-                // description -> subject -> title, the same ladder the
-                // drill-down tables use. `title` in this schema is the CLIENT
-                // NAME, so it is the last resort, never the lead.
-                const text = t.description?.trim() || t.subject?.trim() || t.title;
+                // DESCRIPTION ONLY. This fell back through `subject` and then
+                // `title`, and BOTH fallbacks were the problem: `subject` is a
+                // category ("WMS App", "App"), so a run of rows reads
+                // identically, and `title` in this schema is the CLIENT NAME —
+                // the New Task form's "Client Name" field writes straight to
+                // tasks.title. Neither says what the work is. A task with no
+                // description says so rather than borrowing a label that lies.
+                const text = t.description?.trim() || "Untitled task";
                 // The identifiers that used to occupy the row -- the #number
                 // gutter and the client chip -- moved in here. Nothing is lost;
                 // they just stop competing with the description for the two
@@ -129,23 +168,29 @@ export function StatusCellPopover({
                   .filter(Boolean)
                   .join("\n");
                 return (
-                  <li
-                    key={t.id}
-                    className="flex items-start gap-2 rounded-lg p-2.5 border-b last:border-b-0 transition-colors hover:bg-slate-50"
-                    style={{ borderColor: "var(--color-hairline)" }}
-                  >
-                    {/* Two lines, not one: these are full task descriptions and
-                        a single-line truncate turned most of them into a stub.
-                        `title` still carries the untruncated text. */}
-                    <span
-                      className="min-w-0 flex-1 line-clamp-2 text-[12px] font-bold leading-snug text-ink-strong"
-                      title={hover}
+                  <li key={t.id} className="border-b last:border-b-0" style={{ borderColor: "var(--color-hairline)" }}>
+                    {/* The ROW is a link now, to the same filtered list the
+                        footer opens — not to the single task. The reader is
+                        pointing at a COUNT, so the row is a sample of that set
+                        rather than a specific thing they picked. */}
+                    <Link
+                      href={href}
+                      className="flex items-start gap-2 rounded-lg p-2.5 transition-colors hover:bg-slate-50"
                     >
-                      {text}
-                    </span>
-                    {/* Urgency is the only metadata left, pinned right so the
-                        description gets the full width of the row. */}
-                    <DueChip dueAt={t.dueAt} />
+                      {/* Two lines, not one: these are full task descriptions
+                          and a single-line truncate turned most of them into a
+                          stub. `break-words` keeps a long unbroken token from
+                          forcing a horizontal overflow. */}
+                      <span
+                        className="min-w-0 flex-1 line-clamp-2 break-words text-xs font-semibold leading-snug text-slate-900"
+                        title={hover}
+                      >
+                        {text}
+                      </span>
+                      {/* Urgency is the only metadata left, pinned right so the
+                          description gets the full width of the row. */}
+                      <DueChip dueAt={t.dueAt} />
+                    </Link>
                   </li>
                 );
               })}
@@ -187,16 +232,18 @@ function DueChip({ dueAt }: { dueAt: Date | null }) {
   const days = differenceInCalendarDays(d, new Date());
   const overdue = days < 0;
   const today = days === 0;
+  // A PILL, not bare coloured text. Beside a two-line description a loose
+  // coloured word reads as part of the sentence; a filled chip reads as status.
+  // `shrink-0` so a long description can never squeeze "20d overdue" onto two
+  // lines or crop it.
+  const tone = overdue
+    ? "text-red-600 bg-red-50"
+    : today
+      ? "text-amber-700 bg-amber-50"
+      : "text-slate-500 bg-slate-50";
   return (
     <span
-      className="shrink-0 whitespace-nowrap text-[10px] font-bold tabular-nums"
-      style={{
-        color: overdue
-          ? "var(--color-red-deep)"
-          : today
-            ? "var(--color-orange-deep)"
-            : "var(--color-ink-subtle)",
-      }}
+      className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${tone}`}
     >
       {overdue
         ? `${Math.abs(days)}d overdue`

@@ -11,6 +11,22 @@ jobs:
       DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
 
     steps:
+      # BRANCH GUARD, FIRST STEP.
+      #
+      # This workflow is `workflow_dispatch`, and the Run workflow dialog lets
+      # you pick ANY branch. `actions/checkout` then checks out that ref, so
+      # `pnpm db:migrate` would apply whatever migration SQL exists on a feature
+      # branch straight to the PRODUCTION database — including files that have
+      # not been reviewed and may never merge. A migration is not a deploy: you
+      # cannot roll it back by redeploying.
+      #
+      # Runs before checkout so it costs nothing and cannot be reached around.
+      - name: Refuse to migrate production from a non-main ref
+        if: github.ref_name != 'main'
+        run: |
+          echo "::error::Production migrations may only run from 'main'. This run targets '${{ github.ref_name }}'."
+          exit 1
+
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
         with: { version: 10 }

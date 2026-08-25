@@ -27,6 +27,7 @@ export type KpiKey =
   | "pending"
   | "critical"
   | "urgent"
+  | "approved"
   | "notRead";
 
 interface KpiSpec {
@@ -42,6 +43,7 @@ interface KpiSpec {
 // existing status/priority filter dimensions.
 const KPI_SPECS: KpiSpec[] = [
   { key: "notApproved", label: "NOT APPROVED", sublabel: "Declined / not approved", tone: "rose"   },
+  { key: "approved",    label: "APPROVED",     sublabel: "Signed off",                    tone: "slate"  },
   { key: "done",        label: "DONE",         sublabel: "Done + Approved",               tone: "green"  },
   { key: "pending",     label: "PENDING",      sublabel: "Open work",                     tone: "amber"  },
   { key: "critical",    label: "CRITICAL",     sublabel: "Important & urgent",            tone: "red"    },
@@ -59,29 +61,43 @@ const KPI_SPECS: KpiSpec[] = [
  * mapped onto red-ish tokens, so a token-keyed map could not give them the
  * distinct rose/red pair specified.
  */
-const CHIP_STYLE: Record<KpiKey, { pill: string; dot: string }> = {
+const CHIP_STYLE: Record<KpiKey, { pill: string; border: string; dot: string }> = {
   notApproved: {
-    pill: "bg-red-50 hover:bg-red-100 text-red-950 border-red-200",
+    pill: "bg-red-50 hover:bg-red-100 text-red-950",
+    border: "border-red-200",
     dot: "bg-red-600",
   },
+  // Lavender, and the one pill whose fill is NOT a -50 tint: purple-100 at 70%
+  // sits about where the other five land visually, because purple-50 on this
+  // near-white page is barely a colour at all.
+  approved: {
+    pill: "bg-purple-100/70 hover:bg-purple-100 text-purple-900",
+    border: "border-purple-200",
+    dot: "bg-purple-500",
+  },
   done: {
-    pill: "bg-emerald-50 hover:bg-emerald-100 text-emerald-950 border-emerald-200",
+    pill: "bg-emerald-50 hover:bg-emerald-100 text-emerald-950",
+    border: "border-emerald-200",
     dot: "bg-emerald-600",
   },
   pending: {
-    pill: "bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-200",
+    pill: "bg-amber-50 hover:bg-amber-100 text-amber-950",
+    border: "border-amber-200",
     dot: "bg-amber-500",
   },
   critical: {
-    pill: "bg-rose-50 hover:bg-rose-100 text-rose-950 border-rose-200",
+    pill: "bg-rose-50 hover:bg-rose-100 text-rose-950",
+    border: "border-rose-200",
     dot: "bg-rose-600",
   },
   urgent: {
-    pill: "bg-orange-50 hover:bg-orange-100 text-orange-950 border-orange-200",
+    pill: "bg-orange-50 hover:bg-orange-100 text-orange-950",
+    border: "border-orange-200",
     dot: "bg-orange-600",
   },
   notRead: {
-    pill: "bg-slate-100 hover:bg-slate-200 text-slate-900 border-slate-300",
+    pill: "bg-slate-100 hover:bg-slate-200 text-slate-900",
+    border: "border-slate-300",
     dot: "bg-slate-500",
   },
 };
@@ -94,6 +110,19 @@ export function computeStatCounts(rows: TaskListRow[]): Record<KpiKey, number> {
     // or anything else (per Sir: this card must mean exactly Not-Approved).
     notApproved: rows.filter(
       (r) => r.status === "not_approved" || r.approvalStatus === "not_approved",
+    ).length,
+    // EITHER COLUMN, matching how notApproved above counts and how
+    // statusFilterCondition in lib/queries/tasks.ts filters — a task approved
+    // via approval_status must not be counted here and then missing from the
+    // list this pill opens.
+    //
+    // NOTE this deliberately OVERLAPS `done`: DONE_STATUSES is {done, approved},
+    // so an approved task is counted by both pills. That is what the Done pill
+    // has always meant (its sublabel says "Done + Approved"), and Approved is a
+    // subset view of it rather than a sibling. The six pills were never a
+    // partition of the roster - Critical and Urgent cut across all of them.
+    approved: rows.filter(
+      (r) => r.status === "approved" || r.approvalStatus === "approved",
     ).length,
     done: rows.filter((r) => DONE_STATUSES.has(r.status)).length,
     pending: rows.filter((r) => PENDING_STATUSES.has(r.status)).length,
@@ -157,46 +186,74 @@ export function TaskListPage({
   // was clicked, which turned a summary bar into a description of itself.
   const counts = computeStatCounts(metricsRows ?? rows);
 
-  // Each filterable stat card maps to a set of statuses and/or priorities.
-  // Clicking a card TOGGLES its set into/out of the current filter (click on /
-  // click off — no reload needed), and the sets ACCUMULATE so several cards can
-  // be active together (e.g. Pending + Done, or Critical narrowing the rest).
-  // Date / employee / department scope always carries over. `notRead` is a
-  // derived "unread" metric with no URL filter dimension, so it stays
-  // display-only.
-  const CARD_FILTER: Partial<Record<KpiKey, { statuses?: TaskStatus[]; priorities?: TaskPriority[] }>> = {
+  // Each stat card maps to a set of statuses and/or priorities, or to the
+  // `unread` cross-cut.
+  //
+  // NOT READ IS NO LONGER DISPLAY-ONLY. It had no entry here because there is
+  // no `not_read` value in the status enum — it is "pending AND never opened",
+  // which needed a filter dimension of its own (`?unread=1`, see
+  // lib/task-filters.ts). Without one the pill counted 175 tasks and then did
+  // nothing when clicked, which reads as a broken control rather than a
+  // deliberate one.
+  const CARD_FILTER: Partial<
+    Record<KpiKey, { statuses?: TaskStatus[]; priorities?: TaskPriority[]; unread?: boolean }>
+  > = {
     notApproved: { statuses: ["not_approved"] },
+    approved: { statuses: ["approved"] },
     done: { statuses: ["done", "approved"] },
     pending: { statuses: [...CANONICAL_PENDING_STATUSES] },
     critical: { priorities: ["imp_urgent"] },
     urgent: { priorities: ["not_imp_urgent"] },
+    notRead: { unread: true },
   };
 
-  // Active when ALL of the card's statuses + priorities are currently selected.
+  // SELECTION IS EXCLUSIVE. This used to ACCUMULATE — each click added its set
+  // to whatever was already selected, so clicking Done while Pending was on
+  // gave you Done + Pending and the table still showed Initiated rows. That was
+  // deliberate once (it allows Critical to narrow Pending), but it makes the
+  // pills read as broken: you click "Done" and see work that is not done.
+  //
+  // One pill at a time now. Clicking a pill REPLACES the status, priority and
+  // unread dimensions with just that pill's; clicking the active one clears
+  // them. Everything else in the URL — date range, employee, department, team,
+  // subject, client — carries over untouched, so a pill narrows the scope the
+  // reader has already chosen rather than resetting the page.
   function cardActive(key: KpiKey): boolean {
     const cf = CARD_FILTER[key];
     if (!cf) return false;
-    const s = new Set(filters.statuses);
-    const p = new Set(filters.priorities);
     const sts = cf.statuses ?? [];
     const prs = cf.priorities ?? [];
-    if (sts.length + prs.length === 0) return false;
-    return sts.every((x) => s.has(x)) && prs.every((x) => p.has(x));
+    // Exact-match, not superset: with exclusive selection the pill is "on" only
+    // when the filter is EXACTLY its set, so two pills can never both look on.
+    const sameStatuses =
+      filters.statuses.length === sts.length && sts.every((x) => filters.statuses.includes(x));
+    const samePriorities =
+      filters.priorities.length === prs.length &&
+      prs.every((x) => filters.priorities.includes(x));
+    return sameStatuses && samePriorities && filters.unread === Boolean(cf.unread);
   }
 
-  // Toggle the card's set in/out of the current filter; preserve everything else.
   function cardHref(key: KpiKey): Route {
     const cf = CARD_FILTER[key];
     if (!cf) return basePath as Route;
-    const remove = cardActive(key);
-    const s = new Set(filters.statuses);
-    const p = new Set(filters.priorities);
-    for (const x of cf.statuses ?? []) remove ? s.delete(x) : s.add(x);
-    for (const x of cf.priorities ?? []) remove ? p.delete(x) : p.add(x);
-    const next: TaskListFilters = { ...filters, statuses: [...s], priorities: [...p] };
+    const clear = cardActive(key);
+    const next: TaskListFilters = {
+      ...filters,
+      statuses: clear ? [] : (cf.statuses ?? []),
+      priorities: clear ? [] : (cf.priorities ?? []),
+      unread: clear ? false : Boolean(cf.unread),
+    };
     const qs = taskFiltersToSearchString(next);
     return (qs ? `${basePath}?${qs}` : basePath) as Route;
   }
+
+  /** The active pill's label, for the table footer's "… (Not Read)" suffix.
+   *  Exclusive selection is what makes a single label correct here: at most one
+   *  pill can be active, so there is never a set to summarise. */
+  const activeSpec = KPI_SPECS.find((sp) => cardActive(sp.key)) ?? null;
+  const activeCardLabel = activeSpec
+    ? activeSpec.label.charAt(0) + activeSpec.label.slice(1).toLowerCase()
+    : null;
 
   // ── Drill-through banner ────────────────────────────────────────────────
   // Shown only for the exact shape the Done Dashboard sends: a DONE-family
@@ -284,13 +341,6 @@ export function TaskListPage({
               status/priority filter; `notRead` is display-only. */}
           <div className="flex flex-wrap items-center gap-1.5">
             {KPI_SPECS.map((spec, i) => {
-              if (!CARD_FILTER[spec.key]) {
-                return (
-                  <div key={spec.key} className="wg-rise" style={{ animationDelay: `${i * 30}ms` }}>
-                    <StatChip spec={spec} value={counts[spec.key]} active={false} />
-                  </div>
-                );
-              }
               const on = cardActive(spec.key);
               return (
                 <Link
@@ -307,13 +357,16 @@ export function TaskListPage({
             })}
           </div>
         </div>
-        {/* Action pair, side by side: [ ⋯ ] [ Kanban View ]. The ⋯ menu moved
-            up from the FilterBar so the two sit together, which also keeps the
-            filter ribbon to filters + search on its single line. */}
-        {/* Full screen sits with the view actions but OUTSIDE the admin gate —
+        {/* The ⋯ menu moved up from the FilterBar so the view actions sit
+            together, which also keeps the filter ribbon to filters + search on
+            its single line. Full screen stays OUTSIDE the admin gate —
             maximising the table is useful to everyone, not just admins. */}
+        {/* Order is [ ••• ] [ Kanban View ] [ Full screen ]: the two admin
+            controls first, then the one control everybody gets, so Full screen
+            is always the rightmost button whether or not the admin pair is
+            rendered. Putting it first meant a non-admin's single button sat
+            where an admin's overflow menu sits. */}
         <div className="flex items-center gap-2 shrink-0">
-          <FullscreenToggleButton />
           {me.isAdmin && (
             <>
               <TaskToolsMenu />
@@ -330,6 +383,7 @@ export function TaskListPage({
               </Link>
             </>
           )}
+          <FullscreenToggleButton />
         </div>
       </header>
 
@@ -397,6 +451,7 @@ export function TaskListPage({
           <SectionErrorBoundary label="the tasks table">
             <TaskTable
               rows={rows}
+              filterLabel={activeCardLabel}
               employees={employees}
               me={me}
               statusLabels={statusLabels}
@@ -436,10 +491,21 @@ function StatChip({
       title={spec.sublabel}
       // The pill owns the text colour; the count and label below INHERIT it
       // rather than carrying their own ink-strong/ink-soft, or the -950 tone
-      // would never show. Active adds a ring instead of a heavier fill, so the
-      // status colour stays readable while engagement is unmistakable.
-      className={`group inline-flex items-center gap-2 rounded-xl border px-2.5 py-1 transition-colors ${c.pill} ${
-        active ? "ring-2 ring-offset-1 ring-slate-400 font-bold" : ""
+      // would never show.
+      //
+      // ACTIVE IS A THIN WHITE BORDER, not the slate-900 ring it was. A 2px
+      // black outline around a pastel pill reads as a separate object stamped
+      // on top of the chip rather than the chip itself being chosen, and six of
+      // them in a row made the whole bar look heavier than the page around it.
+      // White cuts the pill's own tint away from its fill, and `ring-1
+      // ring-black/10` under it keeps that hairline legible where the fill is
+      // palest — on Pending's amber-50 and Not Read's slate-100 a bare white
+      // border would otherwise vanish into the page behind it. The scale drops
+      // from 105 to 102: enough to lift, not enough to shove its neighbours.
+      className={`group inline-flex items-center gap-2 rounded-xl border px-2.5 py-1 transition-all duration-150 ${c.pill} ${
+        active
+          ? "scale-[1.02] border-white font-bold shadow-xs ring-1 ring-black/10"
+          : `${c.border} font-medium`
       }`}
     >
       <span aria-hidden className={`h-2.5 w-2.5 shrink-0 rounded-full ${c.dot}`} />

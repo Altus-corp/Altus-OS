@@ -2480,6 +2480,73 @@ select.nt-input {
 /* Hide scrollbars while keeping scrollability — used by the header nav so it
    can scroll within its slot under heavy zoom instead of overlapping the
    logo / action cluster (sir's changes #13). */
+/* SCROLL PADDING for the sticky band.
+   
+   Belt to the section-nav's braces: the pill click handler computes an exact
+   offset from the band's measured height, but a BROWSER-driven landing — a
+   `#section` URL, the back button, a find-in-page hit — runs no handler of
+   ours. `scroll-padding-top` is what the browser itself honours in those
+   cases.
+   
+   The sections also carry `scroll-mt-32`, which does the same job per element.
+   This is the page-level default so anything added later without that class
+   still clears the band. 140px covers the filter row plus the pill row at
+   their common heights; both mechanisms are approximations, and the click
+   path — the one people actually use — is the measured one. */
+html {
+  scroll-padding-top: 140px;
+}
+
+/* ELEVATION ON SCROLL for the dashboard's sticky band.
+   
+   `animation-timeline: scroll()` rather than a scroll listener: this is a
+   purely visual state change, and running it off a JS handler means a state
+   update on every scroll frame of the busiest page in the app. Where the
+   timeline is unsupported the shadow simply never appears — the band still has
+   its bottom hairline, so nothing is lost but the depth cue. */
+@supports (animation-timeline: scroll()) {
+  [data-dashboard-stickybar] {
+    animation: sticky-elevate linear both;
+    animation-timeline: scroll();
+    /* Fades in over the first 80px, so the shadow arrives as the band starts
+       overlapping content rather than sitting under it at rest. */
+    animation-range: 0 80px;
+  }
+}
+
+@keyframes sticky-elevate {
+  from {
+    box-shadow: 0 0 0 0 rgba(0, 0, 0, 0);
+  }
+  to {
+    box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.05);
+  }
+}
+
+/* ── The dashboard card's edge ────────────────────────────────────────────
+   The border colour and ambient glow shared by every dashboard section
+   container (see DASHBOARD_CARD in components/dashboard/section-chrome.tsx).
+
+   WHY CSS AND NOT TAILWIND ARBITRARY VALUES. The border alone would be fine as
+   `border-[color:color-mix(...)]` — that pattern is already used elsewhere in
+   this app. The SHADOW is the problem: a colour function nested inside a
+   `shadow-[...]` arbitrary value is the kind of thing that either compiles or
+   silently does not, and a glow that quietly fails to render is invisible in
+   review precisely because it is meant to be barely visible. Here it is plain
+   CSS that can be read and confirmed.
+
+   Both values derive from --color-altus-red rather than Tailwind's red-500
+   (#EF4444). At 20% and 6% opacity the two are indistinguishable, so this
+   costs nothing visually and keeps one red in the system — the app's own.
+
+   The glow is deliberately weaker than the specified 5% of red-500 would
+   suggest at first glance: it sits on a pure-white dashboard, where a warm
+   shadow reads considerably stronger than it does on a tinted page. */
+.dashboard-card-edge {
+  border-color: color-mix(in srgb, var(--color-altus-red) 20%, transparent);
+  box-shadow: 0 2px 10px -3px color-mix(in srgb, var(--color-altus-red) 6%, transparent);
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
@@ -2529,6 +2596,26 @@ select.nt-input {
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-ink-subtle) 35%, transparent) transparent;
 }
+/* The board surface is a canvas you can grab and throw sideways. The cursor
+   says so everywhere EXCEPT on things that do their own thing when clicked
+   (buttons, links, inputs) - cards keep their own `cursor-grab` utility. While
+   a pan is in flight the grabbing cursor wins over every child, so the hand
+   doesn't flicker back to a pointer as it sweeps across the columns. */
+.kanban-board-container {
+  cursor: grab;
+}
+.kanban-board-container :is(button, a, input, textarea, select) {
+  cursor: pointer;
+}
+.kanban-board-container :is(input, textarea) {
+  cursor: text;
+}
+.kanban-board-container.is-panning,
+.kanban-board-container.is-panning * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+
 .kanban-scroll::-webkit-scrollbar {
   height: 10px;
   width: 10px;

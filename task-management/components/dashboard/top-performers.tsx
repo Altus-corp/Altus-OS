@@ -3,51 +3,75 @@ import * as React from "react";
 import { ChevronRight, Crown, Inbox, Trophy } from "lucide-react";
 import type { TopPerformer } from "@/lib/types";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
+import { SectionDispatch } from "@/components/dashboard/section-dispatch";
+import type { SectionReport } from "@/lib/reports/section-report";
 import { useCountUp } from "@/lib/use-count-up";
 import { Avatar } from "@/components/ui/avatar";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { DashboardSectionHeader } from "./section-header";
-import { CollapseToggle, CollapsibleBody } from "./section-chrome";
+import {
+  CollapseToggle,
+  CollapsibleBody,
+  DASHBOARD_CARD_PADDED,
+  SectionSearchBox,
+} from "./section-chrome";
 import { PerformerTaskDrawer } from "./performer-task-drawer";
 
 /**
- * Top Performers — a full-width leaderboard: a three-card podium over a
- * full-width list of the runners-up.
+ * Top Performers — a two-column leaderboard: the podium (ranks 1-3) stacked
+ * down the left, the runners-up (4+) as a list down the right.
  *
  * MEDAL STYLING KEYS OFF THE TRUE GLOBAL RANK, never the row's position in this
  * (possibly search-filtered) list. Filter to one person sitting 7th and they
- * keep a neutral card — a gold card claiming #1 would be a lie the filter told.
+ * keep a neutral chip — a gold badge claiming #1 would be a lie the filter
+ * told. This is also why the split is `slice(0, 3)` on the FILTERED list but
+ * every badge reads `performer.rank`: the columns describe position in what is
+ * shown, the badges describe position in the standings.
  *
- * Clicking anything opens the completed-task drawer for that person.
+ * Clicking any card or row opens that person's completed-task drawer.
  */
 
-/** Podium treatment per TRUE rank. Rank 4+ falls through to the neutral row. */
+/**
+ * Podium treatment per TRUE rank — the medal pill, and the ring around the
+ * avatar. Rank 4+ falls through to no badge at all.
+ */
 const PODIUM = {
   1: {
-    accent: "border-t-amber-400",
-    ring: "ring-amber-400",
-    glow: "0 10px 34px -10px rgba(251, 191, 36, 0.55)",
-    chip: "bg-amber-50 text-amber-700 border-amber-200",
+    medal: "🥇",
     label: "1st",
+    ring: "ring-amber-300",
+    chip: "border-amber-200 bg-amber-50 text-amber-700",
   },
   2: {
-    accent: "border-t-slate-300",
-    ring: "ring-slate-300",
-    glow: "0 12px 32px -14px rgba(100, 116, 139, 0.35)",
-    chip: "bg-slate-50 text-slate-700 border-slate-200",
+    medal: "🥈",
     label: "2nd",
+    ring: "ring-slate-300",
+    chip: "border-slate-200 bg-slate-50 text-slate-700",
   },
   3: {
-    accent: "border-t-amber-700",
-    ring: "ring-amber-700",
-    glow: "0 12px 32px -14px rgba(180, 83, 9, 0.35)",
-    chip: "bg-orange-50 text-orange-700 border-orange-200",
+    medal: "🥉",
     label: "3rd",
+    ring: "ring-orange-300",
+    chip: "border-orange-200 bg-orange-50 text-orange-700",
   },
 } as const;
 
 type PodiumRank = keyof typeof PODIUM;
 const podiumFor = (rank: number) =>
   (PODIUM as Record<number, (typeof PODIUM)[PodiumRank] | undefined>)[rank];
+
+/**
+ * ONE HOVER RECIPE, shared by the podium cards and the list rows so the two
+ * columns respond identically to the pointer.
+ *
+ * No `dark:` variant: this app has no dark theme and none is configured in
+ * globals.css, so `dark:hover:bg-slate-800/50` would darken the hover state
+ * for anyone whose OS is in dark mode while the card under it stayed white and
+ * its type stayed dark ink. Same reasoning as the note on DASHBOARD_CARD in
+ * section-chrome.tsx.
+ */
+const ROW_HOVER =
+  "cursor-pointer rounded-xl transition-colors hover:bg-slate-50 hover:border-slate-300";
 
 /**
  * Metric formatters that survive a STALE PAYLOAD.
@@ -84,6 +108,14 @@ function fmtDays(v: number | null | undefined): string {
   return v == null ? "N/A" : `${v}d`;
 }
 
+/** Ranks 1-3, as full podium cards down the left column. */
+const PODIUM_COUNT = 3;
+/** How deep the leaderboard runs: the 3 above plus ranks 4-10 as list rows.
+ *  Mirrors TOP_PERFORMER_COUNT in lib/queries/dashboard.ts — the query sends
+ *  this many, and this is the view refusing to render more if it ever sends
+ *  more. */
+const TOP_PERFORMER_COUNT = 10;
+
 export function TopPerformersSection({
   performers,
   avatarById = {},
@@ -94,24 +126,62 @@ export function TopPerformersSection({
   const [open, setOpen] = React.useState(true);
   const [drill, setDrill] = React.useState<TopPerformer | null>(null);
 
-  // FilterBar section search. Ranks are NOT recomputed — `performers` arrives
-  // already ordered, so a match keeps the position it actually holds.
+  // TWO searches, ANDed: the FilterBar's, shared with every view on the page,
+  // and this card's own box. Filtering on either alone would let one silently
+  // override the other, so a performer has to match both to appear.
+  //
+  // Ranks are NOT recomputed — `performers` arrives already ordered, so a match
+  // keeps the position it actually holds rather than being promoted to #1 by
+  // the act of searching for it.
   const sectionQuery = useSectionSearch();
+  const [localQuery, setLocalQuery] = React.useState("");
   const visible = React.useMemo(
     () =>
-      sectionQuery
-        ? performers.filter((p) =>
-            matchesSearch(sectionQuery, p.employeeName, p.department ?? ""),
-          )
-        : performers,
-    [performers, sectionQuery],
+      performers.filter(
+        (p) =>
+          (!sectionQuery ||
+            matchesSearch(sectionQuery, p.employeeName, p.department ?? "")) &&
+          (!localQuery || matchesSearch(localQuery, p.employeeName, p.department ?? "")),
+      ),
+    [performers, sectionQuery, localQuery],
   );
 
-  const top3 = visible.slice(0, 3);
-  const rest = visible.slice(3);
+  /* Exports the leaderboard AS FILTERED — `visible`, not the raw `performers`
+     — so a search narrows the PDF the same way it narrows the screen. */
+  const buildReport = React.useCallback((): SectionReport => {
+    return {
+      title: "Top Performers",
+      subtitle: "Completed tasks, and how many landed on or before the due date",
+      meta: localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : [],
+      summary: `${visible.length} ${visible.length === 1 ? "person" : "people"}`,
+      columns: [
+        { label: "Rank", weight: 0.7, align: "right" },
+        { label: "Person", weight: 3, align: "left" },
+        { label: "Department", weight: 2, align: "left" },
+        { label: "Completed", weight: 1.2, align: "right" },
+        { label: "On time", weight: 1.2, align: "right" },
+      ],
+      rows: visible.map((p) => [
+        `#${p.rank}`,
+        p.employeeName,
+        p.department ?? "—",
+        String(p.doneCount),
+        `${p.completedOnTime} / ${p.datedCompletions}`,
+      ]),
+    };
+  }, [visible, localQuery]);
+
+  // CAPPED HERE TOO, not just server-side. The query sends
+  // TOP_PERFORMER_COUNT, but this view slices blind — `rest` was "everything
+  // after the third", so whatever the payload happened to hold became the list
+  // length. Both ends now name the same number, so neither can silently become
+  // the real limit and the right column is always ranks 4-10.
+  const ranked = visible.slice(0, TOP_PERFORMER_COUNT);
+  const podium = ranked.slice(0, PODIUM_COUNT);
+  const rest = ranked.slice(PODIUM_COUNT);
   // Bars are relative to the leaderboard's own leader, so the top row is always
   // a full bar and the rest read as a share of it.
-  const maxDone = Math.max(...visible.map((p) => p.doneCount), 1);
+  const maxDone = Math.max(1, ...ranked.map((p) => p.doneCount));
 
   return (
     <section
@@ -121,40 +191,44 @@ export function TopPerformersSection({
       style={{ opacity: 0, animation: "fadeUp 400ms ease-out 100ms forwards" }}
     >
       <DashboardSectionHeader
-        className="mb-3"
-        eyebrow="People · Rankings"
-        eyebrowTone="muted"
-        icon={
-          <span
-            aria-hidden
-            className="inline-flex size-10 items-center justify-center rounded-xl bg-amber-50 text-amber-600"
-          >
-            <Trophy size={20} strokeWidth={2.2} />
-          </span>
-        }
+        icon={<SectionIcon icon={Trophy} tone="amber" />}
         title="Top Performers"
         subtitle="Ranked by completed tasks — click any member to view their completed task list."
         actions={
+          <>
+          <SectionDispatch report={buildReport} />
+          <SectionSearchBox
+            query={localQuery}
+            onQuery={setLocalQuery}
+            placeholder="Search performer..."
+          />
           <CollapseToggle
             expanded={open}
             onToggle={() => setOpen((v) => !v)}
             label="Top performers"
           />
+          </>
         }
       />
 
       <CollapsibleBody expanded={open}>
-        <div className="wms-card w-full max-w-none rounded-2xl bg-white p-6 shadow-xs hover:shadow-sm max-md:p-4">
-          {/* Full width now that the section is stacked rather than sharing a
-              two-up row — the podium gets real room and ranks 4+ run edge to
-              edge instead of wrapping in a half-width column. */}
+        <div className={`w-full max-w-none ${DASHBOARD_CARD_PADDED}`}>
           {visible.length === 0 ? (
             <EmptyState />
           ) : (
-            <>
-              {/* ── Podium ── */}
-              <div className="mb-6 grid grid-cols-1 gap-6 md:grid-cols-3">
-                {top3.map((p, i) => (
+            /* 5 / 7 in twelfths — the same grid vocabulary as Delivered on
+               Time, so the two sections' gutters line up down the page. The
+               podium takes the narrower half: three cards carry less content
+               per row than a list of six does. One column below `lg`, where
+               a side-by-side split would leave neither half legible. */
+            /* `items-stretch` is the grid default, but it is spelled out here
+               because it is load-bearing now: the left column holds 3 podium
+               cards and the right holds 7 compact rows, and the two only read
+               as one block if both stretch to the taller of them. */
+            <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
+              {/* ── LEFT — the podium, stacked ──────────────────────────── */}
+              <div className="flex flex-col gap-3 lg:col-span-5">
+                {podium.map((p, i) => (
                   <PodiumCard
                     key={p.employeeId}
                     performer={p}
@@ -165,21 +239,31 @@ export function TopPerformersSection({
                 ))}
               </div>
 
-              {/* ── Runners-up ── */}
-              {rest.length > 0 && (
-                <ol className="w-full space-y-2">
-                  {rest.map((p) => (
-                    <LeaderRow
-                      key={p.employeeId}
-                      performer={p}
-                      maxDone={maxDone}
-                      avatarUrl={avatarById[p.employeeId] ?? null}
-                      onOpen={() => setDrill(p)}
-                    />
-                  ))}
-                </ol>
-              )}
-            </>
+              {/* ── RIGHT — everyone else, as a list ────────────────────── */}
+              <div className="flex min-w-0 flex-col lg:col-span-7">
+                {rest.length === 0 ? (
+                  /* Reachable two ways: a roster of three or fewer, or a
+                     search that matched only podium names. Saying so beats an
+                     empty half-grid that reads as a failed render. */
+                  <p className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-200 p-6 text-center text-[12.5px] font-semibold text-slate-500">
+                    No one outside the top three
+                    {sectionQuery ? " matches this search." : " yet."}
+                  </p>
+                ) : (
+                  <ol className="w-full">
+                    {rest.map((p) => (
+                      <LeaderRow
+                        key={p.employeeId}
+                        performer={p}
+                        maxDone={maxDone}
+                        avatarUrl={avatarById[p.employeeId] ?? null}
+                        onOpen={() => setDrill(p)}
+                      />
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </CollapsibleBody>
@@ -194,7 +278,7 @@ export function TopPerformersSection({
   );
 }
 
-/* ── Podium card ────────────────────────────────────────────────────────── */
+/* ── Podium card (ranks 1-3) ────────────────────────────────────────────── */
 
 function PodiumCard({
   performer,
@@ -203,7 +287,7 @@ function PodiumCard({
   onOpen,
 }: {
   performer: TopPerformer;
-  /** Position in the rendered list — only used to stagger the count-up. */
+  /** Position in the rendered column — only used to stagger the count-up. */
   stagger: number;
   avatarUrl?: string | null;
   onOpen: () => void;
@@ -211,79 +295,81 @@ function PodiumCard({
   const medal = podiumFor(performer.rank);
   const animated = useCountUp(performer.doneCount, 900 + stagger * 120);
   const onTime = onTimeParts(performer);
-  const isFirst = performer.rank === 1;
 
   return (
     <button
       type="button"
       onClick={onOpen}
       aria-label={`View ${performer.employeeName}'s completed tasks — rank ${performer.rank}, ${performer.doneCount} completed`}
-      /* #1 sits physically above the other two: `scale-105` plus a warmer
-         glow. The podium is a ranking, so the winner should be visibly first
-         before the badge is even read. */
-      className={`group relative block w-full cursor-pointer rounded-2xl border border-gray-200 border-t-4 bg-white p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
-        medal?.accent ?? "border-t-gray-300"
-      } ${isFirst ? "z-10 scale-105 shadow-amber-100" : ""}`}
-      style={medal ? { boxShadow: medal.glow } : undefined}
+      className={`group relative block w-full border border-slate-200 bg-white p-4 text-left ${ROW_HOVER}`}
     >
-      {/* Crown marks the TRUE #1 only. */}
+      {/* Crown marks the TRUE #1 only — not whoever happens to sit at the top
+          of a filtered column. */}
       {performer.rank === 1 && (
-        <span aria-hidden className="absolute right-4 top-4 text-amber-400 drop-shadow-sm">
-          <Crown size={22} strokeWidth={2.4} fill="currentColor" />
+        <span aria-hidden className="absolute right-4 top-4 text-amber-400">
+          <Crown size={20} strokeWidth={2.4} fill="currentColor" />
         </span>
       )}
 
-      <div className="flex items-center gap-3">
+      <span className="flex items-center gap-3">
         <Avatar
           name={performer.employeeName}
           avatarUrl={avatarUrl}
-          size={48}
+          size={44}
           className={medal ? `ring-2 ring-offset-2 ${medal.ring}` : undefined}
         />
-        <div className="min-w-0">
-          <p className="truncate text-[15px] font-bold text-gray-900" title={performer.employeeName}>
+        <span className="min-w-0">
+          <span
+            className="block truncate text-[14px] font-bold text-slate-900"
+            title={performer.employeeName}
+          >
             {performer.employeeName}
-          </p>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-            <span
-              className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${
-                medal?.chip ?? "border-gray-200 bg-gray-50 text-gray-600"
-              }`}
-            >
-              {medal?.label ?? `#${performer.rank}`}
-            </span>
+          </span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+            {medal && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${medal.chip}`}
+              >
+                <span aria-hidden>{medal.medal}</span>
+                {medal.label}
+              </span>
+            )}
             {performer.department && (
-              <span className="truncate rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10.5px] font-semibold text-gray-600">
+              <span className="inline-block max-w-[16ch] truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
                 {performer.department}
               </span>
             )}
-          </div>
-        </div>
-      </div>
+          </span>
+        </span>
+      </span>
 
-      {/* ── Mini KPIs ── */}
-      <div className="mt-4 border-t border-gray-100 pt-3">
-        <p className="text-3xl font-extrabold tabular-nums text-gray-900">
+      {/* The card's numbers. Same three figures the list rows carry, so a
+          podium card and a row below it can be read against each other. */}
+      <span className="mt-3 flex items-baseline gap-2 border-t border-slate-100 pt-3">
+        <span className="text-2xl font-bold tracking-tight tabular-nums text-slate-900">
           {animated.toLocaleString("en-IN")}
-          <span className="ml-1.5 text-xs font-bold uppercase tracking-wider text-gray-400">
-            completed
-          </span>
-        </p>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] font-bold">
-          <span className="text-emerald-600">
-            {onTime.text} On Time
-            {onTime.detail && (
-              <span className="ml-1 font-semibold text-gray-400">({onTime.detail})</span>
-            )}
-          </span>
-          <span className="text-gray-500">{fmtDays(performer.avgTurnaroundDays)} avg</span>
-        </div>
-      </div>
+        </span>
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          completed
+        </span>
+      </span>
+      <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] font-bold">
+        <span className="text-emerald-600">
+          {onTime.text} on time
+          {onTime.detail && (
+            <span className="ml-1 font-semibold text-slate-400">({onTime.detail})</span>
+          )}
+        </span>
+        <span aria-hidden className="text-slate-300">
+          ·
+        </span>
+        <span className="text-slate-500">{fmtDays(performer.avgTurnaroundDays)} avg</span>
+      </span>
     </button>
   );
 }
 
-/* ── Runner-up row ──────────────────────────────────────────────────────── */
+/* ── Runner-up row (rank 4+) ────────────────────────────────────────────── */
 
 function LeaderRow({
   performer,
@@ -297,26 +383,43 @@ function LeaderRow({
   onOpen: () => void;
 }) {
   const pct = Math.round((performer.doneCount / maxDone) * 100);
+  const onTime = onTimeParts(performer);
+
   return (
-    <li>
+    /* mb-1.5. Seven rows have to finish level with three podium cards, and the
+       previous pass (mb-3 -> mb-2) closed the gap without shutting it. 6px a
+       gap over six gaps is another 12px off the right column. */
+    <li className="mb-1.5 last:mb-0">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`View ${performer.employeeName}'s completed tasks — rank ${performer.rank}, ${performer.doneCount} completed`}
-        className="flex w-full cursor-pointer items-center justify-between gap-4 rounded-xl border border-gray-200 bg-white p-3.5 text-left transition-all hover:-translate-y-0.5 hover:border-gray-300 hover:shadow-sm"
+        /* py-1.5 px-3 — a second pass on the same problem. p-4 -> py-2.5 took
+           12px a row; this takes another 8px, 56px more over seven rows. The
+           floor is the 28px avatar: below py-1.5 the padding stops setting the
+           row height and the avatar does, so further shrinking here buys
+           nothing and only tightens the hover target. */
+        className={`group flex w-full items-center justify-between gap-3 border border-slate-200 bg-white px-3 py-1.5 text-left ${ROW_HOVER}`}
       >
         {/* Left — rank · avatar · name · department */}
         <span className="flex min-w-0 items-center gap-3">
-          <span className="grid size-7 shrink-0 place-items-center rounded-full bg-gray-100 text-xs font-bold tabular-nums text-gray-700">
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-bold tabular-nums text-slate-700">
             {performer.rank}
           </span>
-          <Avatar name={performer.employeeName} avatarUrl={avatarUrl} size={32} />
+          {/* 28px (h-7 w-7), a step down from 32. `size` is a NUMBER prop on
+              Avatar, not a class — an `h-7 w-7` written here would be ignored
+              and the avatar would stay 32px, quietly setting the row height
+              and undoing the padding saved above it. */}
+          <Avatar name={performer.employeeName} avatarUrl={avatarUrl} size={28} />
           <span className="min-w-0">
-            <span className="block truncate text-[13.5px] font-bold text-gray-900" title={performer.employeeName}>
+            <span
+              className="block truncate text-[13.5px] font-bold text-slate-900"
+              title={performer.employeeName}
+            >
               {performer.employeeName}
             </span>
             {performer.department && (
-              <span className="mt-0.5 inline-block max-w-[18ch] truncate rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-[10px] font-semibold text-gray-600">
+              <span className="mt-0.5 inline-block max-w-[16ch] truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
                 {performer.department}
               </span>
             )}
@@ -326,20 +429,23 @@ function LeaderRow({
         {/* Centre — completion bar + on-time rate. Hidden on small screens,
             where the name and the count are what matter. */}
         <span className="hidden min-w-0 flex-1 items-center gap-3 md:flex">
-          <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-gray-100">
+          {/* Capped rather than free-flowing, and capped tighter now. At
+              `flex-1` the bar ate whatever the row gave it — ~300px of track
+              for a single ratio. At 80/100px it reads as the micro-indicator it
+              is, and the width it gives back goes to the name and the on-time
+              figure, which are what the row is actually for. */}
+          <span className="h-1.5 min-w-0 max-w-[80px] flex-1 overflow-hidden rounded-full bg-slate-100 md:max-w-[100px]">
             <span
-              className="block h-full rounded-full bg-gray-300 transition-all"
+              className="block h-full rounded-full bg-slate-300 transition-all"
               style={{ width: `${pct}%` }}
             />
           </span>
           <span className="w-24 shrink-0 text-right text-[12px] font-bold tabular-nums text-emerald-600">
-            {performer.datedCompletions === 0
-              ? "N/A"
-              : `${performer.onTimeRate}% on time`}
+            {onTime.text === "N/A" ? "N/A" : `${onTime.text} on time`}
           </span>
         </span>
 
-        {/* Right — completed count + chevron */}
+        {/* Right — completed count + the drill-down chevron */}
         <span className="flex shrink-0 items-center gap-2">
           <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-sm font-bold tabular-nums text-emerald-700">
             {performer.doneCount.toLocaleString("en-IN")}
@@ -347,7 +453,7 @@ function LeaderRow({
           <ChevronRight
             size={16}
             strokeWidth={2.6}
-            className="text-gray-400 transition-transform group-hover:translate-x-0.5"
+            className="text-slate-400 transition-transform group-hover:translate-x-0.5"
           />
         </span>
       </button>
@@ -358,11 +464,11 @@ function LeaderRow({
 function EmptyState() {
   return (
     <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
-      <span className="inline-flex size-12 items-center justify-center rounded-full bg-gray-100 text-gray-400">
+      <span className="inline-flex size-12 items-center justify-center rounded-full bg-slate-100 text-slate-400">
         <Inbox size={22} strokeWidth={2.2} />
       </span>
-      <p className="text-[14px] font-bold text-gray-700">No completed tasks yet</p>
-      <p className="max-w-[280px] text-[12.5px] text-gray-500">
+      <p className="text-[14px] font-bold text-slate-700">No completed tasks yet</p>
+      <p className="max-w-[280px] text-[12.5px] text-slate-500">
         Once tasks are completed in this window, the leaderboard fills in.
       </p>
     </div>

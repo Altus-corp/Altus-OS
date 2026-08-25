@@ -28,8 +28,8 @@ export function TaskDetailDrawer({
 
   // Fullscreen is STICKY across opens on purpose. It behaves like a maximized
   // window: someone who blew one task up to read it almost always wants the
-  // next one the same way, and resetting to 60% on every open would make them
-  // re-click it each time. The button is right there to go back.
+  // next one the same way, and snapping back to the width ceiling on every
+  // open would make them re-click it each time. The button is right there.
   const [full, setFull] = React.useState(false);
 
   // Whatever had focus when the drawer opened — the table row, in practice.
@@ -85,20 +85,20 @@ export function TaskDetailDrawer({
         type="button"
         aria-label="Close task detail"
         onClick={close}
-        className="absolute inset-0 h-full w-full cursor-default"
-        style={{ background: "rgba(15, 23, 42, 0.32)" }}
+        className="absolute inset-0 h-full w-full cursor-default bg-slate-900/40 backdrop-blur-xs"
       />
 
-      {/* 60vw at rest, full width when maximized. Below lg it is always full
-          width — 60% of a phone is a column too narrow to read a task in, and
-          the scrim it would leave is not worth the space it costs. */}
+      {/* A workspace canvas, not a side panel: full width up to a breakpoint
+          ceiling that steps 4xl → 7xl, so the record gets the whole screen on a
+          phone and a readable measure on a 27" monitor instead of a 60vw slab
+          that grew unbounded with the display. Maximize drops the ceiling. */}
       <aside
-        className={`relative flex h-full flex-col overflow-hidden bg-surface-card shadow-2xl max-lg:w-full ${
-          full ? "w-full" : "w-[60vw]"
+        className={`relative flex h-screen w-full flex-col overflow-hidden bg-[#F9F7F4] shadow-2xl ${
+          full ? "" : "sm:max-w-4xl md:max-w-5xl lg:max-w-6xl xl:max-w-7xl"
         }`}
         style={{ animation: "drawerIn 180ms ease-out" }}
       >
-        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-hairline bg-surface-card px-4 py-2.5">
+        <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-[#EBE7E0] bg-[#F9F7F4] px-4 py-2.5">
           <span className="text-[13px] font-black text-ink-strong">Task detail</span>
           <span className="ml-auto text-[11.5px] font-semibold text-ink-subtle max-md:hidden">
             Esc to close
@@ -122,7 +122,13 @@ export function TaskDetailDrawer({
             <X size={16} strokeWidth={2.4} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        {/* The ONE scroll region in the drawer: the shell is `overflow-hidden`
+            and `h-screen`, so the page behind never gains a second scrollbar
+            and the header stays put. The padding lives here rather than in the
+            detail subtree, which renders unpadded on /tasks/[id] where the
+            page's own <main> supplies the margins — without it the hero band
+            and every card ran flush into the drawer's left and right edges. */}
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-5 max-sm:p-4">{children}</div>
       </aside>
     </div>
   );

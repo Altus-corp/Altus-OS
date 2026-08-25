@@ -42,11 +42,26 @@ export function VoiceNoteButton({
   const audioCtxRef = React.useRef<AudioContext | null>(null);
   const discardRef = React.useRef(false);
 
-  const supported =
-    typeof window !== "undefined" &&
-    typeof navigator !== "undefined" &&
-    !!navigator.mediaDevices?.getUserMedia &&
-    typeof window.MediaRecorder !== "undefined";
+  /**
+   * Recording support, read HYDRATION-SAFELY.
+   *
+   * Computing this during render returned false on the server (no `window`) and
+   * true in the browser, so the server sent a disabled <span> and the client
+   * rendered a <button> — a hydration mismatch that threw and took the whole
+   * page to the error boundary. It stayed hidden while this only ever mounted
+   * inside a modal, after a click; the Admin Panel renders it at page load.
+   *
+   * useSyncExternalStore is the API for exactly this: the server snapshot and
+   * the first client render agree, then React swaps in the real capability.
+   */
+  const supported = React.useSyncExternalStore(
+    () => () => {},
+    () =>
+      typeof navigator !== "undefined" &&
+      !!navigator.mediaDevices?.getUserMedia &&
+      typeof window.MediaRecorder !== "undefined",
+    () => false,
+  );
 
   const cleanup = React.useCallback(() => {
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }

@@ -34,9 +34,18 @@ function dayNumber(d: Date | string): number {
   return Math.floor(new Date(`${utcDayKey(d)}T00:00:00Z`).getTime() / 86_400_000);
 }
 
+/**
+ * The spread starts at ONE day, not two.
+ *
+ * It used to return null for a single day late, so a task that slipped by a
+ * day was counted in `late` and then landed in no bracket — the four columns
+ * summed to less than the Late total beside them, and the table carried a
+ * residual row in its tooltip to explain the gap. The bracket is 1-3 now, so
+ * the four columns partition every late task and the residual cannot exist.
+ */
 function lateBucket(daysLate: number): keyof PunctualityPerson["lateSpread"] | null {
-  if (daysLate <= 1) return null;       // 1-day-late not shown in the spread
-  if (daysLate <= 3) return "d2_3";
+  if (daysLate <= 0) return null;       // not late at all
+  if (daysLate <= 3) return "d1_3";
   if (daysLate <= 7) return "d4_7";
   if (daysLate <= 14) return "d8_14";
   return "d15";
@@ -62,7 +71,7 @@ function basisFor(
     const isOnTime = signed >= 0;
     if (isOnTime) onTime++; else late++;
     hist.set(bucketSignedDays(signed), (hist.get(bucketSignedDays(signed)) ?? 0) + 1);
-    const p = per.get(t.doerId) ?? { onTime: 0, late: 0, spread: { d2_3: 0, d4_7: 0, d8_14: 0, d15: 0 } };
+    const p = per.get(t.doerId) ?? { onTime: 0, late: 0, spread: { d1_3: 0, d4_7: 0, d8_14: 0, d15: 0 } };
     if (isOnTime) {
       p.onTime++;
     } else {

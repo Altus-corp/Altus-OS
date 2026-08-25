@@ -1,21 +1,20 @@
-import Link from "next/link";
-import type { Route } from "next";
-import { BarChart3, ArrowRight } from "lucide-react";
+
 import { DashboardHeader } from "@/components/layout/header";
 import { FilterBar } from "@/components/layout/filter-bar";
 import { KpiStrip } from "@/components/dashboard/kpi-strip";
 import { ManagerActivityTable } from "@/components/dashboard/exec/manager-activity-table";
+import { CreatorWorkloadTable } from "@/components/dashboard/exec/creator-workload-table";
+import { SentBackSection } from "@/components/dashboard/sent-back-section";
+import { DeliverySpreadSection } from "@/components/dashboard/delivery-spread-section";
 import { StatusTable } from "@/components/dashboard/status-table";
-import { StatusDistributionChart } from "@/components/dashboard/status-distribution";
 import { TopPerformersSection } from "@/components/dashboard/top-performers";
 import {
   ExecDashboard,
   ExecOverdueSection,
-  ExecDelegationSection,
   ExecOnTimeSection,
 } from "@/components/dashboard/exec/exec-dashboard";
-import { DashboardTabs } from "@/components/dashboard/dashboard-tabs";
-import { DashboardViewProvider } from "@/components/dashboard/dashboard-view";
+import { DashboardSectionNav } from "@/components/dashboard/section-nav";
+import { WidgetBoundary } from "@/components/dashboard/widget-boundary";
 import { AgingHeatmap } from "@/components/dashboard/aging-heatmap";
 import { WelcomeHero } from "@/components/dashboard/welcome-hero";
 import { DashboardLoadError } from "@/components/dashboard/dashboard-load-error";
@@ -134,7 +133,22 @@ export default async function DashboardPage({ searchParams }: PageProps) {
           desktop; on phones it clears the rail's 56px fixed top bar (top-14).
           Solid white — it must stay opaque, or the content scrolling under it
           shows through. */}
+      {/* ONE STICKY BAND, filters and section pills together.
+      
+          They used to be two independent sticky elements, and the nav had to
+          MEASURE this one at runtime to know where to pin beneath it — a
+          ResizeObserver, a `--app-topbar-h` read and an inline `top`, all to
+          keep two things that always move together in agreement. Nesting them
+          in a single sticky container makes that arithmetic unnecessary: the
+          pills are simply the second row of the band, so they cannot drift out
+          of alignment with the first.
+      
+          The nav still measures — but now it measures THIS element, once, for
+          two things it genuinely needs a pixel value for: where a pill click
+          should land a section, and how far down the viewport the "which
+          section am I reading" detection band starts. */}
       <div
+        data-dashboard-stickybar
         className={`sticky sticky-below-topbar max-md:top-14 z-40 ${mobileToday ? "max-md:hidden" : ""}`}
         style={{
           background: "#ffffff",
@@ -154,6 +168,9 @@ export default async function DashboardPage({ searchParams }: PageProps) {
             subj: filters.subjects,
           }}
         />
+        {/* Second row of the same band. `DashboardSectionNav` no longer sets
+            its own `top` — it is pinned by this parent. */}
+        <DashboardSectionNav />
       </div>
 
       <main>
@@ -180,58 +197,25 @@ export default async function DashboardPage({ searchParams }: PageProps) {
               </div>
             )}
             <div className={mobileToday ? "max-md:hidden" : undefined}>
-              {/* The Overview/Performance selection is shared between the
-                  switcher (in the Task Summary header, just below) and the
-                  analytics panel at the bottom of the column. They are far
-                  apart in the tree and this page is a SERVER component, so the
-                  state lives in a client provider wrapped around both. */}
-              <DashboardViewProvider>
-              {/* Task Analytics deep-dive — on-demand route (load-neutral),
-                  surfaced for admins + managers (anyone with a downline).
-                  Passed INTO KpiStrip as children so the summary's single
-                  maximize/minimize toggle folds the banner away with the cards.
-                  No PageShell of its own: KpiStrip already renders one, and
-                  nesting them would apply the page gutter twice. */}
-              <KpiStrip kpis={data.kpis} summary={data.wmsSummary}>
-              {(me?.isAdmin || allEmployees.some((e) => e.managerId === me?.id)) && (
-                <div className="mt-4">
-                  {/* Minimalist white surface with a red accent border — the
-                      solid red fill it replaced competed with the KPI cards
-                      directly above it for the eye, and read as an alert rather
-                      than a link. `shadow-sm → hover:shadow-md` carries the
-                      affordance the fill used to. */}
-                  <Link
-                    href={"/dashboard/task-report" as Route}
-                    className="wg-rise group flex items-center justify-between gap-4 rounded-2xl border-2 border-red-500/80 bg-white p-5 shadow-sm transition-shadow hover:shadow-md active:scale-[0.997] max-md:p-4"
-                  >
-                    <span className="flex min-w-0 items-center gap-3.5">
-                      <span className="inline-flex shrink-0 items-center justify-center rounded-xl bg-red-50 p-3 text-red-600">
-                        <BarChart3 size={22} strokeWidth={2.4} />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-xs font-bold uppercase tracking-wider text-red-600">
-                          Task Analytics
-                        </span>
-                        <span className="mt-0.5 block text-xl font-bold leading-tight text-gray-900">
-                          Open the full Task Report
-                        </span>
-                        <span className="mt-0.5 block text-sm font-normal text-gray-500">
-                          Done-on-time spread · not-approved aging · initiator target-vs-actual
-                        </span>
-                      </span>
-                    </span>
-                    <span className="inline-flex shrink-0 items-center justify-center rounded-xl bg-red-50 p-3 text-red-600">
-                      <ArrowRight
-                        size={22}
-                        strokeWidth={2.6}
-                        className="transition-transform group-hover:translate-x-1"
-                      />
-                    </span>
-                  </Link>
-                </div>
-              )}
-              </KpiStrip>
-              {/* Fixed vertical order below the Task Report banner:
+              {/* `wmsSummaryByKpi` is optional-chained inside KpiStrip for the
+                  same reason `sentBack` is below: the Data Cache can serve a
+                  payload shaped by the PREVIOUS deploy for the length of its
+                  TTL. */}
+              {/* mb-8 under the whole Task Summary block. The section stack
+                  below starts with its own `mt-6`, and adjacent margins
+                  COLLAPSE — so the gap between the KPI grid and the Overdue
+                  card was 24px, the same as the gap between two ordinary
+                  sections. The summary is a different KIND of thing from the
+                  cards under it and wants to read that way; 32px wins the
+                  collapse and gives it the separation. */}
+              <div className="mb-8">
+                <KpiStrip
+                  kpis={data.kpis}
+                  summary={data.wmsSummary}
+                  summaryByKpi={data.wmsSummaryByKpi}
+                />
+              </div>
+              {/* Fixed vertical order below the Task Summary:
                     1 Overdue Tasks by Person
                     2 Aging Heatmap
                     3 Delivered on Time
@@ -261,65 +245,172 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                     and nothing carries its own top margin. `mt-6` is the column's
                     own clearance from the KpiStrip above — gap only spaces
                     siblings INSIDE the column. */}
-                <div className="mt-6 flex flex-col gap-6">
+                {/* ONE gap rule for the whole stack. Sections used to add their own
+                    top margins on top of this, so the spacing between any two
+                    of them depended on which two they were. */}
+                <div className="mt-6 flex flex-col gap-6 md:gap-8">
                   {/* 1 — Overdue Tasks by Person. PageShell: outside the tabs box
                       these sections no longer inherit the panel's padding, so each
                       needs the page gutter itself. AgingHeatmap renders its own. */}
-                  <PageShell as="div" width="full" py={false}>
-                    <ExecOverdueSection />
-                  </PageShell>
+                  <div id="overdue-by-person" className="scroll-mt-32">
+                    <WidgetBoundary label="the overdue list">
+                    <PageShell as="div" width="full" py={false}>
+                      <ExecOverdueSection />
+                    </PageShell>
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* 1b — Sent-back work, directly under the overdue card. Both
+                      answer "who is carrying work that has gone wrong", so they
+                      read as a pair. Moved here from Task Analytics. */}
+                  <div id="sent-back-work" className="scroll-mt-32">
+                    <WidgetBoundary label="sent-back work">
+                  <SentBackSection
+                    /* Optional-chained: the Data Cache can serve a payload
+                       shaped by the PREVIOUS deploy for the length of its TTL,
+                       and reading `.total` off an absent `sentBack` throws
+                       during render — past the try/catch above, so it takes the
+                       whole page rather than this card. The cache key carries a
+                       version for exactly this reason; these are the fallback
+                       if one is ever forgotten. */
+                    total={data.sentBack?.total ?? 0}
+                    byPerson={data.sentBack?.byPerson ?? []}
+                    buckets={data.sentBack?.buckets ?? []}
+                    undated={data.sentBack?.undated ?? 0}
+                    isAdmin={Boolean(me?.isAdmin)}
+                    meId={me?.id ?? null}
+                    /* THE MAP, not a lookup function. A function cannot be
+                       serialised into the RSC payload, so passing one from this
+                       server component threw during render and the widget
+                       boundary showed "Unable to load sent-back work" — see the
+                       prop's own note in sent-back-section.tsx. Every other
+                       widget on this page already passes `avatarById` itself. */
+                    avatarById={avatarById}
+                  />
+                    </WidgetBoundary>
+                  </div>
 
                   {/* 2 — Aging Heatmap */}
+                  <div id="aging-heatmap" className="scroll-mt-32">
+                    <WidgetBoundary label="the aging heatmap">
                   <AgingHeatmap
                     rows={data.agingTable}
                     cellTasks={data.agingHeatmapData.byCell}
                     avatarById={avatarById}
                     me={{ id: me?.id ?? "", isAdmin: Boolean(me?.isAdmin) }}
                   />
+                    </WidgetBoundary>
+                  </div>
 
                   {/* 3 — Delivered on Time */}
-                  <PageShell as="div" width="full" py={false}>
-                    <ExecOnTimeSection />
-                  </PageShell>
+                  <div id="delivered-on-time" className="scroll-mt-32">
+                    <WidgetBoundary label="the on-time gauge">
+                    <PageShell as="div" width="full" py={false}>
+                      <ExecOnTimeSection />
+                    </PageShell>
+                    </WidgetBoundary>
+                  </div>
 
-                  {/* 4 — Insights, last. */}
-                  <DashboardTabs
-                    overview={
-                      <div className="flex flex-col gap-6">
-                        <StatusDistributionChart
-                          data={data.statusDistribution}
-                          labels={statusLabels}
-                          tones={statusTones}
-                          isAdmin={Boolean(me?.isAdmin)}
-                        />
-                        <StatusTable
-                          rows={data.statusTable}
-                          view={filters.view}
-                          avatarById={avatarById}
-                        />
-                        <ExecDelegationSection />
-                        {/* Sits directly under the initiation scorecards: the
-                            two read the same manager hierarchy, one asking who
-                            DELEGATES tasks and this one asking what each team
-                            is actually CARRYING across goals, tasks and daily
-                            commitments. Fetches its own data on mount so the
-                            dashboard payload does not grow three aggregations
-                            for a widget below the fold. */}
+                  {/* 3b — The 12-bucket delivery spread, immediately after the
+                      on-time overview it elaborates. Moved here from the Task
+                      Analytics report; the card itself is unchanged. */}
+                  {/* `delivery-vs-due-date`, matching the pill in
+                      section-nav.tsx. The id was `delivery-vs-due` and the two
+                      were kept in sync by hand; they now read the same string,
+                      which is the only thing stopping a silent dead pill. */}
+                  <div id="delivery-vs-due-date" className="scroll-mt-32">
+                    <WidgetBoundary label="the delivery spread">
+                    {/* Same reasoning as sentBack above — render nothing
+                        rather than throw if a pre-deploy payload lacks it. */}
+                    {data.doneSpread ? (
+                      <DeliverySpreadSection dist={data.doneSpread} />
+                    ) : null}
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* 4 — Insights. No longer a TABBED box: the
+                      Overview | Performance switcher kept half of this hidden
+                      behind a tab, and the section nav above navigates one
+                      continuous page instead. Top Performers therefore moves
+                      into the flow rather than being orphaned with its tab. */}
+                  <div id="status-by-doer" className="scroll-mt-32">
+                    <WidgetBoundary label="Status by Doer">
+                    <StatusTable
+                      rows={data.statusTable}
+                      view={filters.view}
+                      avatarById={avatarById}
+                    />
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* ONE delegation scorecard, not two.
+                  
+                      There were two here, stacked, and they rendered the SAME
+                      <h2> — "Who is delegating, and how much" — twice down the
+                      page. The one removed was the initiation scorecard
+                      (<ExecDelegationSection>: % of target, direct/downline/
+                      counterpart split); what remains is the activity board,
+                      which answers the same question across WMS Goals, WMS
+                      Tasks and Daily Commitments with a grand total and a
+                      per-manager breakdown.
+                  
+                      PAGESHELL is the piece this was missing. It was NOT
+                      missing its card — ManagerActivityTable renders
+                      DASHBOARD_CARD_PADDED already, so it had the border, the
+                      radius, the p-6 md:p-8 and the shadow. What it had no part
+                      of was the page GUTTER: PageShell supplies
+                      `max-width: var(--content-full)` and
+                      `padding-inline: var(--page-gutter)`, and without it a
+                      section runs to the browser edge however well its own card
+                      is styled. */}
+                  <div id="delegation-scorecard" className="scroll-mt-32">
+                    <WidgetBoundary label="the delegation scorecard">
+                      <PageShell as="div" width="full" py={false}>
                         <ManagerActivityTable avatarById={avatarById} />
-                      </div>
-                    }
-                    performance={
-                      <div className="flex flex-col gap-6">
-                        <TopPerformersSection
-                          performers={data.topPerformers}
-                          avatarById={avatarById}
-                        />
-                      </div>
-                    }
-                  />
+                      </PageShell>
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* WHO IS CREATING HOW MUCH WORK.
+
+                      Deliberately directly beneath the delegation board: the
+                      two are the same question from opposite ends — that one
+                      counts what each person RECEIVED and asks who put it
+                      there, this one counts what each person ORIGINATED and
+                      asks who they put it on. Reading them apart would make
+                      each look like the whole picture.
+
+                      Flat, with no manager grouping, which is what separates it
+                      from the board above rather than duplicating it: every
+                      employee on one footing so they can be ranked against each
+                      other across reporting lines.
+
+                      Same PageShell wrapper as its neighbours — the component
+                      renders DASHBOARD_CARD_PADDED itself, but the page GUTTER
+                      (`--content-full` / `--page-gutter`) comes only from
+                      PageShell, and without it the section runs to the browser
+                      edge however well its own card is styled. */}
+                  <div id="creator-workload" className="scroll-mt-32">
+                    <WidgetBoundary label="the workload board">
+                      <PageShell as="div" width="full" py={false}>
+                        <CreatorWorkloadTable avatarById={avatarById} />
+                      </PageShell>
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* 5 — Top Performers. The only section with no anchor of
+                      its own, so its nav pill had nowhere to point and the bar
+                      dropped it at mount (see DASHBOARD_SECTIONS). */}
+                  <div id="top-performers" className="scroll-mt-32">
+                    <PageShell as="div" width="full" py={false}>
+                      <TopPerformersSection
+                        performers={data.topPerformers}
+                        avatarById={avatarById}
+                      />
+                    </PageShell>
+                  </div>
                 </div>
               </ExecDashboard>
-              </DashboardViewProvider>
             </div>
           </>
         )}
