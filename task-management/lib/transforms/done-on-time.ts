@@ -59,7 +59,20 @@ function basisFor(
   deptByEmployee?: DeptByEmployee,
 ): PunctualityBasis {
   let onTime = 0, late = 0, undated = 0;
-  const per = new Map<string, { onTime: number; late: number; spread: PunctualityPerson["lateSpread"] }>();
+  const per = new Map<
+    string,
+    {
+      onTime: number;
+      late: number;
+      spread: PunctualityPerson["lateSpread"];
+      /** Days-late summed across this person's late tasks; divided at the end.
+       *  Kept as a running total rather than an array — the mean is the only
+       *  thing anyone reads and a list of every delay would be a per-person
+       *  allocation on a hot path. */
+      lateDaysTotal: number;
+      dept: string | null;
+    }
+  >();
   const hist = new Map(DONE_AGING_BANDS.map((b) => [b.id, 0]));
   // departmentId → running tally, filled only when a membership map is given.
   const perDept = new Map<string, { name: string; onTime: number; late: number }>();
@@ -71,17 +84,19 @@ function basisFor(
     const isOnTime = signed >= 0;
     if (isOnTime) onTime++; else late++;
     hist.set(bucketSignedDays(signed), (hist.get(bucketSignedDays(signed)) ?? 0) + 1);
-    const p = per.get(t.doerId) ?? { onTime: 0, late: 0, spread: { d1_3: 0, d4_7: 0, d8_14: 0, d15: 0 } };
+    const p = per.get(t.doerId) ?? { onTime: 0, late: 0, spread: { d1_3: 0, d4_7: 0, d8_14: 0, d15: 0 }, lateDaysTotal: 0, dept: null };
     if (isOnTime) {
       p.onTime++;
     } else {
       p.late++;
-      const b = lateBucket(-signed); // -signed = days late
+      p.lateDaysTotal += -signed; // -signed = days late
+      const b = lateBucket(-signed);
       if (b) p.spread[b]++;
     }
     per.set(t.doerId, p);
 
     const dept = deptByEmployee ? primaryDept(deptByEmployee.get(t.doerId)) : null;
+    if (dept && !p.dept) p.dept = dept.name;
     if (dept) {
       const d = perDept.get(dept.id) ?? { name: dept.name, onTime: 0, late: 0 };
       if (isOnTime) d.onTime++; else d.late++;
@@ -99,6 +114,11 @@ function basisFor(
         done: personDone, onTime: v.onTime, late: v.late,
         rate: personDone > 0 ? Math.round((v.onTime / personDone) * 100) : 0,
         lateSpread: v.spread,
+        // One decimal: "+4.8 days" carries useful precision, "+4.83" does not,
+        // and a bare "5" hides the difference between 4.5 and 5.4. Null rather
+        // than 0 when nothing is late — zero would read as "always on the day".
+        avgDaysLate: v.late > 0 ? Math.round((v.lateDaysTotal / v.late) * 10) / 10 : null,
+        department: v.dept,
       };
     })
     .sort((a, b) => b.done - a.done || a.rate - b.rate);

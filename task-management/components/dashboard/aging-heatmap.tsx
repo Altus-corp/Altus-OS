@@ -13,6 +13,7 @@ import {
   ArrowUp,
   ArrowDown,
   ChevronsUpDown,
+  ChevronUp,
 } from "lucide-react";
 import Link from "next/link";
 import type { Route } from "next";
@@ -94,7 +95,54 @@ function riskScore(row: AgingRow): number {
   return Math.round(((raw - 1) / 19) * 100);
 }
 
-type SortMode = "risk" | "total" | "oldest";
+/**
+ * THE SCORE, SHOWN AS ITS OWN ARITHMETIC.
+ *
+ * Worth being exact about, because the obvious reading of the number is wrong:
+ * risk is an AVERAGE, not a total. `weighted / total` is the mean age-weight of
+ * one pending task, normalised from the 1..20 weight range onto 0..100.
+ *
+ * That is the whole answer to "why does someone with ONE task outrank someone
+ * with fifteen": one task sitting 60+ days averages weight 20 and scores 100;
+ * fifteen tasks all under three days average weight 1 and score 0. The board
+ * ranks how OLD a backlog is, not how big — size is what the Total column is
+ * for. A breakdown that presented the weights as points to be summed would
+ * contradict the number printed on the badge, which is worse than the bare
+ * tooltip it replaces.
+ */
+interface RiskBreakdown {
+  rows: { id: AgeBucketId; label: string; count: number; weight: number; points: number }[];
+  weighted: number;
+  total: number;
+  /** Mean weight per pending task — the figure the 0-100 index is scaled from. */
+  average: number;
+  score: number;
+}
+
+function riskBreakdown(row: AgingRow): RiskBreakdown {
+  const rows = DISPLAY_BUCKETS.map((b) => ({
+    id: b.id,
+    label: b.label,
+    count: row.buckets[b.id] ?? 0,
+    weight: BUCKET_WEIGHT[b.id],
+    points: (row.buckets[b.id] ?? 0) * BUCKET_WEIGHT[b.id],
+  })).filter((r) => r.count > 0);
+  const weighted = rows.reduce((n, r) => n + r.points, 0);
+  return {
+    rows,
+    weighted,
+    total: row.total,
+    average: row.total > 0 ? weighted / row.total : 0,
+    score: riskScore(row),
+  };
+}
+
+/* `employee` is new, and so is a direction. The column arrows and the
+   "Sort by" dropdown drive THE SAME state on purpose: two controls that can
+   each set a sort independently is two controls that can disagree, and the
+   reader has no way to tell which one the rows are obeying. */
+type SortMode = "risk" | "total" | "oldest" | "employee";
+type SortDir = "asc" | "desc";
 
 
 /**
@@ -259,6 +307,20 @@ export function AgingHeatmap({
 }) {
   const [open, setOpen] = React.useState(true);
   const [sortMode, setSortMode] = React.useState<SortMode>("risk");
+  const [sortDir, setSortDir] = React.useState<SortDir>("desc");
+  /* Clicking the column already sorted flips it; a new column adopts its own
+     natural direction — names A→Z, counts worst-first. */
+  const onColumnSort = React.useCallback(
+    (key: SortMode) => {
+      if (key === sortMode) {
+        setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+        return;
+      }
+      setSortMode(key);
+      setSortDir(key === "employee" ? "asc" : "desc");
+    },
+    [sortMode],
+  );
   const [ageFilter, setAgeFilter] = React.useState<AgeBucketId | null>(null);
   // Orientation, plus the transposed view's own sort. Both live here so
   // flipping back and forth never discards the other view's ordering — the
@@ -393,16 +455,23 @@ export function AgingHeatmap({
 
   const sorted = React.useMemo(() => {
     const copy = [...enriched];
-    if (sortMode === "total") copy.sort((a, b) => b.total - a.total);
-    else if (sortMode === "risk") copy.sort((a, b) => b.risk - a.risk);
-    else
-      copy.sort(
-        (a, b) =>
-          CRITICAL_BUCKETS.reduce((s, k) => s + b.buckets[k], 0) -
-          CRITICAL_BUCKETS.reduce((s, k) => s + a.buckets[k], 0),
-      );
+    // `desc` is the resting direction and it means WORST FIRST on every numeric
+    // column — the whole point of this board. Employee is the exception: A→Z is
+    // what a reader means by ascending on a name, so its default flips.
+    const flip = sortDir === "desc" ? 1 : -1;
+    const critical = (r: (typeof copy)[number]) =>
+      CRITICAL_BUCKETS.reduce((n, k) => n + r.buckets[k], 0);
+    if (sortMode === "employee") {
+      copy.sort((a, b) => -flip * a.employeeName.localeCompare(b.employeeName));
+    } else if (sortMode === "total") {
+      copy.sort((a, b) => flip * (b.total - a.total));
+    } else if (sortMode === "risk") {
+      copy.sort((a, b) => flip * (b.risk - a.risk));
+    } else {
+      copy.sort((a, b) => flip * (critical(b) - critical(a)));
+    }
     return copy;
-  }, [enriched, sortMode]);
+  }, [enriched, sortMode, sortDir]);
 
   const top12 = sorted.slice(0, 12);
   const maxTotal = Math.max(...top12.map((r) => r.total), 1);
@@ -590,6 +659,9 @@ export function AgingHeatmap({
                   <LaneHeader
                     selected={ageFilter}
                     onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
+                    sortMode={sortMode}
+                    sortDir={sortDir}
+                    onSort={onColumnSort}
                   />
                   {/* space-y-4 between people. The lanes used to be table
                       rows divided by a hairline; with the bars this much
@@ -737,8 +809,8 @@ function Legend({
        sit on a 10px caption line, so they come back to a chip. Third pass on
        the same pills — noted because the size is a function of WHERE they live,
        not a preference, and moving them again should move the size with them. */
-    <div className="no-scrollbar flex min-w-0 items-center gap-1.5 overflow-x-auto">
-      <span className="mr-1 shrink-0 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+    <div className="no-scrollbar flex min-w-0 items-center gap-2 overflow-x-auto">
+      <span className="mr-1 shrink-0 text-xs font-bold uppercase tracking-wider text-slate-500">
         Age:
       </span>
       {DISPLAY_BUCKETS.map((b) => {
@@ -762,7 +834,7 @@ function Legend({
                both its fill and the page behind it, and the ring outside that
                does the rest. Same recipe the KPI cards use for their open
                state, and for the same reason. */
-            className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded px-2 py-0.5 text-[11px] font-bold tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
+            className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-xs font-bold tracking-wider tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
               isSelected
                 ? "scale-105 border border-white shadow-sm ring-2 ring-slate-900/10"
                 : "opacity-90 hover:opacity-100"
@@ -784,50 +856,99 @@ function Legend({
  *  can never drift out of alignment. */
 const LANE_COLUMNS = "minmax(0, 210px) 58px 1fr 40px 18px";
 
+/** A plain, non-sortable caption — the bar track has no single value to
+ *  order by, so it gets the type treatment without the arrows. */
+function ColumnCap({ label, align }: { label: string; align: "left" | "center" | "right" }) {
+  return (
+    <span
+      className={`block py-3 text-sm font-extrabold uppercase tracking-wider text-slate-800 ${
+        align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"
+      }`}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** A sortable caption. Both arrows are always drawn, dimmed until this column
+ *  is the sorted one — an indicator that appears only on the active column
+ *  gives no hint the others sort at all. */
+function SortCap({
+  label,
+  sortKey,
+  mode,
+  dir,
+  onSort,
+  align,
+}: {
+  label: string;
+  sortKey: SortMode;
+  mode: SortMode;
+  dir: SortDir;
+  onSort: (k: SortMode) => void;
+  align: "left" | "center" | "right";
+}) {
+  const active = mode === sortKey;
+  return (
+    <button
+      type="button"
+      onClick={() => onSort(sortKey)}
+      aria-label={`Sort by ${label}`}
+      className={`group flex w-full cursor-pointer select-none items-center gap-1.5 py-3 text-sm font-extrabold uppercase tracking-wider transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)] ${
+        align === "right" ? "justify-end" : align === "center" ? "justify-center" : "justify-start"
+      } ${active ? "text-red-600" : "text-slate-800"}`}
+    >
+      {label}
+      {!active ? (
+        <ChevronsUpDown className="size-4 shrink-0 text-slate-500 transition-colors group-hover:text-red-600" strokeWidth={2.4} aria-hidden />
+      ) : dir === "asc" ? (
+        <ChevronUp className="size-4 shrink-0 text-red-600" strokeWidth={2.8} aria-hidden />
+      ) : (
+        <ChevronDown className="size-4 shrink-0 text-red-600" strokeWidth={2.8} aria-hidden />
+      )}
+    </button>
+  );
+}
+
 function LaneHeader({
   selected,
   onToggle,
+  sortMode,
+  sortDir,
+  onSort,
 }: {
   selected: AgeBucketId | null;
   onToggle: (b: AgeBucketId) => void;
+  sortMode: SortMode;
+  sortDir: SortDir;
+  onSort: (k: SortMode) => void;
 }) {
-  const cap = {
-    fontFamily: "var(--font-mono-display), ui-monospace, monospace",
-    fontSize: 10,
-    color: "var(--color-ink-muted)",
-  } as const;
   return (
-    <div
-      className="mb-2 grid items-center gap-3 border-b border-hairline px-3 pb-2 pt-2 max-md:hidden"
-      style={{ gridTemplateColumns: LANE_COLUMNS }}
-    >
-      <span className="uppercase font-bold tracking-[0.10em]" style={cap}>
-        Employee
-      </span>
-      <span className="text-center uppercase font-bold tracking-[0.10em]" style={cap}>
-        Risk
-      </span>
-      {/* THE LEGEND LIVES IN THIS CELL, not in a row of its own and not at the
-          far right of the header.
-          
-          The header is a grid locked to LANE_COLUMNS so its captions stay over
-          the lane parts they name; a flex row across the whole width — the
-          obvious way to right-align the pills — would abandon that and let the
-          captions drift off their columns. Putting the pills at the right-hand
-          end of THIS cell keeps the grid intact and lands them directly above
-          the bar track whose colours they decode, which is where a key is
-          actually useful. */}
-      <span className="flex min-w-0 items-center justify-between gap-3">
-        <span className="shrink-0 uppercase font-bold tracking-[0.10em]" style={cap}>
-          Pending by age (← oldest)
-        </span>
+    <>
+      {/* THE LEGEND GETS ITS OWN BAR AGAIN, above the column titles.
+          These pills have now moved three times, and the note that survived the
+          last move said their size is a function of WHERE they live rather than
+          a preference. That still holds: squeezed into the header's third cell
+          they had to sit on a 10px caption line and shrank to a 10px chip; back
+          on a row of their own they carry a pill the eye can actually read a
+          colour key from. */}
+      <div className="flex items-center border-b border-hairline px-3 pb-2.5 pt-1 max-md:hidden">
         <Legend selected={selected} onToggle={onToggle} />
+      </div>
+
+      <div
+        className="mb-2 grid items-center gap-3 border-b border-hairline px-3 pb-2 pt-2 max-md:hidden"
+        style={{ gridTemplateColumns: LANE_COLUMNS }}
+      >
+      <SortCap label="Employee" sortKey="employee" mode={sortMode} dir={sortDir} onSort={onSort} align="left" />
+      <SortCap label="Risk" sortKey="risk" mode={sortMode} dir={sortDir} onSort={onSort} align="center" />
+      <span className="min-w-0">
+        <ColumnCap label="Pending by age (← oldest)" align="left" />
       </span>
-      <span className="text-right uppercase font-bold tracking-[0.10em]" style={cap}>
-        Total
-      </span>
+      <SortCap label="Total" sortKey="total" mode={sortMode} dir={sortDir} onSort={onSort} align="right" />
       <span aria-hidden />
-    </div>
+      </div>
+    </>
   );
 }
 
@@ -892,7 +1013,7 @@ function Lane({
       </div>
 
       {/* Risk score */}
-      <RiskChip score={row.risk} />
+      <RiskChip row={row} />
 
       {/* Heat bar. Segments are flush (no per-segment radius) and the container
           clips them, so the eight tiers read as one continuous measure rather
@@ -968,27 +1089,98 @@ function Lane({
  * 76px pill this was the second-largest thing in the row after the bar, for a
  * two-digit number. The tint alone carries the band.
  */
-function RiskChip({ score }: { score: number }) {
+function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
+  const score = row.risk;
   const tone = score >= 60 ? "red" : score >= 35 ? "amber" : "green";
   const palette = {
     red: { bg: "#fee2e2", fg: "#991b1b" },
     amber: { bg: "#fef3c7", fg: "#92400e" },
     green: { bg: "#d1fae5", fg: "#065f46" },
   }[tone];
+  const band =
+    tone === "red"
+      ? { label: "Critical", cls: "bg-rose-500/20 text-rose-300" }
+      : tone === "amber"
+        ? { label: "High", cls: "bg-amber-500/20 text-amber-300" }
+        : { label: "Low", cls: "bg-emerald-500/20 text-emerald-300" };
+  const b = riskBreakdown(row);
+
   return (
-    <span
-      className="mx-auto inline-flex items-center justify-center rounded-pill px-1.5 py-0.5 font-black tabular-nums"
-      style={{
-        background: palette.bg,
-        color: palette.fg,
-        minWidth: 34,
-        fontSize: 11.5,
-        letterSpacing: "-0.01em",
-      }}
-      title={`Aging risk score: ${score}/100`}
-    >
-      {score}
-    </span>
+    <Tooltip.Provider delayDuration={150} skipDelayDuration={200}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>
+          <span
+            className="mx-auto inline-flex cursor-help items-center justify-center rounded-pill px-1.5 py-0.5 font-black tabular-nums"
+            style={{
+              background: palette.bg,
+              color: palette.fg,
+              minWidth: 34,
+              fontSize: 11.5,
+              letterSpacing: "-0.01em",
+            }}
+          >
+            {score}
+          </span>
+        </Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content
+            side="right"
+            sideOffset={8}
+            collisionPadding={12}
+            className="z-[90] w-72 rounded-xl border border-slate-800 bg-slate-900 p-3 text-white shadow-xl"
+          >
+            <div className="mb-2 flex items-center justify-between border-b border-slate-700 pb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                Aging Risk Index
+              </span>
+              <span className={`rounded px-2 py-0.5 text-[11px] font-black ${band.cls}`}>
+                {band.label} · {score} / 100
+              </span>
+            </div>
+
+            <p className="mb-2 text-[11px] leading-relaxed text-slate-300">
+              The AVERAGE age-weight of this person&apos;s pending work — not how much of
+              it there is. One task sitting 60+ days outranks fifteen fresh ones.
+            </p>
+
+            {b.total === 0 ? (
+              <p className="rounded-lg bg-slate-800/60 p-2 text-[11px] text-slate-400">
+                Nothing pending.
+              </p>
+            ) : (
+              <div className="space-y-1 rounded-lg bg-slate-800/60 p-2 font-mono text-[10px]">
+                {b.rows.map((r) => (
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-300">
+                    <span className="truncate">{r.label}</span>
+                    <span className="shrink-0 font-bold text-white">
+                      {r.count} × {r.weight} = {r.points}
+                    </span>
+                  </div>
+                ))}
+                {/* The two lines that make the number reconcile. Without them a
+                    reader sums the weights above and gets a different answer
+                    from the badge. */}
+                <div className="mt-1 flex justify-between gap-2 border-t border-slate-700 pt-1 text-slate-300">
+                  <span>Weighted total</span>
+                  <span className="font-bold text-white">{b.weighted}</span>
+                </div>
+                <div className="flex justify-between gap-2 text-slate-300">
+                  <span>÷ {b.total} pending</span>
+                  <span className="font-bold text-white">
+                    {b.average.toFixed(1)} avg weight
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2 text-slate-300">
+                  <span>scaled 1–20 → 0–100</span>
+                  <span className="font-bold text-white">{score}</span>
+                </div>
+              </div>
+            )}
+            <Tooltip.Arrow className="fill-slate-900" />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
   );
 }
 

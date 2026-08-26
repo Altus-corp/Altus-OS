@@ -243,7 +243,7 @@ export function TimeSpentCard({
             <button
               type="button"
               onClick={() => run(false, () => pauseWorkAction(taskId))}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-amber-600"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#B80D22] px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-red-700"
             >
               <Pause size={14} /> Stop
             </button>
@@ -251,7 +251,7 @@ export function TimeSpentCard({
             <button
               type="button"
               onClick={() => run(true, () => startWorkAction(taskId))}
-              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#B80D22] px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-[#960B1C]"
+              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-[12.5px] font-semibold text-white transition-colors hover:bg-emerald-700"
             >
               <Play size={14} /> {r.sessionCount > 0 ? "Resume" : "Start Work"}
             </button>

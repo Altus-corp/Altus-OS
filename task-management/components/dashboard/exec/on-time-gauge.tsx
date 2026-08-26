@@ -11,6 +11,7 @@ import {
   CollapseToggle,
   CollapsibleBody,
   DASHBOARD_CARD_PADDED,
+  SectionSearchBox,
 } from "@/components/dashboard/section-chrome";
 import { PunctualityTaskList } from "./punctuality-task-list";
 import type { PunctualityBucket } from "@/lib/queries/punctuality-drilldown";
@@ -58,6 +59,8 @@ const BASIS: Basis = "revised";
 export function OnTimeGauge({ data }: { data: DoneOnTime }) {
   const [sectionOpen, setSectionOpen] = React.useState(true);
   const [bucket, setBucket] = React.useState<PunctualityBucket>("late");
+  // Lives here because the box lives here; the list below does the filtering.
+  const [query, setQuery] = React.useState("");
   const active = data[BASIS];
   const hasData = active.dated > 0 && active.onTime + active.late > 0;
 
@@ -105,6 +108,13 @@ export function OnTimeGauge({ data }: { data: DoneOnTime }) {
            to its left is gone — see BASIS above. */
         actions={
           <>
+          {/* Left of the share icons, per the house order: narrow the set, then
+              send what is left. */}
+          <SectionSearchBox
+            query={query}
+            onQuery={setQuery}
+            placeholder="Search task or assignee..."
+          />
           <SectionDispatch report={buildReport} />
           <CollapseToggle
             expanded={sectionOpen}
@@ -175,7 +185,7 @@ export function OnTimeGauge({ data }: { data: DoneOnTime }) {
 
               {/* ── RIGHT — the breakdown for the selected card ────────── */}
               <div className="flex min-h-[420px] min-w-0 flex-col lg:col-span-8">
-                <PunctualityTaskList basis={BASIS} bucket={bucket} />
+                <PunctualityTaskList basis={BASIS} bucket={bucket} query={query} />
               </div>
             </div>
           )}

@@ -256,6 +256,14 @@ export interface PunctualityPerson {
   rate: number;
   /** Late done tasks bucketed by days late (sums ≤ late). */
   lateSpread: { d1_3: number; d4_7: number; d8_14: number; d15: number };
+  /** Mean days late across this person's LATE tasks only — null when they have
+   *  none. A true mean, not an estimate from `lateSpread`: the per-task figure
+   *  is already computed in done-on-time.ts, so averaging the buckets'
+   *  midpoints would be inventing precision the transform can simply state. */
+  avgDaysLate: number | null;
+  /** Primary department, for the row's role subtext. Null when unset or when
+   *  the caller supplied no membership map. */
+  department: string | null;
 }
 
 export interface Punctuality {

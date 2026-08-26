@@ -103,9 +103,14 @@ const PAGE = 6;
 export function PunctualityTaskList({
   basis,
   bucket,
+  query = "",
 }: {
   basis: "original" | "revised";
   bucket: PunctualityBucket;
+  /** The section header's search text. Filtering happens HERE, where the rows
+   *  are, rather than in the header that owns the box — the header has no
+   *  access to a list this component fetches for itself. */
+  query?: string;
 }) {
   const searchParams = useSearchParams();
   const search = searchParams?.toString() ?? "";
@@ -118,7 +123,7 @@ export function PunctualityTaskList({
 
   // How many rows are on screen. The list runs to hundreds and a wall of them
   // buries the gauge beside it, so it opens at PAGE and grows on demand.
-  const [shown, setShown] = React.useState(PAGE);
+  const [shownState, setShownState] = React.useState({ n: PAGE, key: "" });
   // Column sort. Null = the order the query returned, which is already
   // meaningful — worst-first for `late`, most-early-first for `onTime` — so it
   // stays the default rather than being replaced by an arbitrary column.
@@ -135,9 +140,32 @@ export function PunctualityTaskList({
     });
   }, []);
 
+  /* THE SEARCH runs over what the ROW ACTUALLY SHOWS. That is not simply
+     `title`: the label falls back description → subject → title, and in this
+     schema `title` holds the CLIENT NAME (see TASK_LABEL above). Searching only
+     `title` would therefore match clients while missing every task description
+     on screen — so all four fields are matched, plus the assignee. */
+  const visible = React.useMemo(() => {
+    const all = state.kind === "ok" ? state.data.tasks : [];
+    const q = query.trim().toLowerCase();
+    if (!q) return all;
+    return all.filter((t) =>
+      [t.description, t.subject, t.title, t.doerName, t.client].some((f) =>
+        (f ?? "").toLowerCase().includes(q),
+      ),
+    );
+  }, [state, query]);
+
   // Keyed by everything the result depends on, so flipping back to a card you
   // already looked at doesn't re-hit the server.
   const requestKey = `${basis}|${bucket}|${search}`;
+  /* The page count is STAMPED with the request AND the search it belongs to,
+     so switching card, basis, dashboard filter or search text drops the list
+     back to one page during RENDER. Doing it in an effect instead is what put
+     a setState in the fetch effect and dragged `query` into its dependency
+     list — where it would have refetched on every keystroke. */
+  const pageKey = `${requestKey}|${query.trim().toLowerCase()}`;
+  const shown = shownState.key === pageKey ? shownState.n : PAGE;
   const loadedKey = React.useRef<string | null>(null);
   const cache = React.useRef(new Map<string, PunctualityDrilldown>());
 
@@ -148,10 +176,6 @@ export function PunctualityTaskList({
       setState({ kind: "ok", data: hit });
       return;
     }
-
-    // Switching card / basis / filters is a different list — start it at the
-    // top rather than carrying the previous list's expansion over.
-    setShown(PAGE);
 
     let cancelled = false;
     setState({ kind: "loading" });
@@ -185,17 +209,22 @@ export function PunctualityTaskList({
         </p>
       )}
 
-      {state.kind === "ok" && state.data.tasks.length === 0 && (
+      {state.kind === "ok" && visible.length === 0 && (
         <p className="flex-1 px-4 py-16 text-center text-sm font-semibold text-gray-500">
-          {bucket === "late"
-            ? "No late deliveries in range — everything landed on time."
-            : bucket === "onTime"
-              ? "No on-time deliveries in range."
-              : "No completed tasks in range."}
+          {/* Says WHICH filter emptied it. "No late deliveries in range" over a
+              search that simply matched nothing reads as good news about the
+              data rather than as a search result. */}
+          {query.trim()
+            ? `Nothing matches “${query.trim()}” in this list.`
+            : bucket === "late"
+              ? "No late deliveries in range — everything landed on time."
+              : bucket === "onTime"
+                ? "No on-time deliveries in range."
+                : "No completed tasks in range."}
         </p>
       )}
 
-      {state.kind === "ok" && state.data.tasks.length > 0 && (
+      {state.kind === "ok" && visible.length > 0 && (
         <>
           {/* Scrolls INSIDE its own box, capped at 360px.
               `flex-1` alone was not enough: it only resolves to a fixed height
@@ -207,7 +236,11 @@ export function PunctualityTaskList({
           <div className="min-h-0 max-h-[360px] flex-1 overflow-y-auto overscroll-contain">
             <table className="min-w-full border-collapse">
               <thead className="sticky top-0 z-10 bg-gray-50">
-                <tr className="text-left text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                {/* Header type is set on the ROW, so the three cells and their
+                    sort buttons inherit one size. Setting it per-<th> is how a
+                    fourth column later ends up a step smaller than its
+                    neighbours. */}
+                <tr className="text-left text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm">
                   {SORT_COLS.map((c) => {
                     const active = sort?.key === c.key;
                     const dir = active ? sort!.dir : null;
@@ -217,7 +250,7 @@ export function PunctualityTaskList({
                         aria-sort={
                           active ? (dir === "asc" ? "ascending" : "descending") : "none"
                         }
-                        className={`px-3.5 py-2.5 whitespace-nowrap ${
+                        className={`whitespace-nowrap px-4 py-3 ${
                           c.right ? "text-right" : ""
                         }`}
                       >
@@ -235,7 +268,7 @@ export function PunctualityTaskList({
                           }
                           className={`group/sort inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap uppercase tracking-wider transition-colors ${
                             c.right ? "justify-end" : ""
-                          } ${active ? "font-bold text-slate-900" : "hover:text-slate-700"}`}
+                          } ${active ? "text-slate-900" : "text-slate-900/70 hover:text-slate-900"}`}
                         >
                           {c.label}
                           {/* The same three-state indicator Status by Doer and
@@ -263,7 +296,7 @@ export function PunctualityTaskList({
                 </tr>
               </thead>
               <tbody>
-                {sortTasks(state.data.tasks, sort)
+                {sortTasks(visible, sort)
                   .slice(0, shown)
                   .map((t) => {
                   // description → subject → client name, in that order. Each
@@ -347,16 +380,23 @@ export function PunctualityTaskList({
               behind it. */}
           <div className="sticky bottom-0 z-10 flex shrink-0 items-center justify-between gap-3 border-t border-gray-200 bg-slate-50 px-3.5 py-2">
             <span className="min-w-0 truncate text-[12px] font-semibold text-gray-500">
-              Showing {Math.min(shown, state.data.tasks.length).toLocaleString("en-IN")}{" "}
-              of {state.data.total.toLocaleString("en-IN")}
-              {state.data.truncated && shown >= state.data.tasks.length
+              {/* Counts the FILTERED set. A footer still reporting "14 of 212"
+                  under six search results describes a list the reader is not
+                  looking at. The word "matching" appears only while a search is
+                  active, so the unfiltered reading is unchanged. */}
+              Showing {Math.min(shown, visible.length).toLocaleString("en-IN")}{" "}
+              of{" "}
+              {query.trim()
+                ? `${visible.length.toLocaleString("en-IN")} matching`
+                : state.data.total.toLocaleString("en-IN")}
+              {!query.trim() && state.data.truncated && shown >= visible.length
                 ? " — narrow the dashboard filters to see the rest."
                 : ""}
             </span>
-            {shown < state.data.tasks.length && (
+            {shown < visible.length && (
               <button
                 type="button"
-                onClick={() => setShown((n) => n + PAGE)}
+                onClick={() => setShownState({ n: shown + PAGE, key: pageKey })}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] font-bold text-gray-700 transition-colors hover:bg-gray-200"
               >
                 <ChevronDown size={14} strokeWidth={2.6} />

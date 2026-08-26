@@ -8,6 +8,7 @@ import { SentBackSection } from "@/components/dashboard/sent-back-section";
 import { DeliverySpreadSection } from "@/components/dashboard/delivery-spread-section";
 import { StatusTable } from "@/components/dashboard/status-table";
 import { TopPerformersSection } from "@/components/dashboard/top-performers";
+import { BottomPerformersSection } from "@/components/dashboard/bottom-performers";
 import {
   ExecDashboard,
   ExecOverdueSection,
@@ -408,6 +409,24 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                         avatarById={avatarById}
                       />
                     </PageShell>
+                  </div>
+
+                  {/* 6 — Bottom Performers, immediately under its opposite
+                      number so the two read as one idea. It measures PUNCTUALITY
+                      rather than reading the Top list backwards: that list is
+                      ordered by completion COUNT, so its tail is whoever
+                      finished fewest — people on leave, people who are new,
+                      people whose work is simply larger per item. None of that
+                      is slippage. */}
+                  <div id="bottom-performers" className="scroll-mt-32">
+                    <WidgetBoundary label="bottom performers">
+                      <PageShell as="div" width="full" py={false}>
+                        <BottomPerformersSection
+                          people={data.punctuality.byPerson}
+                          avatarById={avatarById}
+                        />
+                      </PageShell>
+                    </WidgetBoundary>
                   </div>
                 </div>
               </ExecDashboard>

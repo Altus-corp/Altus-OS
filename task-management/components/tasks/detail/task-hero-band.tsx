@@ -199,12 +199,21 @@ export function TaskHeroBand({
                     onClick={() =>
                       run(() => (live ? pauseWorkAction(taskId) : startWorkAction(taskId)))
                     }
-                    // Colour via inline style, NOT `text-[${CRIMSON}]`: Tailwind
-                    // scans source text for class names, so a class built from
-                    // a runtime constant is never generated and the label would
-                    // render in the inherited white — invisible on white.
-                    className={`${btn} bg-white hover:bg-white/90`}
-                    style={{ color: CRIMSON }}
+                    /* GREEN TO GO, WHITE TO STOP — and this one surface has to
+                       break the house rule to stay legible.
+
+                       Everywhere else Pause is #B80D22. Here the button sits ON
+                       #B80D22, so a crimson Pause would be a button-shaped hole
+                       in the banner. The pair still reads as opposites: green
+                       fill to start, white fill with crimson text to stop, which
+                       is the same inversion the Mark-as-Done CTA already uses
+                       two rows above it. */
+                    className={`${btn} ${
+                      live
+                        ? "bg-white hover:bg-white/90"
+                        : "bg-emerald-600 text-white hover:bg-emerald-700"
+                    }`}
+                    style={live ? { color: CRIMSON } : undefined}
                   >
                     {busy ? (
                       <Loader2 size={14} className="animate-spin" />

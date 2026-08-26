@@ -76,10 +76,14 @@ export function TaskTimerCell({
       disabled={pending}
       aria-pressed={isRunning}
       title={isRunning ? "Stop the timer on this task" : "Start the timer on this task"}
-      className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-bold transition-colors disabled:opacity-50 ${
+      /* GREEN GOES, RED STOPS. Both states used to be green — filled to stop,
+         outlined to start — so the colour identified the CONTROL rather than
+         its action, and the only thing distinguishing "will start" from "will
+         stop" was a fill weight and a four-letter label. */
+      className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] font-semibold text-white transition-colors disabled:opacity-50 ${
         isRunning
-          ? "bg-emerald-600 text-white hover:bg-emerald-700"
-          : "border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+          ? "bg-[#B80D22] hover:bg-red-700"
+          : "bg-emerald-600 hover:bg-emerald-700"
       }`}
     >
       {pending ? (

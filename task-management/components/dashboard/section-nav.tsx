@@ -30,6 +30,7 @@ export const DASHBOARD_SECTIONS = [
   { id: "delegation-scorecard", label: "Delegation Scorecard" },
   { id: "creator-workload", label: "Who Creates Work" },
   { id: "top-performers", label: "Top Performers" },
+  { id: "bottom-performers", label: "Bottom Performers" },
 ] as const;
 
 /**

@@ -237,6 +237,29 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
     draggingRef.current = !!active;
   }, [active]);
 
+  /* THE BOARD CATCHES UP WHEN YOU COME BACK TO IT.
+     The auto-archive sweep (lib/tasks/auto-archive.ts) runs once a day and can
+     move an approved card into Archive while this board sits open on a second
+     monitor. Refetching on RETURN OF FOCUS is what keeps the columns and their
+     counters honest without a polling loop — a timer would hit the server all
+     day for a change that happens once, usually while nobody is looking.
+
+     Guarded on `draggingRef`: a refresh mid-drag would swap the rows out from
+     under dnd-kit and drop the card being held. */
+  React.useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      if (draggingRef.current) return;
+      router.refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [router]);
+
   React.useEffect(() => {
     const el = boardRef.current;
     if (!el) return;

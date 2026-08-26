@@ -68,6 +68,12 @@ export function computePunctuality(
         // This legacy producer doesn't compute the late-aging spread; emit zeros
         // so the shared PunctualityPerson type stays satisfied.
         lateSpread: { d1_3: 0, d4_7: 0, d8_14: 0, d15: 0 },
+        // NULL, not 0. This producer has no per-task delay to average, and a 0
+        // here would claim "never late by more than a day" — a statement about
+        // the data that this transform is in no position to make. Consumers
+        // already render null as "—".
+        avgDaysLate: null,
+        department: null,
       };
     })
     // Busiest first; ties broken by the WORSE on-time rate so slippage surfaces.

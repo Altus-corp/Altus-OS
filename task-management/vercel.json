@@ -2,6 +2,7 @@
   "crons": [
     { "path": "/api/cron/digest",                 "schedule": "30 4 * * *" },
     { "path": "/api/cron/materialize-recurring",  "schedule": "0 2 * * *" },
+    { "path": "/api/cron/task-auto-archive",      "schedule": "40 2 * * *" },
     { "path": "/api/cron/retry-dispatch",         "schedule": "30 4 * * *" },
     { "path": "/api/cron/backup",                 "schedule": "30 20 * * *" },
     { "path": "/api/cron/incentive-digest",       "schedule": "0 5 1 * *" },

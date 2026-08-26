@@ -147,7 +147,11 @@ export function TaskTimePanel(props: Props) {
                   type="button"
                   disabled={pending}
                   onClick={() => act(() => pauseWorkAction(taskId))}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2.5 text-[13px] font-bold text-white transition-colors hover:bg-amber-600 disabled:opacity-50"
+                  // RED, not amber. Amber was the running-session warning
+                  // colour; now that the pair is coded by action, stop is red.
+                  // The RESTART button below keeps its amber — that one is a
+                  // warning about discarding a session, not a stop control.
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#B80D22] px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50"
                 >
                   {pending ? <Loader2 size={15} className="animate-spin" /> : <Pause size={15} />} {pauseLabel}
                 </button>
@@ -156,10 +160,11 @@ export function TaskTimePanel(props: Props) {
                   type="button"
                   disabled={pending}
                   onClick={() => act(() => startWorkAction(taskId))}
-                  // Start Work is the timer's primary CTA on every surface it appears
-                  // on (hero band, rail, this panel), so it wears the brand
-                  // crimson here too instead of a neutral near-black.
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#B80D22] px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-[#960B1C] disabled:opacity-50"
+                  // GREEN, not the brand crimson it briefly wore. Crimson was
+                  // right while Start was simply "the primary CTA here"; it is
+                  // wrong now that the pair is colour-coded by ACTION, because
+                  // the same red would then mean both go and stop.
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-[13px] font-semibold text-white transition-colors hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {pending ? (
                     <Loader2 size={15} className="animate-spin" />

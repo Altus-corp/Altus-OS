@@ -33,8 +33,6 @@ import type { SectionReport } from "@/lib/reports/section-report";
  * here as it did there. See `doneSpread` in lib/queries/dashboard.ts.
  */
 /* Carried over verbatim from task-report-view, where DoneCard read them. */
-const GREEN = "var(--color-green-deep, #15803D)";
-const RED = "var(--color-altus-red, #E10600)";
 
 export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) {
   const [open, setOpen] = React.useState(true);
@@ -81,23 +79,14 @@ export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) 
         }
         title="Delivery vs due date — the 12-bucket spread"
         subtitle="Completed tasks categorized by delivery timing relative to their committed due dates."
+        /* THE METRICS MOVED INTO THE CARD. They sat here, in the section
+           header, where they were a 12.5px caption competing with the title
+           beside them and hidden outright below md. Inside the card they sit on
+           the same line as the basis caption they qualify — "32% on time" means
+           nothing until you know it is measured against the ORIGINAL due date,
+           and that sentence is now readable in one glance. */
         actions={
           <>
-            <span className="flex items-center gap-3 text-[12.5px] font-bold max-md:hidden">
-              <span className="tabular-nums" style={{ color: GREEN }}>
-                {rate}% <span className="text-ink-soft">on time</span>
-              </span>
-              <span aria-hidden className="text-hairline-strong">
-                ·
-              </span>
-              <span style={{ color: GREEN }}>
-                <span className="tabular-nums text-ink-strong">{dist.onTime}</span> On /
-                Before
-              </span>
-              <span style={{ color: RED }}>
-                <span className="tabular-nums text-ink-strong">{dist.late}</span> Late
-              </span>
-            </span>
             <SectionDispatch report={buildReport} />
             <CollapseToggle
               expanded={open}
@@ -108,7 +97,7 @@ export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) 
         }
       />
       <CollapsibleBody expanded={open}>
-        <DoneCard dist={dist} label="By ORIGINAL due date" />
+        <DoneCard dist={dist} label="By ORIGINAL due date" rate={rate} />
       </CollapsibleBody>
     </PageShell>
   );
@@ -124,19 +113,53 @@ function GlassCard({ children, className }: { children: React.ReactNode; classNa
 
 /* ──────────────────────── ① + ② DONE distribution card ─────────────────── */
 
-function DoneCard({ dist, label }: { dist: DoneFineDistribution; label: string }) {
+function DoneCard({
+  dist,
+  label,
+  rate,
+}: {
+  dist: DoneFineDistribution;
+  label: string;
+  /** Computed ONCE by the section and passed down. Recomputing it here would
+   *  be a second source for a figure the export already quotes. */
+  rate: number;
+}) {
   // One denominator across BOTH halves, taken from the full distribution, so a
   // bar's length means the same thing on either side of the split.
   const barScale = Math.max(...dist.buckets.map((b) => b.count), 1);
   return (
     <GlassCard>
-      {/* The rate / On-Before / Late summary that used to open this card now
-          lives in the section header (see DeliverySpreadSection). Only the
-          basis caption stays, because it says which due date the bars below
-          are measured against — which the header does not. */}
-      <p className="text-[10.5px] font-black uppercase tracking-[0.12em] text-ink-subtle">
-        {label}
-      </p>
+      {/* Caption left, figures right, on one line. The caption names the basis
+          the bars are measured against; the figures are that basis's headline.
+          `flex-wrap` rather than a fixed row: on a narrow card the badge drops
+          under the caption instead of squeezing it to an ellipsis. */}
+      {/* `-mt-1` lifts the row so the caption sits level with the badge's
+          optical centre rather than its box: the badge is px-4 py-2 and the
+          caption is a single line, so aligning the two boxes leaves the words
+          reading low against it. */}
+      <div className="-mt-1 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs font-extrabold uppercase tracking-wider text-slate-800 md:text-sm">
+          {label}
+        </p>
+        <div className="ml-auto flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 shadow-sm">
+          <span className="text-base font-black tabular-nums text-emerald-600 md:text-lg">
+            {rate}% <span className="text-sm font-bold text-emerald-700/80">on time</span>
+          </span>
+          <span aria-hidden className="font-bold text-slate-300">
+            •
+          </span>
+          <span className="text-base font-black tabular-nums text-slate-900 md:text-lg">
+            {dist.onTime}{" "}
+            <span className="text-sm font-bold text-slate-500">On / Before</span>
+          </span>
+          <span aria-hidden className="font-bold text-slate-300">
+            •
+          </span>
+          <span className="text-base font-black tabular-nums text-red-600 md:text-lg">
+            {dist.late} <span className="text-sm font-bold text-red-700/80">Late</span>
+          </span>
+        </div>
+      </div>
 
       {/* Side-by-side split. The buckets are already ordered most-overdue first
           through earliest-delivery last, so `fineBucketIsLate` cuts the list
@@ -144,7 +167,7 @@ function DoneCard({ dist, label }: { dist: DoneFineDistribution; label: string }
           second source of truth for which band is which.
           On Due Date sits on the RIGHT: delivering exactly on the committed day
           is hitting the deadline, not missing it. */}
-      <div className="mt-4 grid grid-cols-2 gap-6 max-lg:grid-cols-1">
+      <div className="grid grid-cols-2 gap-6 max-lg:grid-cols-1">
         <FineBucketBars
           buckets={dist.buckets.filter((b) => b.late)}
           heading="Overdue"

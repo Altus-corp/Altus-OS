@@ -4,11 +4,8 @@ import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import {
-  STATUS_COLORS,
-  STATUS_INK,
-  statusCardStyle,
-  statusCardInk,
-  type StatusColorKey,
+  statusCardTokens,
+  type StatusCardKey,
 } from "@/lib/status-palette";
 import { ArrowUpRight } from "lucide-react";
 import type { NeonKey } from "./kpi-card";
@@ -33,7 +30,10 @@ interface Entry {
   /** Which entry in the shared status palette paints this card. A KEY, not a
    *  colour: the hex lives in lib/status-palette.ts so this strip and the
    *  Status Distribution tiles cannot drift apart again. */
-  color: StatusColorKey;
+  /** Narrowed from StatusColorKey to the six keys that HAVE a card. The wider
+   *  type let an entry name a status with no container tokens, which would only
+   *  have surfaced as an undefined class string at runtime. */
+  color: StatusCardKey;
 }
 
 // One compact card per KPI, in a single row. The first (Total) reads as the
@@ -200,8 +200,8 @@ export function KpiStrip({
               ? Math.round((kpi.current / kpis.total.current) * 100)
               : null;
           const isOpen = expanded === item.key;
-          // Type colours, badge scrim and open-ring for THIS card fill.
-          const ink = statusCardInk(item.color);
+          // Fill, border, type and badge for THIS card, resolved together.
+          const t = statusCardTokens(item.color);
           // The --kpi-neon-* / --kpi-soft-* tokens no longer drive the card: they
           // existed to tint a white surface (accent rail, border, badge fill),
           // and the surface is now the status colour itself. KpiDetailPanel below
@@ -209,25 +209,21 @@ export function KpiStrip({
 
           return (
             <div key={item.key}>
-              {/* Solid block of status colour. The 3px accent rail that used to
-                  run along the top is gone — it was how a white card carried its
-                  status, and a card that IS the status has no use for it.
+              {/* A SOFT TINTED CONTAINER, not a saturated block.
+                  Six full-bleed status fills in a row were the loudest thing on
+                  a page whose content is the tables below them, and the
+                  white-on-mid-tone type was scraping the AA floor on three of
+                  the six (see the contrast notes in status-palette.ts). A pale
+                  tint with same-hue dark type reads as the same family, states
+                  the number more clearly, and puts contrast out of reach.
 
-                  INK IS PER CARD. Four of the six fills are now pastels that
-                  need slate-900 type; the other two are mid-slate and still need
-                  white. `text-white` used to be hardcoded on this div, which on
-                  a cream card is white-on-cream. The open-state ring follows the
-                  same split, for the same reason a white ring is invisible on
-                  lavender. */}
+                  Tailwind classes now, so the fill and its border come from one
+                  token bundle rather than an inline gradient plus a separate ink
+                  lookup that had to be kept in step by hand. */}
               <div
-                className={`group relative h-full overflow-hidden rounded-xl p-4 shadow-xs transition-all duration-200 hover:shadow-sm ${ink.text} ${
-                  isOpen ? `ring-2 ring-inset ${ink.ring}` : ""
+                className={`group relative h-full overflow-hidden rounded-2xl border p-4 shadow-sm transition-all duration-200 hover:shadow-md ${t.shell} ${
+                  isOpen ? `ring-2 ring-inset ${t.ring}` : ""
                 }`}
-                /* Gradient, not a flat block: a card-sized fill with no
-                   shading anywhere gives the eye nothing to rest against, so it
-                   reads louder than it is. The hairline comes with it, and now
-                   follows the ink — see statusCardStyle. */
-                style={statusCardStyle(STATUS_COLORS[item.color], STATUS_INK[item.color])}
               >
                 <div>
                  <div className="flex items-start justify-between gap-1.5">
@@ -275,13 +271,13 @@ export function KpiStrip({
                     }
                     aria-expanded={isOpen}
                     aria-label={isOpen ? `Hide ${item.label} details` : `View ${item.label} details`}
-                    // Translucent BLACK now, not white: on a cream or peach
-                    // fill a white scrim is invisible. One recipe per ink family
-                    // (see STATUS_CARD_INK) keeps the contrast across all six
-                    // fills with no per-status tuning. Open state just raises
-                    // the opacity — a coloured fill would fight the card.
-                    className={`inline-flex shrink-0 items-center justify-center rounded-md px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.04em] ${
-                      isOpen ? ink.badgeActive : ink.badge
+                    // A SOLID same-hue chip, one step up from the card's own
+                    // tint. The old translucent scrim existed to sit on a
+                    // saturated fill; on a `-50` tint it is invisible, so the
+                    // badge takes `-100` with `-700` type and the open state
+                    // steps to `-200`/`-900`.
+                    className={`inline-flex shrink-0 items-center justify-center rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.04em] ${
+                      isOpen ? t.badgeActive : t.badge
                     }`}
                   >
                     {isOpen ? "Hide" : "View"}

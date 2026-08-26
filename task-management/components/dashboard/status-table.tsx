@@ -117,6 +117,13 @@ type StatusCol = {
   preview?: StatusCellBucket;
 };
 
+/* Column-header type for this table's three header rows.
+   NOT the shared `text-table-head` utility: that one is 14px/700 in
+   ink-subtle and is also worn by the mobile menu, the auth brand stack, the
+   admin filter bars and the goals board, so raising its weight and contrast
+   here would have restyled all of them. */
+const HEAD_TYPE = "text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm";
+
 const STATUS_COLUMNS: StatusCol[] = [
   { key: "approved", label: "Approved", tone: "green", preview: "approved" },
   { key: "notApproved", label: "Not Approved", tone: "red", preview: "notApproved" },
@@ -287,7 +294,7 @@ function TransposedTable({
         <thead>
           <tr className="border-b border-hairline">
             <th
-              className="sticky left-0 z-10 bg-surface-card px-5 py-4 text-left text-table-head whitespace-nowrap"
+              className={`sticky left-0 z-10 whitespace-nowrap bg-surface-card px-5 py-3 text-left ${HEAD_TYPE}`}
               style={{ boxShadow: "inset 0 -1px 0 var(--color-hairline)" }}
             >
               Status
@@ -298,7 +305,7 @@ function TransposedTable({
                 <th
                   key={r.employeeId}
                   aria-sort={active ? (sortBy!.desc ? "descending" : "ascending") : "none"}
-                  className="bg-surface-card px-3 py-4 text-right text-table-head whitespace-nowrap"
+                  className={`whitespace-nowrap bg-surface-card px-3 py-3 text-right ${HEAD_TYPE}`}
                   style={{ boxShadow: "inset 0 -1px 0 var(--color-hairline)" }}
                 >
                   <button
@@ -755,7 +762,7 @@ export function StatusTable({
                                 ? "none"
                                 : undefined
                         }
-                        className={`px-5 py-4 text-table-head whitespace-nowrap bg-surface-card ${
+                        className={`whitespace-nowrap bg-surface-card px-5 py-3 ${HEAD_TYPE} ${
                           i === 0 ? "text-left" : "text-right"
                         } ${i === 0 ? "sticky left-0 z-10" : ""}`}
                         style={{

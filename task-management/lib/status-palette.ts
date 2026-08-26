@@ -78,6 +78,104 @@ export const STATUS_COLORS = {
 
 export type StatusColorKey = keyof typeof STATUS_COLORS;
 
+/* ── SOFT CONTAINER TOKENS ─────────────────────────────────────────────────
+   The KPI strip used to be six SATURATED gradient tiles carrying white type.
+   That palette is still right where a status has to be picked out at a glance
+   inside a dense grid — a dot on a row, a segment in a bar — which is why
+   STATUS_COLORS stays exactly as it is.
+
+   It was wrong for the six cards at the top of the dashboard. Six full-bleed
+   saturated blocks in a row are the loudest thing on a page whose actual
+   content is the tables below them, and the white-on-mid-tone type was scraping
+   the AA floor on three of the six (the contrast notes above `pending`,
+   `notApproved` and `notStarted` were all about exactly that). A pale tint with
+   dark type of the same hue reads as the same family, states the number more
+   clearly, and puts the contrast question out of reach: every `-900` on a `-50`
+   is far past AA.
+
+   Tailwind CLASSES, not hexes, because these are static and the class scanner
+   can see them — a runtime-built `bg-${hue}-50` never gets generated.
+
+   NO `dark:` VARIANTS. `dark:` compiles to prefers-color-scheme in this project
+   and there is no dark theme behind it, so `dark:bg-purple-950/30` would drop a
+   near-black fill into a white dashboard for any reader whose OS is in dark
+   mode. If a real dark theme lands, this map is the one place to add them. */
+/** The six keys that actually have a KPI card. Deliberately narrower than
+ *  StatusColorKey: inventing container tokens for `archived` or `followUp`
+ *  would be six unused entries that read as an unfinished map. */
+export type StatusCardKey =
+  | "total"
+  | "needInfo"
+  | "notApproved"
+  | "done"
+  | "pending"
+  | "notStarted";
+
+export const STATUS_CARD_TOKENS: Record<
+  StatusCardKey,
+  { shell: string; label: string; value: string; sub: string; badge: string; badgeActive: string; ring: string }
+> = {
+  total: {
+    shell: "bg-purple-50/60 border-purple-200/80",
+    label: "text-purple-800",
+    value: "text-purple-950",
+    sub: "text-purple-700",
+    badge: "bg-purple-100 text-purple-700 hover:bg-purple-200 transition-colors",
+    badgeActive: "bg-purple-200 text-purple-900 hover:bg-purple-300 transition-colors",
+    ring: "ring-purple-300",
+  },
+  needInfo: {
+    shell: "bg-amber-50/60 border-amber-200/80",
+    label: "text-amber-800",
+    value: "text-amber-950",
+    sub: "text-amber-700",
+    badge: "bg-amber-100 text-amber-700 hover:bg-amber-200 transition-colors",
+    badgeActive: "bg-amber-200 text-amber-900 hover:bg-amber-300 transition-colors",
+    ring: "ring-amber-300",
+  },
+  notApproved: {
+    shell: "bg-slate-100/80 border-slate-300/80",
+    label: "text-slate-700",
+    value: "text-slate-900",
+    sub: "text-slate-600",
+    badge: "bg-slate-200 text-slate-700 hover:bg-slate-300 transition-colors",
+    badgeActive: "bg-slate-300 text-slate-900 hover:bg-slate-400 transition-colors",
+    ring: "ring-slate-400",
+  },
+  done: {
+    shell: "bg-emerald-50/70 border-emerald-200/80",
+    label: "text-emerald-800",
+    value: "text-emerald-950",
+    sub: "text-emerald-700",
+    badge: "bg-emerald-100 text-emerald-700 hover:bg-emerald-200 transition-colors",
+    badgeActive: "bg-emerald-200 text-emerald-900 hover:bg-emerald-300 transition-colors",
+    ring: "ring-emerald-300",
+  },
+  pending: {
+    shell: "bg-rose-50/70 border-rose-200/80",
+    label: "text-rose-800",
+    value: "text-rose-950",
+    sub: "text-rose-700",
+    badge: "bg-rose-100 text-rose-700 hover:bg-rose-200 transition-colors",
+    badgeActive: "bg-rose-200 text-rose-900 hover:bg-rose-300 transition-colors",
+    ring: "ring-rose-300",
+  },
+  notStarted: {
+    shell: "bg-indigo-50/60 border-indigo-200/80",
+    label: "text-indigo-800",
+    value: "text-indigo-950",
+    sub: "text-indigo-700",
+    badge: "bg-indigo-100 text-indigo-700 hover:bg-indigo-200 transition-colors",
+    badgeActive: "bg-indigo-200 text-indigo-900 hover:bg-indigo-300 transition-colors",
+    ring: "ring-indigo-300",
+  },
+};
+
+/** The soft-container bundle for a KPI card. */
+export function statusCardTokens(key: StatusCardKey) {
+  return STATUS_CARD_TOKENS[key];
+}
+
 /**
  * Which ink a fill carries — the half of the palette that used to be a global
  * constant.
