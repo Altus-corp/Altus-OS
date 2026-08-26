@@ -2,15 +2,20 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Plus, Trash2, ArrowRight, Sparkles, Search, X, UserPlus } from "lucide-react";
+import { Plus, Trash2, ArrowRight, Sparkles, Search, X, UserPlus, FileSpreadsheet } from "lucide-react";
+import { DateField } from "@/components/ui/date-field";
+import { Select } from "@/components/ui/select";
 import { TASK_PRIORITIES, PRIORITY_LABELS, type TaskPriority } from "@/db/enums";
 
 /**
  * Tasks Bulk-entry GRID — an in-app spreadsheet (ports the Goals bulk grid to
- * Tasks). The user fills typed boxes + dropdowns (no download/upload), assigns
+ * Tasks). The user fills typed boxes + dropdowns, assigns
  * Doer(s) + an Initiator per row via a type-to-search picker, can paste straight
- * from Excel, then "Proceed" hands clean rows to the duplicate/anomaly review.
- * Keyboard-first: Tab across cells; native <select>/<input type=date> for feel.
+ * from Excel or drop a CSV/XLSX onto the grid, then "Proceed" hands clean rows
+ * to the duplicate/anomaly review.
+ * Keyboard-first: Tab across cells; the Priority/Doer/Initiator pickers and the
+ * date field are all in-app components, so they render above the dialog and
+ * follow the app’s own keyboard and visual language rather than the OS’s.
  */
 
 export interface Person {
@@ -42,11 +47,14 @@ interface Draft {
 
 const DEFAULT_PRIORITY: TaskPriority = "not_imp_not_urgent";
 
+/** Priority enum → the {value,label} shape the house Select takes. */
+const PRIORITY_OPTIONS = TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }));
+
 const CELL =
   "w-full bg-transparent px-2 py-1.5 text-[13px] text-ink-strong outline-none focus:bg-[color-mix(in_oklab,var(--color-altus-red)_5%,transparent)]";
 
 type TextKey = "title" | "subject" | "description";
-/** The free-text + date columns (Doer/Initiator are pickers, Priority a select). */
+/** The free-text columns (date, Priority, Doer and Initiator are all pickers). */
 const TEXT_COLS: { key: TextKey; label: string; minW: number; list?: string; placeholder: string }[] = [
   { key: "title", label: "Client Name", minW: 190, list: "tbg-clients", placeholder: "Client / task title" },
   { key: "subject", label: "Subject", minW: 150, list: "tbg-subjects", placeholder: "Subject" },
@@ -112,24 +120,93 @@ function MemberPicker({
 }) {
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState("");
-  const [box, setBox] = React.useState<{ top: number; left: number; width: number } | null>(null);
+  const [box, setBox] = React.useState<{ top: number; left: number; width: number; maxH: number } | null>(null);
+  /** Keyboard cursor into `filtered`, so the list is navigable without a mouse. */
+  const [active, setActive] = React.useState(0);
   const btnRef = React.useRef<HTMLButtonElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
 
   const picked = new Set(value.map((v) => v.id));
-  const filtered = roster
-    .filter((r) => !picked.has(r.id) && r.name.toLowerCase().includes(q.trim().toLowerCase()))
-    .slice(0, 100); // show the FULL roster (the list is scrollable) — not just the first few
+  // The whole roster, unsliced — the list is scrollable, so capping it just
+  // hid people who exist. Search narrows it; nothing else needs to.
+  const filtered = roster.filter(
+    (r) => !picked.has(r.id) && r.name.toLowerCase().includes(q.trim().toLowerCase()),
+  );
+
+  /** Roughly what the panel wants: 38px search box + ~208px of list + chrome. */
+  const PANEL_MAX = 260;
+
+  /**
+   * Position the fixed panel against the trigger, flipping above it when the
+   * space below can't hold the list. Without the flip, a picker on a low row
+   * renders past the viewport edge and its lower half is simply unreachable.
+   */
+  const place = React.useCallback(() => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = window.innerHeight - r.bottom - 8;
+    const above = r.top - 8;
+    const up = below < Math.min(PANEL_MAX, above) && above > below;
+    const maxH = Math.max(140, Math.min(PANEL_MAX, up ? above : below));
+    setBox({
+      top: up ? r.top - 4 - maxH : r.bottom + 4,
+      left: Math.max(8, Math.min(r.left, window.innerWidth - 248)),
+      width: Math.max(r.width, 220),
+      maxH,
+    });
+  }, []);
+
+  // The panel is `position: fixed`, so it does NOT ride the dialog's scroll
+  // container. Without re-placing it on every scroll it detaches from its own
+  // cell the moment anything scrolls — a dropdown left floating over unrelated
+  // rows, which is exactly what "frozen" looks like. Capture-phase catches
+  // scrolls on ANY ancestor, not just the window.
+  React.useEffect(() => {
+    if (!open) return;
+    const reflow = () => place();
+    window.addEventListener("scroll", reflow, true);
+    window.addEventListener("resize", reflow);
+    return () => {
+      window.removeEventListener("scroll", reflow, true);
+      window.removeEventListener("resize", reflow);
+    };
+  }, [open, place]);
+
+  // Close on an outside click. This replaces a full-screen `fixed inset-0`
+  // backdrop that used to sit under the panel to catch those clicks — but it
+  // also swallowed every wheel event over the modal, so the grid behind could
+  // not be scrolled while a picker was open. A listener costs nothing and
+  // leaves the page's own pointer events alone.
+  React.useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (panelRef.current?.contains(t) || btnRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  // Keep the highlighted row in view as the arrows walk past the fold.
+  React.useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-idx="${active}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   function openPop() {
-    const r = btnRef.current?.getBoundingClientRect();
-    if (r) setBox({ top: r.bottom + 4, left: Math.min(r.left, window.innerWidth - 240), width: Math.max(r.width, 220) });
+    place();
+    setActive(0);
     setOpen(true);
     setTimeout(() => searchRef.current?.focus(), 0);
   }
   function add(m: Person) {
     onChange(multi ? [...value, m] : [m]);
     setQ("");
+    setActive(0);
     if (multi) searchRef.current?.focus();
     else setOpen(false);
   }
@@ -160,35 +237,51 @@ function MemberPicker({
       {open && box && typeof document !== "undefined" &&
         createPortal(
           <>
-            <div className="fixed inset-0 z-[290]" onClick={() => setOpen(false)} />
             <div
-              className="wg-fade-in fixed z-[300] overflow-hidden rounded-xl border bg-surface-card shadow-xl"
-              style={{ top: box.top, left: box.left, width: box.width, borderColor: "var(--color-hairline-strong)" }}
+              ref={panelRef}
+              className="wg-fade-in fixed z-[300] flex flex-col overflow-hidden rounded-xl border bg-surface-card shadow-xl"
+              style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxH, borderColor: "var(--color-hairline-strong)" }}
             >
               <div className="flex items-center gap-1.5 border-b px-2.5 py-2" style={{ borderColor: "var(--color-hairline)" }}>
                 <Search size={13} className="text-ink-subtle" />
                 <input
                   ref={searchRef}
                   value={q}
-                  onChange={(e) => setQ(e.target.value)}
+                  onChange={(e) => { setQ(e.target.value); setActive(0); }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && filtered[0]) { e.preventDefault(); add(filtered[0]); }
-                    else if (e.key === "Escape") setOpen(false);
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setActive((a) => Math.min(a + 1, filtered.length - 1));
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setActive((a) => Math.max(a - 1, 0));
+                    } else if (e.key === "Enter" && filtered[active]) {
+                      e.preventDefault();
+                      add(filtered[active]);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setOpen(false);
+                      btnRef.current?.focus();
+                    }
                   }}
-                  placeholder="Type a name…"
+                  placeholder="Search employee…"
                   className="w-full bg-transparent text-[13px] text-ink-strong outline-none"
                 />
               </div>
-              <div className="max-h-52 overflow-y-auto py-1">
+              {/* overscroll-contain stops a flick at the end of this list from
+                  chaining into the grid — and the dialog — behind it. */}
+              <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain py-1">
                 {filtered.length === 0 ? (
                   <p className="px-3 py-2 text-[12.5px] font-semibold text-ink-subtle">No matches</p>
                 ) : (
-                  filtered.map((m) => (
+                  filtered.map((m, idx) => (
                     <button
                       key={m.id}
                       type="button"
+                      data-idx={idx}
                       onClick={() => add(m)}
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong hover:bg-surface-soft"
+                      onMouseEnter={() => setActive(idx)}
+                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong ${idx === active ? "bg-surface-soft" : ""}`}
                     >
                       <span className="grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white" style={{ background: "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))" }}>
                         {m.name.slice(0, 1).toUpperCase()}
@@ -238,6 +331,12 @@ export function TasksBulkGrid(props: {
   function setCell(id: number, patch: Partial<Draft>) {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }
+  /** Spreadsheet-import UI state (drag highlight, parse in flight, parse error). */
+  const [dragging, setDragging] = React.useState(false);
+  const [busy, setBusy] = React.useState(false);
+  const [fileErr, setFileErr] = React.useState<string | null>(null);
+  const fileRef = React.useRef<HTMLInputElement>(null);
+
   function addRow() {
     setRows((prev) => [...prev, blank()]);
   }
@@ -245,42 +344,104 @@ export function TasksBulkGrid(props: {
     setRows((prev) => (prev.length > 1 ? prev.filter((r) => r.id !== id) : prev.map((r) => (r.id === id ? blank() : r))));
   }
 
-  /** Paste-from-Excel: TSV rows → Client · Subject · Description · Priority · Due · Doer(s) · Initiator. */
-  function onPaste(e: React.ClipboardEvent) {
-    const text = e.clipboardData.getData("text/plain");
-    if (!text || !/[\t\n]/.test(text)) return;
-    e.preventDefault();
-    const parsed: Draft[] = text
-      .replace(/\r/g, "")
-      .split("\n")
-      .filter((l) => l.trim().length > 0)
-      .map((line) => {
-        const c = line.split("\t");
-        const d = blank();
-        d.title = (c[0] ?? "").trim();
-        d.subject = (c[1] ?? "").trim();
-        d.description = (c[2] ?? "").trim();
-        d.priority = coercePriority(c[3] ?? "");
-        d.dueDate = toISODate(c[4] ?? "");
-        // Doer(s): comma/semicolon separated names → resolve against the roster.
-        const doerCell = (c[5] ?? "").trim();
-        if (doerCell) {
-          d.doers = doerCell
-            .split(/[;,]/)
-            .map((n) => findMember(props.roster, n))
-            .filter((m): m is Person => m !== null);
-        }
-        // Initiator: single name → roster member, else keep the default (me).
-        const initCell = (c[6] ?? "").trim();
-        if (initCell) d.initiator = findMember(props.roster, initCell) ?? props.me;
-        return d;
-      });
+  /**
+   * One cell matrix → drafts, in the column order the grid shows:
+   * Client · Subject · Description · Priority · Due · Doer(s) · Initiator.
+   * Shared by the Excel paste handler and the file importer so a spreadsheet
+   * lands identically whether it arrives via Ctrl+V or as a dropped file.
+   */
+  const draftsFromMatrix = React.useCallback(
+    (matrix: string[][]): Draft[] =>
+      matrix
+        .filter((c) => c.some((cell) => cell.trim().length > 0))
+        .map((c) => {
+          const d = blank();
+          d.title = (c[0] ?? "").trim();
+          d.subject = (c[1] ?? "").trim();
+          d.description = (c[2] ?? "").trim();
+          d.priority = coercePriority(c[3] ?? "");
+          d.dueDate = toISODate(c[4] ?? "");
+          // Doer(s): comma/semicolon separated names → resolve against the roster.
+          const doerCell = (c[5] ?? "").trim();
+          if (doerCell) {
+            d.doers = doerCell
+              .split(/[;,]/)
+              .map((n) => findMember(props.roster, n))
+              .filter((m): m is Person => m !== null);
+          }
+          // Initiator: single name → roster member, else keep the default (me).
+          const initCell = (c[6] ?? "").trim();
+          if (initCell) d.initiator = findMember(props.roster, initCell) ?? props.me;
+          return d;
+        }),
+    [props.roster, props.me],
+  );
+
+  /** Append drafts after whatever the user has already filled in. */
+  const appendDrafts = React.useCallback((parsed: Draft[]) => {
     if (parsed.length === 0) return;
     setRows((prev) => {
       const filled = prev.filter((r) => r.title.trim() || r.doers.length > 0);
       return [...filled, ...parsed];
     });
+  }, []);
+
+  /** Paste-from-Excel: tab/newline separated clipboard text → rows. */
+  function onPaste(e: React.ClipboardEvent) {
+    const text = e.clipboardData.getData("text/plain");
+    if (!text || !/[\t\n]/.test(text)) return;
+    e.preventDefault();
+    appendDrafts(
+      draftsFromMatrix(
+        text
+          .replace(/\r/g, "")
+          .split("\n")
+          .filter((l) => l.trim().length > 0)
+          .map((line) => line.split("\t")),
+      ),
+    );
   }
+
+  /**
+   * CSV / XLSX dropped or chosen → rows, parsed in the browser. `xlsx` is
+   * imported lazily so the spreadsheet reader isn't in the bundle for the many
+   * people who only ever type into the grid.
+   */
+  const ingestFile = React.useCallback(
+    async (file: File) => {
+      setFileErr(null);
+      setBusy(true);
+      try {
+        const XLSX = await import("xlsx");
+        // `type: "array"` is required for an ArrayBuffer — without it xlsx
+        // guesses at the encoding and a real .xlsx comes back as garbage.
+        const wb = XLSX.read(new Uint8Array(await file.arrayBuffer()), {
+          type: "array",
+          cellDates: false,
+        });
+        const sheet = wb.Sheets[wb.SheetNames[0] ?? ""];
+        if (!sheet) throw new Error("That file has no sheets.");
+        const matrix = XLSX.utils.sheet_to_json<string[]>(sheet, {
+          header: 1,
+          blankrows: false,
+          defval: "",
+          raw: false,
+        });
+        if (matrix.length === 0) throw new Error("That file is empty.");
+        // Drop a header row if the first cell looks like a label, not a client.
+        const first = (matrix[0]?.[0] ?? "").toString().trim().toLowerCase();
+        const body = /^(client|client name|title|task)$/.test(first) ? matrix.slice(1) : matrix;
+        const parsed = draftsFromMatrix(body.map((r) => r.map((c) => (c ?? "").toString())));
+        if (parsed.length === 0) throw new Error("No rows found in that file.");
+        appendDrafts(parsed);
+      } catch (err) {
+        setFileErr(err instanceof Error ? err.message : "Could not read that file.");
+      } finally {
+        setBusy(false);
+      }
+    },
+    [draftsFromMatrix, appendDrafts],
+  );
 
   function proceed() {
     const out: TaskGridRow[] = rows
@@ -307,10 +468,65 @@ export function TasksBulkGrid(props: {
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <Sparkles size={15} className="text-altus-red" strokeWidth={2.4} />
         <span className="text-[13px] font-bold text-ink-strong">Fill your tasks below</span>
-        <span className="text-[12px] font-semibold text-ink-subtle">— type, pick a Doer + Initiator, or paste rows from Excel</span>
+        <span className="text-[12px] font-semibold text-ink-subtle">— type, pick a Doer + Initiator, paste from Excel, or drop a file</span>
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={busy}
+          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-solid px-2.5 py-1 text-[12px] font-bold text-ink-soft transition-colors hover:border-altus-red hover:text-altus-red disabled:opacity-50"
+          style={{ borderColor: "var(--color-hairline-strong)" }}
+        >
+          <FileSpreadsheet size={13} strokeWidth={2.4} /> {busy ? "Reading…" : "Import CSV / Excel"}
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void ingestFile(f);
+            e.target.value = ""; // let the same file be picked twice
+          }}
+        />
       </div>
 
-      <div className="overflow-x-auto rounded-xl border" style={{ borderColor: "var(--color-hairline-strong)" }} onPaste={onPaste}>
+      {fileErr && (
+        <p className="mb-2 text-[12.5px] font-semibold text-altus-red">{fileErr}</p>
+      )}
+
+      <div
+        className="relative overflow-x-auto rounded-xl border transition-colors"
+        style={{ borderColor: dragging ? "var(--color-altus-red)" : "var(--color-hairline-strong)" }}
+        onPaste={onPaste}
+        onDragOver={(e) => {
+          // Only claim the drag when it actually carries a file — otherwise
+          // text selection inside the grid gets hijacked.
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={(e) => {
+          // Ignore the leave events fired while crossing child cells.
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          setDragging(false);
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes("Files")) return;
+          e.preventDefault();
+          setDragging(false);
+          const f = e.dataTransfer.files?.[0];
+          if (f) void ingestFile(f);
+        }}
+      >
+        {dragging && (
+          <div
+            className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-xl text-[13px] font-bold text-altus-red"
+            style={{ background: "color-mix(in srgb, var(--color-altus-red) 8%, var(--color-surface-card))" }}
+          >
+            Drop a CSV or Excel file to fill these rows
+          </div>
+        )}
         <table className="w-full border-collapse text-[13px]">
           <thead>
             <tr style={{ background: "var(--color-surface-soft)" }}>
@@ -343,22 +559,31 @@ export function TasksBulkGrid(props: {
                   </td>
                 ))}
                 <td className="border-b border-l align-middle" style={{ borderColor: "var(--color-hairline)", minWidth: 120 }}>
-                  <select
+                  {/* The house Select (portalled Popover + cmdk) rather than a
+                      native <select>: it inherits the app's keyboard nav and
+                      renders above the dialog instead of as an OS menu that
+                      ignores every style in this grid. `unstyled` keeps the
+                      compact cell box. */}
+                  <Select
+                    options={PRIORITY_OPTIONS}
                     value={r.priority}
-                    onChange={(e) => setCell(r.id, { priority: e.target.value as TaskPriority })}
-                    className={`${CELL} cursor-pointer text-center`}
-                  >
-                    {TASK_PRIORITIES.map((p) => (
-                      <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>
-                    ))}
-                  </select>
+                    onValueChange={(v) => setCell(r.id, { priority: v as TaskPriority })}
+                    searchable={false}
+                    ariaLabel="Priority"
+                    unstyled
+                    className={`${CELL} cursor-pointer`}
+                  />
                 </td>
                 <td className="border-b border-l align-middle" style={{ borderColor: "var(--color-hairline)", minWidth: 150 }}>
-                  <input
-                    type="date"
+                  {/* DateField, not `<input type="date">`: the native control
+                      renders an unstyleable dd-mm-yyyy stub and its picker is
+                      locale-bound. This takes typing in any common order and
+                      opens a calendar from the icon. */}
+                  <DateField
                     value={r.dueDate}
                     onChange={(e) => setCell(r.id, { dueDate: e.target.value })}
-                    className={`${CELL} text-center ${r.dueDate ? "text-ink-strong" : "text-ink-subtle"}`}
+                    aria-label="Due date"
+                    className={`${CELL} ${r.dueDate ? "text-ink-strong" : "text-ink-subtle"}`}
                   />
                 </td>
                 <td className="border-b border-l align-middle" style={{ borderColor: "var(--color-hairline)", minWidth: 190 }}>
