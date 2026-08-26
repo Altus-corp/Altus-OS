@@ -7,6 +7,7 @@ import {
   Users,
   ArrowLeftRight,
   ChevronsUpDown,
+  ChevronDown,
   ArrowUp,
   ArrowDown,
 } from "lucide-react";
@@ -16,9 +17,7 @@ import { useReducedMotion } from "@/lib/motion-utils";
 import { SectionDispatch } from "@/components/dashboard/section-dispatch";
 import type { SectionReport } from "@/lib/reports/section-report";
 import {
-  SectionPagination,
   SectionSearchBox,
-  usePagedRows,
   CollapsibleSection,
   DASHBOARD_CARD_PADDED,
   SECTION_CONTROL,
@@ -34,8 +33,9 @@ import {
   type LateBracketKey,
 } from "@/components/dashboard/exec/late-spread-preview";
 
-/** People per page. 8 keeps the card about as tall as the heatmap beside it. */
-const PAGE = 8;
+/** The opening batch, and the step each "Load More" adds. 8 keeps the card
+ *  about as tall as the heatmap beside it before anyone expands it. */
+const BATCH = 8;
 
 /* ────────────────────────────────────────────────────────────────────────
    PerformanceByPersonTable — V2 executive per-person delivery table.
@@ -303,18 +303,52 @@ export function PerformanceByPersonTable({
     });
   }, [teamScoped, sort]);
 
-  // PAGED, 8 to a page, with the pager in the section header.
-  //
-  // This had been switched to "render every row inside a 520px scroller", which
-  // left `SectionPagination` and `usePagedRows` imported and unused — and put
-  // the roster behind an inner scrollbar nested inside the page's own. The
-  // pager is the control the header slot was built for: it reads "1–8 of 14"
-  // beside the fold button, and the card is exactly as tall as one page.
-  const paged = usePagedRows(rows, PAGE);
+  /* ── ONE GROWING SLICE, NOT PAGES ────────────────────────────────────────
+     This replaces usePagedRows and the header's prev/next pager, and the
+     replacement is the point rather than a side effect: two controls that can
+     each decide which rows are on screen is two controls that can disagree,
+     and a reader has no way to tell which one the table is obeying. A batch
+     that only ever grows has no such second state to fall out of sync.
+
+     THE SLICE APPLIES TO "All Employees" ONLY. A team tab is already a filter —
+     it is the reader saying "just this side of the roster" — and answering that
+     with a second, hidden limit means the honest answer to "how many App-team
+     people are behind?" is a number you have to click to finish reading. All
+     Employees is the only view long enough to need the cut. */
+  const [visibleCount, setVisibleCount] = React.useState(BATCH);
+
+  /* BACK TO THE FIRST BATCH whenever the list underneath changes identity.
+     Re-sorting reshuffles who is in the top 8, so an expanded slice would carry
+     "I have already seen these" over to rows the reader has not seen. Typing
+     shrinks the list, and switching tabs replaces it outright — the tab reset
+     is required, and sort and search need it for the same reason.
+
+     Adjusted DURING RENDER rather than in an effect. This is React's own
+     documented pattern for resetting state when an input changes: the effect
+     version renders the stale slice first and the corrected one immediately
+     after, which is the cascading render `react-hooks/set-state-in-effect`
+     flags — and on a tab switch it is a visible flash of the previous team's
+     rows. Here the discarded pass never reaches the DOM. */
+  const listKey = `${teamView}|${query.trim()}|${sort ? `${sort.key}:${sort.dir}` : ""}`;
+  const [seenListKey, setSeenListKey] = React.useState(listKey);
+  if (listKey !== seenListKey) {
+    setSeenListKey(listKey);
+    setVisibleCount(BATCH);
+  }
+
+  const isAllTeams = teamView === "all";
+  const visible = React.useMemo(
+    () => (isAllTeams ? rows.slice(0, visibleCount) : rows),
+    [rows, isAllTeams, visibleCount],
+  );
+  /* `visible.length`, not `visibleCount`: the count is a ceiling that can sit
+     above a list the search just shortened, and "Showing 16 of 11" is worse
+     than no footer at all. */
+  const hasMore = isAllTeams && visible.length < rows.length;
 
   /* `rows`, not `people`: the search and the sort the reader applied are what
      this section is showing, and the export has to be that — not the roster it
-     started from. The whole list goes in, not just the current PAGE: a reader
+     started from. The whole list goes in, not just the loaded batch: a reader
      sending "the overdue report" means the report, not sheet 2 of 4. */
   const buildReport = React.useCallback((): SectionReport => {
     return {
@@ -352,20 +386,6 @@ export function PerformanceByPersonTable({
       ]),
     };
   }, [rows, query, teamView]);
-  const visible = paged.visible;
-
-  // Re-sorting reshuffles who is on which page, so staying on page 3 would show
-  // an arbitrary slice of the new order. usePagedRows only CLAMPS (for a list
-  // that shrank); it has no reason to reset, so the reset belongs here.
-  const setPage = paged.setPage;
-  React.useEffect(() => {
-    setPage(1);
-    // `query` joins `sort` here: typing shrinks the list, and a reader left on
-    // page 3 of the old list would be looking at an empty page of the new one.
-    // `teamView` too: the tabs change the list under the pager exactly the way
-    // a search does, so page 2 of the old team is not page 2 of the new one.
-  }, [sort, query, teamView, setPage]);
-
   // Header ABOVE the card — see components/dashboard/section-header.tsx. The
   // pager rides along in the actions slot because its page state lives here,
   // with the rows it pages; the fold control sits to its right.
@@ -375,22 +395,19 @@ export function PerformanceByPersonTable({
       icon={<SectionIcon icon={Users} tone="red" />}
       title="Overdue Tasks by Person"
       subtitle="On-time rate & late spread · heaviest overdue burden first"
-      /* TOOLBAR ORDER: search · transpose · pager · collapse.
+      /* TOOLBAR ORDER: search · transpose · collapse.
       
-         Narrow the set, then change its shape, then move through it, then put
-         it away — each control acting on the result of the one before it.
-         CollapsibleSection always appends the collapse toggle after whatever a
-         section passes here, so the minimize button stays rightmost on every
-         section of the dashboard without this needing to say so.
-      
-         Pagination now precedes Transpose (it followed it a moment ago): the
-         pager moves you THROUGH the list, transpose changes the list's shape,
-         and shape-changing controls group with the fold toggle at the end.
+         Narrow the set, then change its shape, then put it away — each control
+         acting on the result of the one before it. CollapsibleSection always
+         appends the collapse toggle after whatever a section passes here, so
+         the minimize button stays rightmost on every section of the dashboard
+         without this needing to say so.
 
-         BOTH COUNT READOUTS ARE GONE: the pager's "1–8 of 14" (showTotal) and
-         the "14 people" line that stood in for it on a single page. With a
-         search box in the same row the range is the least interesting number
-         there — what a reader wants is the name they typed. */
+         THE PAGER HAS LEFT THIS ROW. Moving through the list is now the footer's
+         "Load More", which sits at the end of the rows it extends — where a
+         reader arrives at the moment they want it, rather than back up at the
+         header they scrolled past. Its counter carries the "8 of 14" readout
+         the pager used to, so nothing was lost in the move. */
       actions={
         <>
           {/* `rows`, not `people` — the dispatch list is what this section is
@@ -401,12 +418,6 @@ export function PerformanceByPersonTable({
             query={query}
             onQuery={setQuery}
             placeholder="Search person..."
-          />
-          <SectionPagination
-            page={paged.page}
-            pageCount={paged.pageCount}
-            onPage={paged.setPage}
-            label="Overdue tasks by person"
           />
           {rows.length > 0 && (
             <button
@@ -524,6 +535,32 @@ export function PerformanceByPersonTable({
               </AnimatePresence>
             </ul>
 
+            {/* ── The footer: counter + Load More ──
+                Outside both lists rather than once per breakpoint, so the
+                desktop table, the mobile cards and the transposed view all
+                extend from the same control and cannot disagree about how much
+                of the roster is on screen.
+
+                It renders only while there is genuinely more to show, so it
+                disappears on the last batch instead of sitting there inert —
+                and never appears at all on a team tab, which shows everyone it
+                matched the moment it is clicked. */}
+            {hasMore && (
+              <div className="mt-5 flex items-center justify-center gap-3 border-t border-slate-100 pt-4">
+                <span className="text-xs font-bold tabular-nums text-slate-500">
+                  Showing {visible.length} of {rows.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + BATCH)}
+                  aria-label={`Load ${Math.min(BATCH, rows.length - visible.length)} more of ${rows.length} people`}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-slate-100 px-4 py-2 text-xs font-bold text-slate-800 shadow-sm transition-all hover:bg-slate-200"
+                >
+                  Load More
+                  <ChevronDown className="size-3.5" strokeWidth={2.6} aria-hidden />
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
