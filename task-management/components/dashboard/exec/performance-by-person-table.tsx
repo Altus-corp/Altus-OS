@@ -124,10 +124,24 @@ const SORT_COLS: {
  * column cycle A-Z first purely because it is text would mean two columns
  * behaving differently under the same click. The arrow says which way it went.
  *
- * Every heading carries its indicator at all times — a dim ⇅ until the column
- * is the one being sorted. That costs a little ink across seven columns and
- * buys the only thing that matters here: someone can tell the headings are
+ * Every heading carries its indicator at all times — a slate-500 ⇅ until the
+ * column is the one being sorted. That costs a little ink across seven columns
+ * and buys the only thing that matters here: someone can tell the headings are
  * buttons without having to hover one first.
+ *
+ * ── NO `dark:` VARIANTS IN THIS COMPONENT ────────────────────────────────
+ * Deliberate, and it is a correctness point rather than a style preference.
+ * This app has no dark theme: no @custom-variant dark, no .dark class, no
+ * colour-scheme declaration. Tailwind therefore compiles `dark:` to a bare
+ * @media (prefers-color-scheme: dark) — confirmed in the built CSS — so those
+ * rules key off the READER'S OS SETTING and nothing else.
+ *
+ * Meanwhile the card underneath is DASHBOARD_CARD's unconditional `bg-white`.
+ * So `dark:text-slate-100` on this row did not adapt anything; it painted
+ * #f1f5f9 text on a #ffffff card for every reader browsing in dark mode —
+ * 1.07:1, which is why the headings read as blank. Adding `dark:text-white`
+ * makes it 1.00:1. Until a real dark theme exists, light-on-white is the only
+ * thing a dark: variant can produce here.
  */
 function SortHeader({
   col,
@@ -164,7 +178,7 @@ function SortHeader({
          only shifts hue on hover, since it is already at full contrast. */
       className={`group/sort inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors ${
         col.center ? "w-full min-w-[56px] justify-center text-center" : ""
-      } ${active ? "font-black text-rose-700 dark:text-rose-300" : "hover:text-rose-700 dark:hover:text-rose-300"}`}
+      } ${active ? "font-black text-rose-700" : "hover:text-rose-700"}`}
     >
       {col.label}
       {/* THE SAME THREE-STATE INDICATOR STATUS BY DOER USES — dim ⇅ when
@@ -185,7 +199,11 @@ function SortHeader({
           size={13}
           strokeWidth={2.4}
           aria-hidden
-          className="text-ink-subtle opacity-45 transition-opacity group-hover/sort:opacity-100"
+          /* Muted by colour, at FULL opacity. opacity-45 on a 13px glyph is
+             the difference between "this column is not the sorted one" and
+             "there is no arrow here"; slate-500 reads as secondary without
+             disappearing. */
+          className="text-slate-500 transition-colors group-hover/sort:text-rose-700"
         />
       )}
     </button>
@@ -399,7 +417,11 @@ export function PerformanceByPersonTable({
             {/* ── Desktop table ── */}
             <div className={isTransposed ? "hidden" : "max-md:hidden"}>
               <div
-                className="grid items-center gap-3 px-3 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm dark:text-slate-100"
+                /* No `dark:` variant on purpose — see SortHeader. The card
+                   under this row is always white, so a light-text rule keyed on
+                   the OS preference is exactly how these headings became
+                   invisible. */
+                className="grid items-center gap-3 px-3 py-3 text-xs font-black uppercase tracking-wider text-slate-900 md:text-sm"
                 style={{ gridTemplateColumns: COLS }}
               >
                 {SORT_COLS.map((c) => (
