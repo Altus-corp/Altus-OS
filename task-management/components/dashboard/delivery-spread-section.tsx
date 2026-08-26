@@ -77,7 +77,7 @@ export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) 
             <CalendarCheck2 size={20} strokeWidth={2.2} />
           </span>
         }
-        title="Delivery vs due date — the 12-bucket spread"
+        title="Delivery vs Due Date"
         subtitle="Completed tasks categorized by delivery timing relative to their committed due dates."
         /* THE METRICS MOVED INTO THE CARD. They sat here, in the section
            header, where they were a 12.5px caption competing with the title
