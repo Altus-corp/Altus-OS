@@ -39,6 +39,7 @@ import {
 import { acknowledgeWeek, getWeekReportState } from "@/lib/attendance/week-report";
 import { reportedWeekFor, weekLabel } from "@/lib/attendance/week-loss";
 import { isDayClosedOut } from "@/lib/queries/daily-checklist";
+import { hasCheckedOutOn } from "@/lib/queries/attendance";
 import { assertMonthEditable } from "@/lib/reports/attendance-freeze";
 import { weekCommitSatisfied, managerApproveSatisfied } from "@/lib/goals/gates-predicates";
 import { isSaturdayIST, isWeekdayIST } from "@/lib/goals/gate-day";
@@ -61,10 +62,47 @@ type ActionResult<T = unknown> =
   | ({ ok: true } & T)
   | { ok: false; error: string };
 
+/**
+ * The close-out redirect contract, shared by the gate below and the Attendance
+ * page's punch card.
+ *
+ * WHY A STRUCTURED FIELD AND NOT A STRING MATCH: the punch card already routes
+ * two other ritual gates by sniffing the error text for "Goals › Commit" /
+ * "Goals › Approve". That works until someone rewords a message, at which point
+ * the deep-link silently stops happening and nobody notices. This gate returns
+ * the destination explicitly so a copy edit can never break the navigation.
+ *
+ * `redirectTo` is OPTIONAL on the failure branch — every other refusal in this
+ * file keeps returning a plain `{ ok: false, error }` and every existing caller
+ * that only reads `.ok` / `.error` is unaffected.
+ */
+const CLOSEOUT_REDIRECT_TO = "/my-day";
+const CLOSEOUT_BLOCK_MESSAGE =
+  "Please finish your day before checking out. Review your day and click Finish My Day to complete checkout.";
+
+/** `punchAttendance`'s result: the shared shape plus the optional redirect hint. */
+type PunchActionResult =
+  | { ok: true; date: string }
+  | { ok: false; error: string; redirectTo?: string };
+
 const PunchSchema = z
   .object({
     kind: z.enum(["in", "out"]),
     note: z.string().trim().max(500).optional(),
+    location: z
+      .object({
+        lat: z.number().finite(),
+        lng: z.number().finite(),
+        accuracyM: z.number().finite().nonnegative(),
+      })
+      .optional(),
+  })
+  .strict();
+
+/** Input for `syncDayPunch` — the Start/Finish My Day automation layer. */
+const SyncDayPunchSchema = z
+  .object({
+    kind: z.enum(["in", "out"]),
     location: z
       .object({
         lat: z.number().finite(),
@@ -89,7 +127,7 @@ export async function punchAttendance(input: {
   kind: "in" | "out";
   note?: string;
   location?: { lat: number; lng: number; accuracyM: number };
-}): Promise<ActionResult<{ date: string }>> {
+}): Promise<PunchActionResult> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
@@ -149,14 +187,42 @@ export async function punchAttendance(input: {
     }
   }
 
-  // ── Close-out gate (NEW, default OFF) — Sir's checkout ORDER ─────────
+  // ── Close-out gate — Sir's checkout ORDER ────────────────────────────
   // At clock-OUT you first close out today's commitments (mark done / 0-100%),
   // THEN DCC (below), THEN the punch writes. Sits ABOVE the DCC block so the
-  // order is enforced. FAIL-OPEN; honors CHECKOUT_CLOSEOUT_GATE_ON (default off).
+  // order is enforced.
+  //
+  // ON BY DEFAULT, killed with CHECKOUT_CLOSEOUT_GATE_OFF=true — see
+  // checkoutCloseoutGateOn(). (The old "(NEW, default OFF)" note here was left
+  // over from when the gate shipped dark; it has been live since the daily loop
+  // was restored, and the env var is the recovery path if checkout ever jams.)
+  //
+  // Refusing here sends the employee to Daily Goals & Commitments (/my-day)
+  // rather than leaving them stuck on a button that will not work: "Finish My
+  // Day" there closes the day and fires the SAME check-out automatically
+  // (autoPunch("out") → syncDayPunch → this action, with the day now closed).
+  // That ordering is what makes the gate a detour and not a dead end.
   if (kind === "out" && checkoutCloseoutGateOn()) {
-    const closed = await isDayClosedOut(me.id, today).catch(() => true);
+    // ALREADY CHECKED OUT ⇒ nothing left to gate. Someone who has clocked out
+    // must never be bounced to the planner again, whatever state their plan is
+    // in: there is no checkout left to permit, and the duplicate punch is
+    // refused a few lines down with the honest "You already checked out today."
+    // Without this guard, a second click on a day that was never closed out
+    // would redirect them into a ritual that cannot change the outcome.
+    // FAIL-OPEN like every other read on this path: on error we assume NOT
+    // checked out, which leaves the gate below to make the decision exactly as
+    // it did before — a read hiccup can never skip the rule.
+    const alreadyOut = await hasCheckedOutOn(me.id, today).catch(() => false);
+    const closed = alreadyOut ? true : await isDayClosedOut(me.id, today).catch(() => true);
     if (!closed) {
-      return { ok: false, error: "Mark your today's commitment before you clock out — open Goals › Plan my day, then Finish day." };
+      // The refusal now carries WHERE to send them. The Attendance page's punch
+      // card navigates to it; the mobile route and any other caller that only
+      // reads `.error` behave exactly as before.
+      return {
+        ok: false,
+        error: CLOSEOUT_BLOCK_MESSAGE,
+        redirectTo: CLOSEOUT_REDIRECT_TO,
+      };
     }
   }
 
@@ -389,18 +455,33 @@ async function targetTz(employeeId: string): Promise<string | null> {
 
 /** Load the notify-relevant slice of the target employee (for Task A8 admin
  *  triggers). Returns null if the employee is gone. */
+/** Selects the FULL schedule slice — worker type and the official start/end
+ *  included. Selecting only late-after/early-before is what let the notifier
+ *  grade against org defaults instead of the employee's own configuration. */
 async function targetForNotify(employeeId: string): Promise<{
   id: string;
   timezone: string;
+  workerType: string | null;
+  attOfficialStart: string | null;
+  attOfficialEnd: string | null;
   attLateAfter: string | null;
   attEarlyBefore: string | null;
+  attFullDayMinutes: number | null;
+  attHalfDayMinutes: number | null;
+  weeklyTargetMinutes: number | null;
 } | null> {
   const [row] = await db
     .select({
       id: employees.id,
       timezone: employees.timezone,
+      workerType: employees.workerType,
+      attOfficialStart: employees.attOfficialStart,
+      attOfficialEnd: employees.attOfficialEnd,
       attLateAfter: employees.attLateAfter,
       attEarlyBefore: employees.attEarlyBefore,
+      attFullDayMinutes: employees.attFullDayMinutes,
+      attHalfDayMinutes: employees.attHalfDayMinutes,
+      weeklyTargetMinutes: employees.weeklyTargetMinutes,
     })
     .from(employees)
     .where(eq(employees.id, employeeId))
@@ -890,4 +971,75 @@ export async function acknowledgeWeekLoss(input: {
   } catch (err: unknown) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/**
+ * START MY DAY / FINISH MY DAY → the EXISTING check-in / check-out.
+ *
+ * An automation layer, not a second attendance system. It performs no punch of
+ * its own: it either recognises the punch that is already on file, or delegates
+ * to `punchAttendance` — the same action the Attendance page's buttons call, so
+ * every gate (geofence, office IP, the Saturday commit rule, the goals rituals,
+ * the plan minimum) still applies exactly as it does today. Nothing about the
+ * manual Check In / Check Out flow changes; this only removes the need to go
+ * and press it.
+ *
+ * ── IDEMPOTENT BY READING FIRST ────────────────────────────────────────────
+ * `attendance_logs` has a UNIQUE (employee_id, log_date, kind), so a second
+ * punch could never create a duplicate row — it would fail. That failure is the
+ * wrong answer here: someone who checked in manually and then hits Start My Day
+ * has done nothing wrong, and must not be shown an error. So this reads the
+ * day's row first and reports `already: true`, which the caller renders as
+ * reassurance rather than a problem.
+ *
+ * Returns the punch time either way, so the UI can say WHEN the day started
+ * rather than just that it did.
+ */
+export async function syncDayPunch(input: {
+  kind: "in" | "out";
+  /** Best-effort GPS from the browser. Omitted when the user declined or the
+   *  fix timed out — `punchAttendance` decides whether that is acceptable. */
+  location?: { lat: number; lng: number; accuracyM: number };
+}): Promise<ActionResult<{ date: string; already: boolean; at: string | null }>> {
+  const me = await requireUser();
+
+  const parsed = SyncDayPunchSchema.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
+  }
+  const { kind, location } = parsed.data;
+
+  const tz = me.timezone || "Asia/Kolkata";
+  const today = localDateString(tz);
+
+  // Already on file — manual punch, an earlier click, or a double submit.
+  // Deliberately a READ, not a caught constraint violation: the difference
+  // between "already done" and "failed" has to be visible to the caller.
+  const existing = await db
+    .select({ loggedAt: attendanceLogs.loggedAt })
+    .from(attendanceLogs)
+    .where(
+      and(
+        eq(attendanceLogs.employeeId, me.id),
+        eq(attendanceLogs.logDate, today),
+        eq(attendanceLogs.kind, kind),
+      ),
+    )
+    .limit(1);
+
+  if (existing[0]) {
+    return {
+      ok: true,
+      date: today,
+      already: true,
+      at: existing[0].loggedAt?.toISOString() ?? null,
+    };
+  }
+
+  // Not punched yet → the real thing. Every rule lives in there, and this call
+  // is indistinguishable from the button on the Attendance page.
+  const res = await punchAttendance({ kind, location });
+  if (!res.ok) return res;
+
+  return { ok: true, date: res.date, already: false, at: new Date().toISOString() };
 }

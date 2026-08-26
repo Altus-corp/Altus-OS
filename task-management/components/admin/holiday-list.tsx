@@ -45,6 +45,7 @@ export function HolidayList({
       </div>
 
       <DataTable<HolidayItem>
+        tableKey="admin.holidays"
         rows={items}
         getRowKey={(h) => h.id}
         searchText={(h) => `${h.label} ${prettyDate(h.holidayDate)}`}

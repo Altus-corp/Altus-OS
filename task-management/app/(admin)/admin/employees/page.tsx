@@ -12,12 +12,20 @@ import {
 } from "@/lib/queries/departments";
 import { AdminSection } from "@/components/admin/ui/section-shell";
 import { EmployeeList } from "@/components/admin/employee-list";
+import { LeaveRequestsCallout } from "@/components/attendance/leave/leave-requests-callout";
+import {
+  countPendingLeaveForReview,
+  leaveReviewScopeFor,
+} from "@/lib/queries/leave";
 import { InviteEmployeeDialog } from "@/components/admin/invite-employee-dialog";
-import type { EmployeeDepartmentMembership } from "@/components/admin/edit-employee-dialog";
+import type { EmployeeDepartmentMembership } from "@/components/admin/employee-editor";
 
 export default async function EmployeesPage() {
   const me = await requireAdmin();
-  const [all, activeDepartments, departmentMap, profileRows] = await Promise.all([
+  // Leave lives in Attendance; the Employees page only ANNOUNCES that some is
+  // waiting (spec §3). One count, no queue — see LeaveRequestsCallout.
+  const leaveScope = await leaveReviewScopeFor(me);
+  const [all, activeDepartments, departmentMap, profileRows, pendingLeave] = await Promise.all([
     db.select().from(employees).where(isStaffAccount).orderBy(desc(employees.createdAt)),
     listActiveDepartments(),
     getEmployeeDepartmentMap(),
@@ -29,6 +37,7 @@ export default async function EmployeesPage() {
         monthlyFee: salaryProfiles.monthlyFee,
       })
       .from(salaryProfiles),
+    countPendingLeaveForReview(leaveScope).catch(() => ({ requests: 0, employees: 0 })),
   ]);
   const salaryProfileByEmployee: Record<string, SalaryProfileRates> =
     Object.fromEntries(
@@ -86,6 +95,10 @@ export default async function EmployeesPage() {
         </>
       }
     >
+      <LeaveRequestsCallout
+        requests={pendingLeave.requests}
+        employees={pendingLeave.employees}
+      />
       <EmployeeList
         employees={all}
         membershipsByEmployee={membershipsByEmployee}

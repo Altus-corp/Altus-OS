@@ -10,6 +10,8 @@ import {
   BarChart3,
   MonitorPlay,
   Smartphone,
+  CalendarHeart,
+  Eye,
 } from "lucide-react";
 import { DashboardHeader } from "@/components/layout/header";
 import { PageShell } from "@/components/layout/page-shell";
@@ -20,6 +22,7 @@ import { RemoteCheckInTrigger } from "@/components/attendance/remote-checkin-tri
 import { TeamDatePicker } from "@/components/attendance/team-date-picker";
 import { LiveStatusPanel } from "@/components/attendance/live-status-panel";
 import { UpcomingHolidaysPanel } from "@/components/attendance/upcoming-holidays-panel";
+import { LeaveRequestsCallout } from "@/components/attendance/leave/leave-requests-callout";
 import {
   AttTeamRoster,
   type RosterPunch,
@@ -30,8 +33,11 @@ import { requireUser } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { hasStartedDay } from "@/lib/queries/daily-checklist";
 import { punchPlanGateOn, goalsCascadeEnabled } from "@/lib/goals/flag";
-import { asWorkerType } from "@/lib/attendance/worker-type";
-import { weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
+import { asWorkerType, isHourlyShift } from "@/lib/attendance/worker-type";
+import { weeklyTargetMinutesFor, weekKeyOf } from "@/lib/attendance/hours-rule";
+import { employeeEffectiveConfig } from "@/lib/queries/attendance-status";
+import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
+import { ScheduleSummary } from "@/components/attendance/schedule-summary";
 import { PartTimeWeekCard } from "@/components/attendance/part-time-week-card";
 import {
   listMyAttendance,
@@ -41,6 +47,8 @@ import {
   type PunchDetail,
 } from "@/lib/queries/attendance";
 import { getOrgSettings } from "@/lib/queries/org-settings";
+import { listEmployeeOptions, getEmployeeRecord } from "@/lib/queries/employees";
+import { AttendanceViewingSelect } from "@/components/attendance/attendance-viewing-select";
 import { getSelfAttendanceSummary } from "@/lib/queries/attendance-summary";
 import { getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
 import { getWeekReportState } from "@/lib/attendance/week-report";
@@ -48,6 +56,11 @@ import { WeekLossDialog } from "@/components/attendance/week-loss-dialog";
 import { weekLossAckGateOn } from "@/lib/goals/flag";
 import { loadLiveStatus, type LiveStatus } from "@/lib/attendance/analytics/live-status";
 import { listUpcomingHolidays } from "@/lib/queries/upcoming-holidays";
+import {
+  countPendingLeaveForReview,
+  leaveReviewScopeFor,
+  listEmployeeLeaveForRange,
+} from "@/lib/queries/leave";
 import { withRetry } from "@/lib/db/with-timeout";
 import { formatTimeInTz, localDateString, formatDate } from "@/lib/format";
 
@@ -138,14 +151,53 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // The Team roster + attendance editing are SUPER-ADMIN only. Admins keep the
   // report buttons but no longer see the (editable) Team box.
   const isSA = isSuperAdmin(me.email);
+
+  // ── VIEWING SOMEONE ELSE'S RECORD (admins) ───────────────────────────────
+  // The same "Viewing <person>" switch the Goals boards carry, on the module's
+  // front door: an admin picks a colleague and this page re-renders as THAT
+  // person's attendance record — their KPI strip, their resolved schedule,
+  // their graded month, their punch log, their holiday calendar.
+  //
+  // It is READ-ONLY by construction. Nothing that acts on the signed-in person
+  // (the punch card, the WFH check-in, the Monday week-loss dialog, the leave
+  // review callout) is rendered in this mode, so there is no path here that
+  // could punch, excuse or edit on someone else's behalf — an admin who needs
+  // to correct a punch still does it from the super-admin Team box or the
+  // month calendar's own editor, on their own view.
+  //
+  // The subject read is the ONLY extra round-trip, and it only happens when
+  // `?emp=` is actually present: the ordinary self path (everyone, all day,
+  // this app's hottest page) is byte-for-byte the same load it was.
+  const canViewOthers = me.isAdmin || isSA;
+  const empParam = typeof sp.emp === "string" ? sp.emp.trim() : "";
+  const other =
+    canViewOthers && empParam && empParam !== me.id
+      ? await withRetry(() => getEmployeeRecord(empParam), { ...RETRY, label: "att-subject" }).catch(
+          () => null,
+        )
+      : null;
+  // An unknown / non-staff `?emp=` silently falls back to your own record
+  // rather than 404-ing: the param is a view switch, not a resource.
+  const subject = other ?? me;
+  const viewingOther = subject.id !== me.id;
+  // Punches are stamped in absolute time; a record is READ in the reader's
+  // clock, but the person's own zone is what their day was lived in — so the
+  // subject's log formats in the SUBJECT's zone.
+  const subjectTz = subject.timezone || tz;
+  const subjectFirstName = subject.name.split(" ")[0] ?? subject.name;
+
   // Project / remote staff clock in by starting a screen-share Work Session
   // (session grading) instead of a punch — surface it as their headline action.
   const isProjectRemote = asWorkerType(me.workerType) === "project_remote";
   // Part-timers are paid hourly against a WEEKLY target (27h by default), so
   // their hours are their pay — surface the week's progress while it can still
   // be acted on, instead of only as a smaller payslip at month end.
-  const isPartTime = asWorkerType(me.workerType) === "part_time";
-  const partTimeTargetMinutes = weeklyTargetMinutesFor(me.weeklyTargetMinutes);
+  // Both hourly shifts live by their hours, so both get the weekly-progress
+  // panel — an afternoon-shift employee needs it exactly as much as a part-timer.
+  // Keyed on the SUBJECT: this is a read-out of someone's hours, so an admin
+  // viewing a part-timer sees the part-timer's week, not their own.
+  const isPartTime = isHourlyShift(asWorkerType(subject.workerType));
+  const partTimeTargetMinutes = weeklyTargetMinutesFor(subject.weeklyTargetMinutes);
 
   // My last 14 calendar days.
   const since = localDateString(tz, new Date(Date.now() - 13 * 86_400_000));
@@ -155,35 +207,76 @@ export default async function AttendancePage({ searchParams }: PageProps) {
 
   const [curYear, curMonth] = today.split("-").map(Number) as [number, number];
 
-  const [myDays, team, settings, selfSummary, monthStatus, upcomingHolidays] = await Promise.all([
-    withRetry(() => listMyAttendance(me.id, since), { ...RETRY, label: "att-mydays" }),
-    isSA
+  // Every per-person read below is keyed on `subject` — which IS `me` unless an
+  // admin switched the "Viewing" picker to a colleague.
+  const [myDays, team, settings, selfSummary, monthStatus, upcomingHolidays, roster] =
+    await Promise.all([
+    withRetry(() => listMyAttendance(subject.id, since), { ...RETRY, label: "att-mydays" }),
+    isSA && !viewingOther
       ? withRetry(() => listTeamAttendanceForDate(teamDate), { ...RETRY, label: "att-team" })
       : Promise.resolve(null),
     withRetry(() => getOrgSettings(), { ...RETRY, label: "att-settings" }),
-    withRetry(() => getSelfAttendanceSummary(me.id), { ...RETRY, label: "att-self" }),
-    withRetry(() => getEmployeeMonthStatus(me.id, curYear, curMonth, today), { ...RETRY, label: "att-month" }),
+    withRetry(() => getSelfAttendanceSummary(subject.id), { ...RETRY, label: "att-self" }),
+    withRetry(() => getEmployeeMonthStatus(subject.id, curYear, curMonth, today), { ...RETRY, label: "att-month" }),
     // NEXT DAYS OFF — merged from the Admin Panel's holiday list AND the Monthly
     // Events Master, personalised to this employee, with no year horizon and no
     // Sundays. See lib/queries/upcoming-holidays.ts for why both calendars have
     // to be read.
     withRetry(
-      () => listUpcomingHolidays({ today, religion: me.religion, limit: 5 }),
+      () => listUpcomingHolidays({ today, religion: subject.religion, limit: 5 }),
       { ...RETRY, label: "att-holidays" },
     ),
+    // The "Viewing" picker's people. Admin-only, `unstable_cache`d on the
+    // employees tag (id + name only), and it rides ALONGSIDE the reads above
+    // rather than in front of them — the picker must never delay the clock.
+    // Fail-soft: no roster ⇒ no picker, never a page that will not load.
+    canViewOthers
+      ? listEmployeeOptions().catch(() => [])
+      : Promise.resolve<{ id: string; name: string }[]>([]),
   ]);
 
-  // Live "who's where right now" snapshot for admins — one extra scoped read.
-  const liveStatus: LiveStatus | null = me.isAdmin
-    ? await withRetry(
-        () =>
-          loadLiveStatus(today, tz, {
-            lateAfter: settings.attLateAfter,
-            earlyBefore: settings.attEarlyBefore,
-          }),
-        { ...RETRY, label: "att-live" },
-      )
-    : null;
+  // ── PENDING LEAVE (spec §3) + the live board ─────────────────────────────
+  // The Employees module's front door is where a manager finds out that someone
+  // has asked for time off. Admins see every request, a manager sees their own
+  // downline, and anyone who manages nobody reads zero and renders nothing.
+  //
+  // The two leave reads are inherently sequential (the count needs the scope),
+  // but they owe nothing to the live-status snapshot — so the pair runs BESIDE
+  // it rather than in front of it. This is the app's hottest page; a notice
+  // strip must not add a round-trip to the critical path of reaching the clock.
+  //
+  // FAIL-SOFT: a bad read means "no notice", never a page that will not load —
+  // the same rule every other gate on this page follows.
+  //
+  // Both are about the SIGNED-IN person's own queue and their own org view, so
+  // while an admin is reading a colleague's record neither is read at all —
+  // that mode is one person's file, not the org board.
+  const [pendingLeave, liveStatus] = await Promise.all([
+    (async () => {
+      if (viewingOther) return { requests: 0, employees: 0 };
+      const scope = await leaveReviewScopeFor(me).catch(() => ({
+        all: false,
+        ids: [] as string[],
+        canReview: false,
+      }));
+      if (!scope.canReview) return { requests: 0, employees: 0 };
+      return countPendingLeaveForReview(scope).catch(() => ({
+        requests: 0,
+        employees: 0,
+      }));
+    })(),
+    // Live "who's where right now" snapshot for admins — one extra scoped read.
+    me.isAdmin && !viewingOther
+      ? withRetry(
+          () =>
+            loadLiveStatus(today, tz, {
+              lateAfter: settings.attLateAfter,
+              earlyBefore: settings.attEarlyBefore,
+            }),
+          { ...RETRY, label: "att-live" },
+        )
+      : Promise.resolve<LiveStatus | null>(null),
+  ]);
 
   // ── THE MONDAY REPORT (Sir) ──────────────────────────────────────────
   // On the first punch of a NEW WEEK, last week's attendance-lost + money-lost
@@ -196,9 +289,10 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // also skipped entirely when the kill-switch is off, so flipping
   // WEEK_LOSS_ACK_GATE_OFF removes both halves at once and never leaves a
   // dialog up that the punch no longer requires.
-  const weekReport = weekLossAckGateOn()
-    ? await getWeekReportState(me.id, today).catch(() => null)
-    : null;
+  const weekReport =
+    weekLossAckGateOn() && !viewingOther
+      ? await getWeekReportState(me.id, today).catch(() => null)
+      : null;
 
   // Month calendar cells (client-safe) — colour-coded per graded day.
   const monthCells = monthStatus.days.map((d) => ({
@@ -246,6 +340,25 @@ export default async function AttendancePage({ searchParams }: PageProps) {
     new Date(Date.UTC(curYear, curMonth - 1, 1)),
   );
 
+  // APPROVED leave covering the roster's date, so a sanctioned day off is not
+  // shown as a bare "Absent" (spec §6). One scoped read over the people already
+  // on the board; fail-soft to "no leave known" rather than dropping the board.
+  const teamLeave: Map<string, "paid" | "unpaid"> = new Map();
+  if (team && team.length > 0) {
+    const approved = await listEmployeeLeaveForRange(
+      team.map((r) => r.employeeId),
+      teamDate,
+      teamDate,
+    ).catch(() => []);
+    for (const lv of approved) {
+      // Paid wins if (unusually) both cover the day — same precedence the
+      // grader applies in lib/queries/attendance-status.ts.
+      if (lv.kind === "paid" || !teamLeave.has(lv.employeeId)) {
+        teamLeave.set(lv.employeeId, lv.kind);
+      }
+    }
+  }
+
   // Serialize the team rows for the client roster (search lives client-side).
   const rosterRows: RosterRow[] | null = team
     ? team.map((r) => ({
@@ -255,6 +368,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
         in: toRosterPunch(r.in, tz),
         out: toRosterPunch(r.out, tz),
         note: [r.in?.note, r.out?.note].filter(Boolean).join(" · "),
+        leave: teamLeave.get(r.employeeId) ?? null,
       }))
     : null;
 
@@ -273,7 +387,60 @@ export default async function AttendancePage({ searchParams }: PageProps) {
     />
   );
   const wfhBox = <RemoteCheckInTrigger hasCheckedIn={!!todayRow?.in} hasCheckedOut={!!todayRow?.out} />;
-  const calendar = <MonthCalendar cells={monthCells} monthLabel={monthLabel} compact canEdit={isSA} employeeId={me.id} />;
+  // ── MY EFFECTIVE CONFIGURATION (spec §10) ────────────────────────────────
+  // Resolved from this employee's own row through the SAME resolver the grader
+  // and the salary engine use, so what is displayed cannot drift from what is
+  // graded. A part-timer sees 4.5h / 27h here; 54h is never shown to them.
+  const myConfig = employeeEffectiveConfig(subject, settings);
+
+  // Weekly reconciliation for the CURRENT calendar month. This is a read-only
+  // second view over the already-graded days — it never rewrites them (§5).
+  const monthRecon = reconcileMonth(
+    monthStatus.days.map((d) => ({
+      date: d.logDate,
+      weekKey: weekKeyOf(d.logDate),
+      code: d.code,
+      dayValue: d.dayValue,
+      workedMinutes: d.workedMinutes,
+      late: d.late,
+      leftEarly: d.leftEarly,
+    })),
+    {
+      month: monthKeyOf(today),
+      weeklyTargetMinutes: myConfig.weeklyTargetMinutes,
+      waiverThresholdMinutes: myConfig.waiverThresholdMinutes,
+      workingDaysPerWeek: myConfig.workingDaysPerWeek,
+    },
+  );
+  const thisWeekKey = weekKeyOf(today);
+  const thisWeek = monthRecon.weeks.find((w) => w.weekKey === thisWeekKey);
+
+  const scheduleBox = (
+    <ScheduleSummary
+      workerType={myConfig.workerType}
+      officialStart={myConfig.officialStart}
+      officialEnd={myConfig.officialEnd}
+      dailyTargetMinutes={myConfig.dailyTargetMinutes}
+      weeklyTargetMinutes={myConfig.weeklyTargetMinutes}
+      thisWeekMinutes={thisWeek?.actualMinutes ?? 0}
+      hourBalanceMinutes={monthRecon.monthlyHourBalanceMinutes}
+      heading={viewingOther ? `${subjectFirstName}'s schedule` : "My schedule"}
+    />
+  );
+
+  const calendar = (
+    <MonthCalendar
+      cells={monthCells}
+      monthLabel={monthLabel}
+      compact
+      // Read-only while viewing someone else — see the "VIEWING SOMEONE ELSE'S
+      // RECORD" note above. A super-admin still edits punches from their own
+      // view's Team box, where the day being corrected is the one on screen.
+      canEdit={isSA && !viewingOther}
+      employeeId={subject.id}
+      weekTargetMinutes={myConfig.weeklyTargetMinutes}
+    />
+  );
   const liveBox = liveStatus ? <LiveStatusPanel status={liveStatus} /> : null;
   const holidays = <UpcomingHolidaysPanel holidays={upcomingHolidays} />;
   const teamBox = rosterRows ? (
@@ -311,6 +478,11 @@ export default async function AttendancePage({ searchParams }: PageProps) {
         {/* ── Page header ── */}
         <header className="mb-4 wg-rise flex items-center justify-between gap-4 flex-wrap">
           <div className="min-w-0">
+            {viewingOther && (
+              <div className="mb-0.5 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-ink-subtle">
+                <Eye size={13} strokeWidth={2.6} aria-hidden /> Attendance record
+              </div>
+            )}
             <h1
               className="text-ink-strong"
               style={{
@@ -321,8 +493,42 @@ export default async function AttendancePage({ searchParams }: PageProps) {
                 lineHeight: 1.02,
               }}
             >
-              Good to see you, {firstName}
+              {viewingOther ? subject.name : `Good to see you, ${firstName}`}
             </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-2 flex-wrap">
+            {/* The "Viewing" switch — admins only, and the SAME control the
+                Goals level boards carry, so switching person feels identical in
+                both modules. It leads the control band: it decides WHOSE page
+                everything to its right belongs to. */}
+            {canViewOthers && roster.length > 1 && (
+              <AttendanceViewingSelect
+                people={roster}
+                value={subject.id}
+                viewedName={subject.name}
+                myEmployeeId={me.id}
+              />
+            )}
+            {viewingOther ? (
+              /* The deeper file for this person — trends, punctuality, the full
+                 month-by-month analysis. */
+              <a
+                href={`/attendance/insights/employee/${subject.id}`}
+                className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
+              >
+                <BarChart3 size={15} strokeWidth={2.4} /> Full dashboard
+              </a>
+            ) : (
+              /* Leave is an EVERYONE door, not an admin one — it is where a
+                 person applies for time off, so it sits outside the admin
+                 cluster below rather than inside it. */
+              <a
+                href="/attendance/leave"
+                className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
+              >
+                <CalendarHeart size={15} strokeWidth={2.4} /> Leave
+              </a>
+            )}
           </div>
           {(me.isAdmin || isSA) && (
             <div className="flex shrink-0 items-center gap-2 flex-wrap">
@@ -359,9 +565,14 @@ export default async function AttendancePage({ searchParams }: PageProps) {
           )}
         </header>
 
+        <LeaveRequestsCallout
+          requests={pendingLeave.requests}
+          employees={pendingLeave.employees}
+        />
+
         {/* ── Project / remote staff: starting a screen-share Work Session IS
              their check-in (session grading), so make it the headline action. ── */}
-        {isProjectRemote && (
+        {isProjectRemote && !viewingOther && (
           <a
             href="/attendance/work-session"
             className="wg-rise wg-btn group mb-5 flex items-center gap-4 rounded-[22px] px-6 py-5 text-white max-sm:flex-col max-sm:items-start max-sm:gap-3"
@@ -415,12 +626,31 @@ export default async function AttendancePage({ searchParams }: PageProps) {
 
         {/* ── How am I doing — full-width KPI bar across the top ── */}
         <div className="mb-5">
-          <AttendanceKpiStrip data={selfSummary} />
+          <AttendanceKpiStrip
+            data={selfSummary}
+            title={viewingOther ? `How ${subjectFirstName} is doing` : "How am I doing"}
+          />
         </div>
+
+        {/* What this employee is actually measured against. Hidden for
+            project/remote staff, who are graded on work sessions rather than a
+            daily/weekly hour schedule. */}
+        {myConfig.dayGraded ? <div className="mb-5">{scheduleBox}</div> : null}
 
         {/* ── Columns ── Super-admins get a Team-first layout (Team · Punch · Calendar);
              admins + employees get a compact, no-Team layout that fits one desktop screen. */}
-        {isSA ? (
+        {viewingOther ? (
+          /* Reading someone else's record: no clock, no WFH box, no org board —
+             just this person's file. The punch log (Recent Activity) takes the
+             space the punch card would have used, since "when did they actually
+             come in?" is the whole reason an admin opens this. */
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+            <div className="flex flex-col gap-5 lg:col-span-2">
+              <MyTimeline days={myDays} tz={subjectTz} today={today} name={subject.name} />
+            </div>
+            <div className="flex flex-col gap-5">{calendar}{holidays}</div>
+          </div>
+        ) : isSA ? (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
             <div className="flex flex-col gap-5">{teamBox}</div>
             <div className="flex flex-col gap-5">{wfhBox}{punchCard}</div>
@@ -516,7 +746,21 @@ function VerifyBadge({
   return null;
 }
 
-function MyTimeline({ days, tz, today }: { days: DayPunches[]; tz: string; today: string }) {
+/** The last 14 days of punches. Written for "my" log; `name` switches it to the
+ *  third person for the admin "viewing someone else's record" mode. */
+function MyTimeline({
+  days,
+  tz,
+  today,
+  name,
+}: {
+  days: DayPunches[];
+  tz: string;
+  today: string;
+  /** The person whose log this is, when it isn't the reader's own. */
+  name?: string;
+}) {
+  const firstName = name ? (name.split(" ")[0] ?? name) : null;
   return (
     <section
       className="wg-rise rounded-[22px] bg-surface-card p-5 max-md:p-4"
@@ -546,13 +790,17 @@ function MyTimeline({ days, tz, today }: { days: DayPunches[]; tz: string; today
           >
             Recent Activity
           </h2>
-          <p className="text-[13px] font-medium text-ink-subtle">Last 14 days</p>
+          <p className="text-[13px] font-medium text-ink-subtle">
+            {firstName ? `${firstName} · last 14 days` : "Last 14 days"}
+          </p>
         </div>
       </div>
 
       {days.length === 0 ? (
         <p className="py-8 text-center text-[15px] text-ink-subtle">
-          No punches yet — your log starts with today&apos;s first check-in.
+          {firstName
+            ? `No punches in the last 14 days — ${firstName} has not checked in.`
+            : "No punches yet — your log starts with today's first check-in."}
         </p>
       ) : (
         <ol className="space-y-1">

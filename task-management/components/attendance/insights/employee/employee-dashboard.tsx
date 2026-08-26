@@ -19,6 +19,7 @@ import type { EmployeeAttendanceAnalytics } from "@/lib/attendance/analytics/emp
 import { EmployeeAvatar } from "@/components/ui/employee-avatar";
 import { AttendanceKpiStrip } from "@/components/attendance/attendance-kpi-strip";
 import { SelfView } from "@/components/attendance/self-view";
+import { MONTHLY_HALF_DAY_GRACE } from "@/lib/attendance/hour-balance";
 import { TodayPanel } from "@/components/attendance/today-panel";
 import { MonthCalendar } from "@/components/attendance/month-calendar";
 import { LeaveBalanceCard } from "@/components/attendance/leave/leave-balance-card";
@@ -61,7 +62,11 @@ export function EmployeeAttendanceDashboard({
               fullDayHours={data.targetHoursPerDay}
             />
           )}
-          <MonthCalendar cells={data.calendar} monthLabel={data.monthLabel} />
+          <MonthCalendar
+            cells={data.calendar}
+            monthLabel={data.monthLabel}
+            weekTargetMinutes={data.weeklyTargetMinutes}
+          />
         </div>
 
         {/* Side column — score, punctuality, hours trend */}
@@ -74,7 +79,11 @@ export function EmployeeAttendanceDashboard({
 
       {/* Rolling scorecard (week / month / last-month, with ₹) */}
       <AttendanceKpiStrip data={data.periods} />
-      <SelfView data={data.periods} />
+      <SelfView
+        data={data.periods}
+        weeklyTargetMinutes={data.weeklyTargetMinutes}
+        monthlyHalfDayGrace={MONTHLY_HALF_DAY_GRACE}
+      />
 
       {/* Leave + comp-off context */}
       <div className="grid grid-cols-2 gap-6 max-lg:grid-cols-1">

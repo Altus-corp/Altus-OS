@@ -55,3 +55,25 @@ export const listEmployeeOptions = unstable_cache(
   ["list-employee-options-active"],
   { tags: [CACHE_TAGS.employees], revalidate: 600 },
 );
+
+/**
+ * ONE employee row by id, restricted to real staff accounts.
+ *
+ * The Attendance page's "viewing someone else" subject: every per-person number
+ * on that page (schedule, worker type, weekly target, religion-aware holidays)
+ * is resolved from the employee's OWN row, so an admin looking at a colleague
+ * has to load that row rather than reuse their own. Deactivated staff are NOT
+ * filtered out — the picker only offers active people, but a deep link to a
+ * leaver's record still has to open for the admin who is auditing it.
+ *
+ * Returns null when the id is unknown or is a candidate/system account.
+ */
+export async function getEmployeeRecord(id: string) {
+  if (!id) return null;
+  const rows = await db
+    .select()
+    .from(employees)
+    .where(and(eq(employees.id, id), isStaffAccount))
+    .limit(1);
+  return rows[0] ?? null;
+}

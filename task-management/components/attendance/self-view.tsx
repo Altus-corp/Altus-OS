@@ -32,7 +32,23 @@ const SEGMENTS: Segment[] = [
   { key: "lastMonth", label: "Last Month", sub: "final" },
 ];
 
-export function SelfView({ data }: { data: SelfAttendanceSummary }) {
+/** 3240 → "54", 1620 → "27". */
+function targetHoursLabel(min: number): string {
+  const h = Math.round((min / 60) * 10) / 10;
+  return String(h);
+}
+
+export function SelfView({
+  data,
+  weeklyTargetMinutes,
+  monthlyHalfDayGrace,
+}: {
+  data: SelfAttendanceSummary;
+  /** THIS employee's weekly requirement. Part-timers must never be shown 54h. */
+  weeklyTargetMinutes: number;
+  /** Half-days forgiven per calendar month before salary is touched. */
+  monthlyHalfDayGrace: number;
+}) {
   return (
     <section
       className="wg-rise rounded-[22px] bg-surface-card p-6 max-md:p-4"
@@ -81,8 +97,11 @@ export function SelfView({ data }: { data: SelfAttendanceSummary }) {
       {/* rules caption */}
       <p className="mt-4 text-[12px] leading-relaxed font-medium text-ink-subtle">
         <span className="font-bold text-ink-strong">Fair-play rules:</span> hit
-        <span className="tabular-nums font-bold text-ink-strong"> 54 h</span> in a Mon–Sat week and every late / early / half-day that week is waived (the week reads as full days). Otherwise every
-        <span className="tabular-nums font-bold text-ink-strong"> 3</span> combined late + early marks cost an extra
+        <span className="tabular-nums font-bold text-ink-strong">
+          {" "}{targetHoursLabel(weeklyTargetMinutes)} h
+        </span>{" "}
+        in a Mon–Sat week and every late / early / half-day that week is waived (the week reads as full days). Surplus hours carry to later weeks in the same month. After that, your first
+        <span className="tabular-nums font-bold text-ink-strong"> {monthlyHalfDayGrace}</span> half-days each month are warnings only; from the next one each costs
         <span className="tabular-nums font-bold text-ink-strong"> ½ day</span>. Salary reduced = deducted days × your per-day rate.
       </p>
     </section>

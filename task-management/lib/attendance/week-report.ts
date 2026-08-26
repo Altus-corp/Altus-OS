@@ -6,6 +6,7 @@ import { attendanceWeekAck, employees, salaryProfiles } from "@/db/schema";
 import { NOT_JOINED_CODE, getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
 import { asWorkerType, payBasisFor } from "@/lib/attendance/worker-type";
 import { weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
+import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
 import {
   computeWeekLoss,
   reportedWeekFor,
@@ -55,6 +56,15 @@ async function payFor(employeeId: string, daysInMonth: number): Promise<WeekLoss
       .select({
         workerType: employees.workerType,
         weeklyTargetMinutes: employees.weeklyTargetMinutes,
+        // Schedule slice — needed to price the week against THIS employee's own
+        // day length instead of a fixed 9h.
+        weeklyOff: employees.weeklyOff,
+        attOfficialStart: employees.attOfficialStart,
+        attOfficialEnd: employees.attOfficialEnd,
+        attLateAfter: employees.attLateAfter,
+        attEarlyBefore: employees.attEarlyBefore,
+        attFullDayMinutes: employees.attFullDayMinutes,
+        attHalfDayMinutes: employees.attHalfDayMinutes,
         annualCtc: salaryProfiles.annualCtc,
         monthlyPayAtTarget: salaryProfiles.monthlyPayAtTarget,
         weeklyTargetHours: salaryProfiles.weeklyTargetHours,
@@ -72,7 +82,12 @@ async function payFor(employeeId: string, daysInMonth: number): Promise<WeekLoss
     // not use.
     const basis = payBasisFor(asWorkerType(row.workerType));
 
-    if (basis === "fixed_fee") return { ...none, basis };
+    // One attendance day, in minutes, for THIS employee — 9h full-time, 4.5h
+    // part-time. Without it a part-timer's complete 27h week divides by 9h and
+    // reports a 3-day shortfall that gets priced as real money lost.
+    const dailyTargetMinutes = resolveEffectiveConfig(row).dailyTargetMinutes;
+
+    if (basis === "fixed_fee") return { ...none, basis, dailyTargetMinutes };
 
     if (basis === "hourly") {
       // Mirrors computeHourlySalary: the hourly rate is the monthly pay spread
@@ -86,13 +101,13 @@ async function payFor(employeeId: string, daysInMonth: number): Promise<WeekLoss
       );
       const targetHoursInMonth = (weeklyTargetMinutes / 60) * (daysInMonth / 7);
       const hourlyRate = targetHoursInMonth > 0 ? monthlyPay / targetHoursInMonth : 0;
-      return { basis, perDay: 0, hourlyRate, weeklyTargetMinutes };
+      return { basis, perDay: 0, hourlyRate, weeklyTargetMinutes, dailyTargetMinutes };
     }
 
     // monthly_ctc — the same per-day rate computeSalary uses.
     const annual = Number(row.annualCtc ?? 0);
     const perDay = daysInMonth > 0 ? annual / 12 / daysInMonth : 0;
-    return { basis, perDay, hourlyRate: 0, weeklyTargetMinutes: 0 };
+    return { basis, perDay, hourlyRate: 0, weeklyTargetMinutes: 0, dailyTargetMinutes };
   } catch {
     return none;
   }

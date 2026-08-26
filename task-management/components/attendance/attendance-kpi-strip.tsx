@@ -36,7 +36,16 @@ interface Kpi {
   warn?: boolean;
 }
 
-export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
+export function AttendanceKpiStrip({
+  data,
+  /** Card heading. Overridden when an admin is reading SOMEONE ELSE's record —
+   *  "How am I doing" is a first-person claim and cannot stand over another
+   *  person's numbers. */
+  title = "How am I doing",
+}: {
+  data: SelfAttendanceSummary;
+  title?: string;
+}) {
   const [period, setPeriod] = React.useState<keyof SelfAttendanceSummary>("thisWeek");
   const s: AttendanceSummary = data[period];
   const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
@@ -103,7 +112,7 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
           className="text-ink-strong"
           style={{ fontFamily: "var(--font-display), system-ui, sans-serif", fontWeight: 900, fontSize: 16, letterSpacing: "-0.02em" }}
         >
-          How am I doing
+          {title}
         </h2>
         <div className="inline-flex rounded-chip border border-hairline bg-surface-soft p-0.5">
           {PERIODS.map((p) => (

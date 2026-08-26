@@ -99,6 +99,31 @@ export async function hasCheckedInOn(employeeId: string, ymd: string): Promise<b
   return !!row;
 }
 
+/**
+ * Sibling of {@link hasCheckedInOn} for the check-OUT row: has this employee
+ * already clocked out on `ymd`?
+ *
+ * Used by the close-out gate in `punchAttendance` to answer "is there anything
+ * left to gate?". Someone who is already checked out has nothing to finish and
+ * must NOT be bounced to the planner again — the duplicate punch is refused
+ * downstream with a plain "You already checked out today.", which is the honest
+ * message for that state. Read-only; callers fail-open.
+ */
+export async function hasCheckedOutOn(employeeId: string, ymd: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: attendanceLogs.id })
+    .from(attendanceLogs)
+    .where(
+      and(
+        eq(attendanceLogs.employeeId, employeeId),
+        eq(attendanceLogs.logDate, ymd),
+        eq(attendanceLogs.kind, "out"),
+      ),
+    )
+    .limit(1);
+  return !!row;
+}
+
 export interface TeamAttendanceRow {
   employeeId: string;
   name: string;

@@ -29,7 +29,13 @@ export interface MonthCell {
   future: boolean;
 }
 
-const WEEK_TARGET_MIN = 54 * 60;
+/**
+ * Fallback ONLY. The real figure is the viewer's own weekly target, passed in
+ * as `weekTargetMinutes` — a part-timer's week is 27h and must never be shown
+ * or scored against 54h (spec §2/§10). This constant exists so the component
+ * still renders if a caller has not been updated yet.
+ */
+const DEFAULT_WEEK_TARGET_MIN = 54 * 60;
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /** Mon-first index (0..6) for a JS weekday (0=Sun..6=Sat). */
@@ -42,23 +48,36 @@ interface CellStyle {
   fg: string;
   label: string;
 }
+/**
+ * Codes that are a declared day OFF or an approved absence. A holiday is NOT
+ * evaluated for lateness or an early exit (spec §6) — the deviation chips below
+ * are suppressed for these, so a company holiday can never read as a violation.
+ */
+const NON_EVALUATED_CODES = new Set(["H", "W/O", "PL", "CO", "LWP"]);
+
 function codeStyle(c: MonthCell): CellStyle {
   if (c.future) return { bg: "transparent", fg: "var(--color-ink-subtle)", label: "Upcoming" };
   switch (c.code) {
     case "P":
+      // PRESENT — deliberately unchanged (spec §7 keeps the existing green).
       return { bg: "color-mix(in srgb, #15803d 12%, #fff)", fg: "#15803d", label: "Present" };
     case "HP":
       return { bg: "color-mix(in srgb, #0d9488 14%, #fff)", fg: "#0f766e", label: "Worked a holiday/off" };
     case "H/D":
     case "H-H/D":
-      return { bg: "color-mix(in srgb, #b45309 14%, #fff)", fg: "#b45309", label: "Half day" };
+      // HALF DAY — amber/orange, "partial attendance". Stronger mix than before
+      // so it is unmistakably distinct from both green and red at tile size.
+      return { bg: "color-mix(in srgb, #d97706 22%, #fff)", fg: "#92400e", label: "Half day" };
     case "A":
     case "LWP":
-      return { bg: "color-mix(in srgb, #b91c1c 12%, #fff)", fg: "#b91c1c", label: c.code === "A" ? "Absent" : "Leave (unpaid)" };
+      // ABSENT — red, "no qualifying attendance".
+      return { bg: "color-mix(in srgb, #dc2626 20%, #fff)", fg: "#991b1b", label: c.code === "A" ? "Absent" : "Leave (unpaid)" };
     case "W/O":
       return { bg: "var(--color-surface-soft)", fg: "var(--color-ink-subtle)", label: "Weekly off" };
     case "H":
-      return { bg: "color-mix(in srgb, #2563eb 12%, #fff)", fg: "#1d4ed8", label: "Holiday" };
+      // HOLIDAY — NEUTRAL GRAY, never red/orange (spec §7). A declared holiday
+      // is not a deviation, so it must not carry a warning colour.
+      return { bg: "color-mix(in srgb, #64748b 16%, #fff)", fg: "#475569", label: "Holiday" };
     case "PL":
     case "CO":
       return { bg: "color-mix(in srgb, #7c3aed 12%, #fff)", fg: "#6d28d9", label: c.code === "PL" ? "Paid leave" : "Comp-off" };
@@ -80,7 +99,8 @@ function fmtFullDate(iso: string): string {
   return formatDate(iso);
 }
 
-export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId }: { cells: MonthCell[]; monthLabel: string; compact?: boolean; canEdit?: boolean; employeeId?: string }) {
+export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId, weekTargetMinutes }: { cells: MonthCell[]; monthLabel: string; compact?: boolean; canEdit?: boolean; employeeId?: string; /** This employee's own weekly target in minutes. */ weekTargetMinutes?: number }) {
+  const weekTargetMin = weekTargetMinutes && weekTargetMinutes > 0 ? weekTargetMinutes : DEFAULT_WEEK_TARGET_MIN;
   if (cells.length === 0) {
     return null;
   }
@@ -120,8 +140,8 @@ export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId 
       <div className="flex flex-col gap-1">
         {weeks.map((week, wi) => {
           const worked = week.reduce((s, c) => s + (c && !c.future ? c.workedMinutes : 0), 0);
-          const pct = Math.min(100, Math.round((worked / WEEK_TARGET_MIN) * 100));
-          const hit = worked >= WEEK_TARGET_MIN;
+          const pct = Math.min(100, Math.round((worked / weekTargetMin) * 100));
+          const hit = worked >= weekTargetMin;
           return (
             <div key={wi} className="grid gap-1" style={{ gridTemplateColumns: `repeat(7,minmax(0,1fr)) ${wkCol}` }}>
               {week.map((c, ci) => {
@@ -146,11 +166,11 @@ export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId 
       {/* legend */}
       <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] font-semibold text-ink-muted">
         <LegendDot c="#15803d" label="Present" />
-        <LegendDot c="#b45309" label="Half" />
-        <LegendDot c="#b91c1c" label="Absent" />
-        <LegendDot c="#2563eb" label="Holiday" />
+        <LegendDot c="#d97706" label="Half day" />
+        <LegendDot c="#dc2626" label="Absent" />
+        <LegendDot c="#64748b" label="Holiday" />
         <LegendDot c="#7c3aed" label="Leave" />
-        <LegendDot c="#94a3b8" label="W-off" />
+        <LegendDot c="#cbd5e1" label="W-off" />
       </div>
     </section>
   );
@@ -180,6 +200,10 @@ function DayCell({
   const open = hover || pinned;
   const st = codeStyle(c);
   const total = c.workedMinutes > 0 ? fmtHrs(c.workedMinutes) : null;
+  // A holiday / weekly off / approved leave is never graded for punctuality.
+  const evaluated = !c.future && !NON_EVALUATED_CODES.has(c.code);
+  const showLate = evaluated && c.late;
+  const showEarly = evaluated && c.leftEarly;
 
   return (
     <div
@@ -202,13 +226,35 @@ function DayCell({
           opacity: c.future ? 0.5 : 1,
         }}
       >
-        <span className="text-[11px] font-bold tabular-nums" style={{ color: c.future ? "var(--color-ink-subtle)" : st.fg }}>{c.day}</span>
-        {(c.late || c.leftEarly) && !c.future && (
-          <span className="absolute right-0.5 top-0.5 flex gap-px">
-            {c.late && <span className="size-1 rounded-full" style={{ background: "#b45309" }} />}
-            {c.leftEarly && <span className="size-1 rounded-full" style={{ background: "#be123c" }} />}
+        {/* Late ABOVE the date, Left Early BELOW it (spec §8/§9). Both are
+            additions, never replacements: the date stays legible and the tile
+            keeps its attendance colour, so "Late" and "Present" can be read at
+            the same time. Suppressed entirely on holidays / offs / leave, which
+            are not evaluated for deviations. */}
+        <span className="flex flex-col items-center justify-center leading-none">
+          {showLate && (
+            <span
+              className={`${compact ? "text-[6.5px]" : "text-[8px]"} font-black uppercase tracking-tight leading-none`}
+              style={{ color: "#92400e" }}
+            >
+              Late
+            </span>
+          )}
+          <span
+            className="text-[11px] font-bold tabular-nums leading-none"
+            style={{ color: c.future ? "var(--color-ink-subtle)" : st.fg }}
+          >
+            {c.day}
           </span>
-        )}
+          {showEarly && (
+            <span
+              className={`${compact ? "text-[6.5px]" : "text-[8px]"} font-black uppercase tracking-tight leading-none`}
+              style={{ color: "#be123c" }}
+            >
+              Left Early
+            </span>
+          )}
+        </span>
       </button>
 
       {/* click-away catcher while pinned (below the popover) */}
