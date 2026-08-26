@@ -10,6 +10,8 @@ interface DeviceRow {
   id: string;
   employeeId: string;
   employeeName: string;
+  /** 'laptop' | 'phone'. Which of the person's two designated devices this is. */
+  kind: string;
   label: string | null;
   platform: string | null;
   status: string;
@@ -42,7 +44,7 @@ export function DevicesClient({ devices, maxPerEmployee }: { devices: DeviceRow[
   const filtered = devices.filter((d) => {
     if (filter !== "all" && d.status !== filter) return false;
     if (!q.trim()) return true;
-    const hay = `${d.employeeName} ${d.label ?? ""} ${d.platform ?? ""}`.toLowerCase();
+    const hay = `${d.employeeName} ${d.kind} ${d.label ?? ""} ${d.platform ?? ""}`.toLowerCase();
     return hay.includes(q.trim().toLowerCase());
   });
 
@@ -109,6 +111,13 @@ export function DevicesClient({ devices, maxPerEmployee }: { devices: DeviceRow[
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[14px] font-bold text-ink-strong">{d.employeeName}</div>
                 <div className="truncate text-[12.5px] text-ink-muted">
+                  {/* KIND LEADS. Whether this is the laptop or the phone is the
+                      first thing an approver needs — the cap is one of each, so
+                      it decides what approving this row would displace. */}
+                  <span className="font-bold text-ink-strong">
+                    {d.kind === "laptop" ? "Laptop" : "Phone"}
+                  </span>
+                  {" · "}
                   {d.label ?? "Unnamed device"}
                   {d.platform ? ` · ${d.platform}` : ""} · last used {fmt(d.lastUsedAt)}
                 </div>

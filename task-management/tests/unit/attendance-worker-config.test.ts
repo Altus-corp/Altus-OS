@@ -27,7 +27,7 @@ const FULL_TIME = {
 };
 
 const PART_TIME = {
-  workerType: "part_time",
+  workerType: "hybrid",
   attOfficialStart: "10:00:00",
   attOfficialEnd: "14:30:00",
   attLateAfter: null,
@@ -394,7 +394,7 @@ describe("other worker types are left alone", () => {
   it("afternoon_shift keeps its own configured full/half minutes", () => {
     const cfg = resolveEffectiveConfig(
       {
-        workerType: "afternoon_shift",
+        workerType: "second_half",
         attOfficialStart: "14:00",
         attOfficialEnd: "19:00",
         attFullDayMinutes: 300,

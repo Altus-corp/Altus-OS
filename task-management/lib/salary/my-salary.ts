@@ -102,17 +102,20 @@ async function liveMonth(
   month: string,
   hourly: boolean,
 ): Promise<MySalaryMonth | null> {
-  let rows;
+  // BOTH the assembly and the per-row computation sit inside the guard. The
+  // docstring above promises a throw here can never take the page down, and
+  // computeForRow throws on a malformed row just as readily as the query does.
+  let row: Awaited<ReturnType<typeof assembleMonthInputs>>[number] | undefined;
+  let b: ReturnType<typeof computeForRow>;
   try {
-    rows = await assembleMonthInputs(month);
+    const rows = await assembleMonthInputs(month);
+    row = rows.find((r) => r.employeeId === employeeId);
+    if (!row) return null;
+    b = computeForRow(row);
   } catch (err) {
     console.error("[my-salary] live compute failed for", month, err);
     return null;
   }
-  const row = rows.find((r) => r.employeeId === employeeId);
-  if (!row) return null;
-
-  const b = computeForRow(row);
   const overtimeAmount = b.overtimeAmount ?? 0;
 
   return {
@@ -162,7 +165,20 @@ export async function loadMySalaryMonths(
   const hourly = isHourlyShift(wt);
   const open = currentMonthKey(now);
 
-  const [runs, legacy] = await Promise.all([myRuns(employeeId), mySalaryBreakup(employeeId)]);
+  // The two stored tiers load independently. If one fails — a column the DB has
+  // not been migrated for yet, a stale pooled connection — it costs only its own
+  // months and the remaining tiers still render. The merge below already treats
+  // an empty tier as "nothing to overwrite", so [] is a complete answer here.
+  const [runs, legacy] = await Promise.all([
+    myRuns(employeeId).catch((err) => {
+      console.error("[my-salary] runs tier failed for", employeeId, err);
+      return [];
+    }),
+    mySalaryBreakup(employeeId).catch((err) => {
+      console.error("[my-salary] legacy tier failed for", employeeId, err);
+      return [];
+    }),
+  ]);
 
   const byMonth = new Map<string, MySalaryMonth>();
 

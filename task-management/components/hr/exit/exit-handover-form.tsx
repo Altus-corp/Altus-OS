@@ -3,18 +3,13 @@
 import * as React from "react";
 import { ArrowLeft, Loader2, Check } from "lucide-react";
 import { fireToast } from "@/lib/toast";
+import { useAutosave } from "@/components/hr/forms/use-autosave";
+import { SaveIndicator } from "@/components/hr/forms/save-indicator";
 import { saveExitRecord } from "@/app/(app)/hr/exit/exit-actions";
 import { CLEARANCE_ROWS, HANDOVER_INSTRUCTIONS, HANDOVER_NOTES_LABEL } from "@/lib/hr/exit/content";
 import { FloatingInput, FloatingTextarea, CheckRow, LabelValueGrid, EmployeeCombobox, AutoFillField } from "./exit-fields";
 import { validateExitSubmission } from "@/lib/hr/exit/validate";
-import {
-  AUTOSAVE_INTERVAL_MS,
-  SUBMIT_RETRY_DELAY_MS,
-  SUBMIT_RETRY_ATTEMPTS,
-  SUBMIT_BUSY_MESSAGE,
-  focusField,
-  type PersistOutcome,
-} from "./persist-outcome";
+import { focusField, type PersistOutcome } from "./persist-outcome";
 import type { ExitRosterEmployee } from "@/lib/hr/exit/schema";
 
 type Fields = Record<string, string>;
@@ -63,21 +58,15 @@ export function ExitHandoverForm({
   const [saving, setSaving] = React.useState(false);
   const [submitting, setSubmitting] = React.useState(false);
   const [submitted, setSubmitted] = React.useState(initialStatus === "submitted");
-  const [savedAt, setSavedAt] = React.useState<Date | null>(recordId ? new Date() : null);
-
   const idRef = React.useRef<string | null>(recordId);
-  const dirtyRef = React.useRef(false);
-  const savingRef = React.useRef(false);
   const stateRef = React.useRef({ fields, checked });
   stateRef.current = { fields, checked };
 
   const setF = React.useCallback((k: string, v: string) => {
     setFields((p) => ({ ...p, [k]: v }));
-    dirtyRef.current = true;
   }, []);
   const toggle = React.useCallback((id: string) => {
     setChecked((p) => ({ ...p, [id]: !p[id] }));
-    dirtyRef.current = true;
   }, []);
 
   /**
@@ -86,54 +75,53 @@ export function ExitHandoverForm({
    */
   const persist = React.useCallback(
     async (silent: boolean, status: "draft" | "submitted" = "draft"): Promise<PersistOutcome> => {
-      // Busy is NOT failure: the caller decides whether to wait or move on.
-      if (savingRef.current) return "busy";
-      savingRef.current = true;
-      try {
-        const s = stateRef.current;
-        const res = await saveExitRecord({
-          id: idRef.current ?? undefined,
-          employeeId,
-          kind: "handover",
-          data: { fields: s.fields, checked: s.checked },
-          // Previously omitted, so this defaulted to "draft" on EVERY save. The
-          // checklist is a registered form, so the effect was that it could
-          // never be submitted at all: it never left Drafts, never appeared in
-          // My Filled Forms, and never mailed its clearance PDF to HR.
-          status,
-        });
-        if (res.ok) {
-          idRef.current = res.id;
-          setSavedAt(new Date());
-          dirtyRef.current = false;
-          // A submit fires its own, more specific confirmation.
-          if (!silent && status !== "submitted") fireToast({ message: "Handover checklist saved." });
-          onSaved?.(res.id);
-          return "ok";
-        }
-        if (!silent) fireToast({ message: res.error, type: "error" });
-        return "failed";
-      } finally {
-        savingRef.current = false;
+      const s = stateRef.current;
+      const res = await saveExitRecord({
+        id: idRef.current ?? undefined,
+        employeeId,
+        kind: "handover",
+        data: { fields: s.fields, checked: s.checked },
+        // Previously omitted, so this defaulted to "draft" on EVERY save. The
+        // checklist is a registered form, so the effect was that it could
+        // never be submitted at all: it never left Drafts, never appeared in
+        // My Filled Forms, and never mailed its clearance PDF to HR.
+        status,
+      });
+      if (res.ok) {
+        idRef.current = res.id;
+
+        // A submit fires its own, more specific confirmation.
+        if (!silent && status !== "submitted") fireToast({ message: "Handover checklist saved." });
+        onSaved?.(res.id);
+        return "ok";
       }
+      if (!silent) fireToast({ message: res.error, type: "error" });
+      return "failed";
     },
     [employeeId, onSaved],
   );
 
-  React.useEffect(() => {
-    const iv = setInterval(() => {
-      if (dirtyRef.current) void persist(true);
-    }, AUTOSAVE_INTERVAL_MS);
-    return () => {
-      clearInterval(iv);
-      if (dirtyRef.current) void persist(true);
-    };
-  }, [persist]);
+  /**
+   * ONE autosave, shared with every other HR form. Replaces a bespoke 1400ms
+   * interval that polled a hand-maintained dirty flag, never retried a failed
+   * write and never told anyone it had failed.
+   */
+  const autosave = useAutosave({
+    data: { fields, checked },
+    save: async () => {
+      const outcome = await persist(true);
+      return outcome === "ok" ? { ok: true } : { ok: false, error: "Could not save." };
+    },
+  });
 
   async function onSaveClick() {
     setSaving(true);
     try {
-      await persist(false);
+      // Through the hook, not around it: flush() waits out an in-flight autosave
+      // and writes the LATEST state, so the button and the autosave are never two
+      // competing writers of the same row.
+      const ok = await autosave.flush();
+      if (ok) fireToast({ message: "Draft saved." });
     } finally {
       setSaving(false);
     }
@@ -155,16 +143,14 @@ export function ExitHandoverForm({
 
     setSubmitting(true);
     try {
-      let outcome = await persist(false, "submitted");
-      for (let i = 0; outcome === "busy" && i < SUBMIT_RETRY_ATTEMPTS; i++) {
-        await new Promise((r) => setTimeout(r, SUBMIT_RETRY_DELAY_MS));
-        outcome = await persist(false, "submitted");
-      }
+      // Land any pending autosave FIRST, then submit once. The old retry budget
+      // existed only to out-wait an autosave that could hold the lock; flush()
+      // now does that deterministically, so Submit can no longer no-op.
+      await autosave.flush();
+      const outcome = await persist(false, "submitted");
       if (outcome === "ok") {
         setSubmitted(true);
         fireToast({ message: "Handover checklist submitted." });
-      } else if (outcome === "busy") {
-        fireToast({ message: SUBMIT_BUSY_MESSAGE, type: "error" });
       }
       // "failed" already toasted the server's own reason inside persist.
     } finally {
@@ -314,11 +300,11 @@ export function ExitHandoverForm({
                 <Check size={13} strokeWidth={3} /> Submitted
               </span>
             ) : (
-              savedAt && (
-                <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-ink-subtle">
-                  <Check size={13} strokeWidth={3} /> Draft saved
-                </span>
-              )
+              <SaveIndicator
+                state={autosave.state}
+                savedAt={autosave.savedAt}
+                error={autosave.error}
+              />
             )}
             <button
               onClick={onSaveClick}

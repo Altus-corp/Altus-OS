@@ -2,8 +2,7 @@
 
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { requireAdmin } from "@/lib/auth/current";
-import { isSuperAdmin } from "@/lib/auth/super-admin";
+import { requireAttendanceAdmin } from "@/lib/auth/current";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { db } from "@/lib/db";
 import { orgSettings } from "@/db/schema";
@@ -14,9 +13,15 @@ type Result = { ok: true } | { ok: false; error: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IPV4_OR_CIDR = /^(\d{1,3}\.){3}\d{1,3}(\/\d{1,2})?$/;
 
-/** Approve a pending device so its owner can punch from it (admin only). */
+/**
+ * Approve a pending device so its owner can punch from it.
+ *
+ * ATTENDANCE ADMINS ONLY (not every admin). Approving a device is what makes it
+ * able to mark someone's attendance, so this is the hinge the whole anti-proxy
+ * guarantee turns on.
+ */
 export async function approveDevice(deviceRowId: string): Promise<Result> {
-  const me = await requireAdmin();
+  const me = await requireAttendanceAdmin();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return { ok: false, error: limited.error };
   if (!UUID.test(deviceRowId)) return { ok: false, error: "Invalid device." };
@@ -27,7 +32,7 @@ export async function approveDevice(deviceRowId: string): Promise<Result> {
 
 /** Revoke a device (lost / replaced / suspicious) — it can no longer punch. */
 export async function revokeDevice(deviceRowId: string): Promise<Result> {
-  const me = await requireAdmin();
+  const me = await requireAttendanceAdmin();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return { ok: false, error: limited.error };
   if (!UUID.test(deviceRowId)) return { ok: false, error: "Invalid device." };
@@ -42,10 +47,10 @@ export async function revokeDevice(deviceRowId: string): Promise<Result> {
  * (nobody locked out). Super-admin only: it governs attendance for everyone.
  */
 export async function setOfficeIpAllowlist(ips: string[]): Promise<Result> {
-  const me = await requireAdmin();
-  if (!isSuperAdmin(me.email)) {
-    return { ok: false, error: "Only a super-admin can set the office network." };
-  }
+  // Was super-admin; now the attendance administrators, per the rule that ONLY
+  // they may change attendance settings. Note this is a NARROWING as well as a
+  // widening: a super-admin who is not an attendance administrator loses it.
+  const me = await requireAttendanceAdmin();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return { ok: false, error: limited.error };
 

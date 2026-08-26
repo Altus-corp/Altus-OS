@@ -117,7 +117,7 @@ export function ScheduleFields({
               bulk={bulk}
               value={draft.lateAfter}
               onChange={(v) => onChange({ lateAfter: v })}
-              placeholder={wt === "afternoon_shift" ? "15:30" : "10:50"}
+              placeholder={wt === "second_half" ? "15:30" : "10:50"}
             />
           </Field>
           <Field label="Official End">

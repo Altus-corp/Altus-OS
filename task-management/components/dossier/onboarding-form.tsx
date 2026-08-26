@@ -13,6 +13,8 @@ import {
 } from "@/lib/dossier/onboarding-schema";
 import type { OnboardingView } from "@/lib/queries/onboarding";
 import { submitOnboarding } from "@/app/(app)/dossier/onboarding/actions";
+import { useAutosave } from "@/components/hr/forms/use-autosave";
+import { SaveIndicator } from "@/components/hr/forms/save-indicator";
 
 const RED = "var(--color-altus-red)";
 const RED_DEEP = "var(--color-altus-red-deep)";
@@ -75,6 +77,48 @@ export function OnboardingForm({ initial, backHref }: { initial: OnboardingView;
     });
   }
 
+  /**
+   * AUTOSAVE PAYLOAD — text answers, repeater rows and pasted links only.
+   *
+   * Picked FILES are deliberately excluded. They are `File` handles, they do not
+   * serialise into the change signature, and re-posting one on every debounce
+   * would re-upload the whole attachment to storage each time. Leaving them out
+   * is safe because `submitOnboarding` seeds its `files` map from the row that
+   * already exists (see "merge onto whatever already exists"), so a save that
+   * carries no attachment keeps every attachment previously stored. Files land
+   * on the next explicit Save Draft or Submit.
+   */
+  const draft = React.useMemo(
+    () => ({ values, repeaters, links }),
+    [values, repeaters, links],
+  );
+
+  const autosave = useAutosave({
+    data: draft,
+    // Never while an explicit Save Draft / Submit is mid-flight: that click is
+    // writing the same row, attachments included, and is strictly more complete.
+    enabled: busy === null,
+    save: async (d) => {
+      const fd = new FormData();
+      fd.set("employeeId", employeeId);
+      // ALWAYS "draft". The server refuses to demote an already-submitted form,
+      // so this is a no-op on status for a submitted record and simply updates
+      // the answers — an autosave must never submit on the user's behalf.
+      fd.set("status", "draft");
+      for (const [k, v] of Object.entries(d.values)) fd.set(k, v ?? "");
+      if (d.values.sameAsPermanent === "YES") {
+        for (const [p, c] of PERM_TO_CURR) fd.set(c, d.values[p] ?? "");
+      }
+      for (const f of repeaterFields) fd.set(f.key, JSON.stringify(d.repeaters[f.key] ?? []));
+      for (const key of ONB_FILE_KEYS) {
+        const link = d.links[key]?.trim();
+        if (link) fd.set(`${key}__link`, link);
+      }
+      const res = await submitOnboarding(fd);
+      return res.ok ? { ok: true } : { ok: false, error: res.error };
+    },
+  });
+
   async function save(status: "draft" | "submitted") {
     if (busy) return;
 
@@ -117,7 +161,10 @@ export function OnboardingForm({ initial, backHref }: { initial: OnboardingView;
         <Avatar name={initial.employee.name} avatarUrl={initial.employee.avatarUrl} size={48} />
         <div className="min-w-0 flex-1">
           <div className="text-ink-strong" style={{ fontFamily: "var(--font-display), system-ui", fontWeight: 900, fontSize: "clamp(18px,2vw,24px)", letterSpacing: "-0.02em" }}>Onboarding · {initial.employee.name}</div>
-          <div className="mt-0.5 text-[12.5px] font-semibold text-ink-muted">{initial.status === "submitted" ? "Submitted — update any answer below." : initial.status === "draft" ? "Draft saved — finish and submit." : "Every field is required. Type NA where it doesn't apply."}</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] font-semibold text-ink-muted">
+            <span>{initial.status === "submitted" ? "Submitted — update any answer below." : initial.status === "draft" ? "Draft saved — finish and submit." : "Every field is required. Type NA where it doesn't apply."}</span>
+            <SaveIndicator state={autosave.state} savedAt={autosave.savedAt} error={autosave.error} />
+          </div>
         </div>
       </div>
 

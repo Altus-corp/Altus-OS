@@ -199,7 +199,18 @@ export type AccountType = (typeof ACCOUNT_TYPES)[number];
 // Worker type — the employment archetype that drives BOTH attendance grading
 // and pay. Source of truth for `employees.worker_type`. `full_time` is the
 // back-compat default (every existing employee = full-time, no behaviour change).
-export const WORKER_TYPES = ["full_time", "afternoon_shift", "part_time", "project_remote"] as const;
+// Employee Type (0204). `second_half` and `hybrid` are renames of the former
+// `afternoon_shift` / `part_time` and carry their pay and grading rules
+// unchanged; `first_half` is the new morning mirror of `second_half`.
+// `project_remote` has no employees but is NOT offered in the picker and NOT
+// removed — the Work Sessions feature still grades by it.
+export const WORKER_TYPES = [
+  "full_time",
+  "first_half",
+  "second_half",
+  "hybrid",
+  "project_remote",
+] as const;
 export type WorkerType = (typeof WORKER_TYPES)[number];
 // Pay basis — how salary is computed for a worker type.
 export const PAY_BASES = ["monthly_ctc", "hourly", "fixed_fee"] as const;
@@ -330,6 +341,28 @@ export type CompOffStatus = (typeof COMP_OFF_STATUS)[number];
 export const PUNCH_SOURCES = ["self","admin"] as const;
 export type PunchSource = (typeof PUNCH_SOURCES)[number];
 export const PUNCH_REASONS = ["client_visit","wfh","forgot","correction"] as const;
+
+/**
+ * Remote work modes that REQUIRE an approved request (0205).
+ *
+ * A strict subset of `attendance_logs.work_mode`, which also carries 'office'
+ * and 'other'. Those two are not requestable: 'office' is the default and needs
+ * no permission, and 'other' predates this and would let any punch opt out of
+ * the gate simply by naming itself something else.
+ */
+export const REMOTE_WORK_MODES = ["wfh", "client_site", "field"] as const;
+export type RemoteWorkMode = (typeof REMOTE_WORK_MODES)[number];
+
+/** Human labels for the picker and the review queue. */
+export const REMOTE_WORK_MODE_LABELS: Record<RemoteWorkMode, string> = {
+  wfh: "WFH",
+  client_site: "Client Side",
+  field: "On Field",
+};
+
+/** WFH Requested → Pending → Approved / Rejected. */
+export const REMOTE_WORK_STATUSES = ["pending", "approved", "rejected"] as const;
+export type RemoteWorkStatus = (typeof REMOTE_WORK_STATUSES)[number];
 export type PunchReason = (typeof PUNCH_REASONS)[number];
 
 export const INCENTIVE_TYPES = [
@@ -1159,3 +1192,18 @@ export const hhAccessSectionLabel = (code: string) =>
 
 export const hhAccessModule = (code: string) => HH_ACCESS_MODULES.find((m) => m.code === code);
 export const hhAccessSections = (moduleCode: string) => hhAccessModule(moduleCode)?.sections ?? [];
+
+/**
+ * A registered attendance device is a LAPTOP or a PHONE (migration 0206).
+ *
+ * Each employee designates one of each and may punch from EITHER — the rule is
+ * "at most one approved device per kind", never "both are required", so a
+ * machine away for repair never blocks attendance.
+ */
+export const DEVICE_KINDS = ["laptop", "phone"] as const;
+export type DeviceKind = (typeof DEVICE_KINDS)[number];
+
+export const DEVICE_KIND_LABELS: Record<DeviceKind, string> = {
+  laptop: "Laptop",
+  phone: "Phone",
+};

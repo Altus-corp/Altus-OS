@@ -16,6 +16,18 @@ export interface DayContext {
   isHoliday?: boolean;
   leave?: "paid" | "unpaid" | null;
   compOffRedeemed?: boolean;
+  /**
+   * The out-punch was written by the compulsory-punch-out cron, not by the
+   * employee.
+   *
+   * WHY THE ENGINE HAS TO KNOW: the cron stamps its out at the CLOCK-IN time, so
+   * worked ≈ 0. Left to the ordinary three-tier rule that lands below the
+   * half-day floor and grades ABSENT — the exact opposite of the policy the cron
+   * is named after, and of the rule that a missing punch-out costs half a day
+   * rather than all of it. Passing the flag lets the day be floored at H/D
+   * without inventing a fake worked duration to get there.
+   */
+  autoClosed?: boolean;
 }
 
 export interface DayCodeResult {
@@ -73,11 +85,21 @@ export function computeDayCode(
       : { code: "W/O", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
-  // No check-in: weekly off => W/O (full credit), otherwise absent.
+  // No check-in.
   if (!inAt) {
-    return ctx.isWeeklyOff
-      ? { code: "W/O", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 }
-      : { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+    if (ctx.isWeeklyOff) {
+      return { code: "W/O", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+    }
+    // CHECKED OUT BUT NEVER CHECKED IN — the mirror of the missing-punch-out
+    // rule below, and it has to be stated separately because the absence of an
+    // in-punch is what this branch is for. An out-punch is evidence the person
+    // was here: something happened at the end of a day they were present for.
+    // Grading that ABSENT punishes a missing punch as though it were a missing
+    // day. Half a day, exactly like forgetting to punch out.
+    if (outAt) {
+      return { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+    }
+    return { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
   const worked = Math.max(0, (outAt ? toMin(outAt) : toMin(refNow)) - toMin(inAt));
@@ -89,6 +111,13 @@ export function computeDayCode(
   // Checked in but NEVER checked out (Sir #12): credit a HALF-DAY, not the old
   // "incomplete/0". The person came in; a missing punch-out shouldn't zero them.
   if (!outAt) {
+    return { code: "H/D", dayValue: 0.5, late, leftEarly: false, lateWaived: false, workedMinutes: worked };
+  }
+
+  // Same day, one step later: the cron has since written the out-punch itself.
+  // The rule must not change just because a system row now exists where a
+  // missing one used to be — see DayContext.autoClosed.
+  if (ctx.autoClosed) {
     return { code: "H/D", dayValue: 0.5, late, leftEarly: false, lateWaived: false, workedMinutes: worked };
   }
 

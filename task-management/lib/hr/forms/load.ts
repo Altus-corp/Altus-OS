@@ -1,7 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { employees } from "@/db/schema";
+import { candidateIntake, employees } from "@/db/schema";
 import { hrFormSubmissions } from "./schema";
 import { hrSectionLabel } from "./registry";
 import { canViewHrSubmission } from "./access";
@@ -19,8 +19,10 @@ import type { FormPdfInput } from "./pdf";
  */
 export type LoadedSubmission = FormPdfInput & {
   id: string;
-  employeeId: string;
+  /** NULL when the subject is a candidate — see `canViewHrSubmission`. */
+  employeeId: string | null;
   employeeEmail: string | null;
+  /** The subject's name, whichever kind of subject it is. */
   employeeName: string;
 };
 
@@ -60,9 +62,16 @@ export async function loadSubmissionRow(id: string): Promise<LoadedSubmission | 
       employeeId: hrFormSubmissions.employeeId,
       employeeName: employees.name,
       employeeEmail: employees.email,
+      candidateName: candidateIntake.fullName,
+      candidateEmail: candidateIntake.email,
     })
     .from(hrFormSubmissions)
-    .innerJoin(employees, eq(hrFormSubmissions.employeeId, employees.id))
+    // BOTH joins are LEFT and exactly one matches, because the subject CHECK from
+    // 0203 guarantees exactly one of the two ids is set. This used to be an INNER
+    // join on employees, which silently returned NOTHING for a candidate-subject
+    // row — the View page would 404 on a form that plainly exists in the list.
+    .leftJoin(employees, eq(hrFormSubmissions.employeeId, employees.id))
+    .leftJoin(candidateIntake, eq(hrFormSubmissions.candidateIntakeId, candidateIntake.id))
     .where(eq(hrFormSubmissions.id, id))
     .limit(1);
 
@@ -74,8 +83,10 @@ export async function loadSubmissionRow(id: string): Promise<LoadedSubmission | 
     formName: row.formName,
     sectionLabel: hrSectionLabel(row.section),
     employeeId: row.employeeId,
-    employeeName: row.employeeName,
-    employeeEmail: row.employeeEmail,
+    // Whichever subject the row carries. The fallback is a placeholder, not a
+    // guess: a submission whose subject row was deleted still has to render.
+    employeeName: row.employeeName ?? row.candidateName ?? "(unknown)",
+    employeeEmail: row.employeeEmail ?? row.candidateEmail ?? null,
     submittedOn: row.submittedAt ? formatDate(row.submittedAt) : formatDate(row.updatedAt),
     status: row.status,
     responses: row.responses ?? [],

@@ -291,7 +291,7 @@ describe("§16 — Full-Time vs Part-Time targets stay separate", () => {
 
   it("part-time resolves 4.5h/day and 27h/week", () => {
     const cfg = resolveEffectiveConfig({
-      workerType: "part_time",
+      workerType: "hybrid",
       attOfficialStart: "10:00",
       attOfficialEnd: "14:30",
     });

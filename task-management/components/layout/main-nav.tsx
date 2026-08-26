@@ -2,6 +2,7 @@
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
+  House,
   ListTodo,
   ClipboardList,
   CalendarDays,
@@ -10,6 +11,8 @@ import {
   Target,
   ListChecks,
   CalendarCheck,
+  Plane,
+  Activity,
   CalendarRange,
   CalendarClock,
   CreditCard,
@@ -256,13 +259,29 @@ const WORKSPACE_NAV: Record<WorkspaceId, WorkspaceNav> = {
       // one door, not two. The route it used to point at, /appraisal, still
       // resolves: it redirects to the new home so old bookmarks and the inbox
       // notifications keep working.
+      // Order (Sir, 2026-08): DCC · Leaves · Attendance · Live Status, then the
+      // rest. Leave and Live Status were both reachable only from inside the
+      // attendance page before — Leave as a link, Live Status as a rail panel —
+      // which put a whole-team snapshot on the screen an individual visits to
+      // clock in. Each now has its own door.
+      { href: "/dcc" as Route, label: "DCC", Icon: Gauge },
+      { href: "/attendance/leave" as Route, label: "Leaves", Icon: Plane },
+      { href: "/attendance/remote-work" as Route, label: "Remote Work", Icon: House },
       {
         href: "/attendance" as Route,
         label: "Attendance",
         Icon: CalendarCheck,
-        not: ["/attendance/dashboard", "/attendance/hr-record"],
+        // Sibling routes with their own nav entry must be excluded here, or the
+        // parent stays highlighted while you are standing on the child.
+        not: [
+          "/attendance/dashboard",
+          "/attendance/hr-record",
+          "/attendance/leave",
+          "/attendance/live-status",
+          "/attendance/remote-work",
+        ],
       },
-      { href: "/dcc" as Route, label: "DCC", Icon: Gauge },
+      { href: "/attendance/live-status" as Route, label: "Live Status", Icon: Activity, adminOnly: true },
       { href: "/incentive" as Route, label: "Incentive", Icon: Award },
       { href: "/my-salary" as Route, label: "My Salary", Icon: Wallet },
       { href: "/reimbursements" as Route, label: "Reimbursements", Icon: Receipt },

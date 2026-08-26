@@ -2,6 +2,7 @@ import type { Route } from "next";
 import type { LucideIcon } from "lucide-react";
 import {
   LayoutGrid,
+  MapPin,
   Activity as ActivityIcon,
   Bell,
   BellRing,
@@ -52,6 +53,13 @@ export const ADMIN_GROUPS: readonly AdminNavGroup[] = [
       { href: "/admin/designations" as Route, label: "Designations", Icon: IdCard },
       { href: "/admin/holidays" as Route, label: "Holidays", Icon: CalendarDays },
       { href: "/admin/salary-profiles" as Route, label: "Salary Profiles", Icon: BadgeIndianRupee },
+    ],
+  },
+  {
+    label: "Attendance",
+    Icon: MapPin,
+    items: [
+      { href: "/admin/client-locations" as Route, label: "Client Locations", Icon: MapPin },
     ],
   },
   {

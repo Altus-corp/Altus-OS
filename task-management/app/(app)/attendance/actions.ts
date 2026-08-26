@@ -13,6 +13,7 @@ import {
 } from "@/db/schema";
 import type { PunchReason } from "@/db/enums";
 import { requireUser, requireAdmin } from "@/lib/auth/current";
+import { resolveWebDevice } from "@/lib/attendance/web-device";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { afterResponse } from "@/lib/after";
@@ -58,6 +59,7 @@ import {
 import { getSupabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/supabase/admin";
 import { withTimeout } from "@/lib/db/with-timeout";
 import { CLOSEOUT_BLOCK_MESSAGE, CLOSEOUT_REDIRECT_TO } from "@/lib/attendance/closeout-gate";
+import { assertRemoteWorkApproved } from "@/lib/attendance/remote-work";
 
 type ActionResult<T = unknown> =
   | ({ ok: true } & T)
@@ -141,7 +143,21 @@ export async function punchAttendance(input: {
     label: "punch-org-settings",
   });
 
-  // ── The ONLY gate: office geofence ───────────────────────────────────
+  // ── DESIGNATED-DEVICE GATE (WEB punch) ───────────────────────────────
+  // The phone half of the allowlist has been enforced since the anti-proxy
+  // work; the web punch had NO device binding at all, so signing in on a
+  // colleague's laptop and punching for them was simply possible. The browser
+  // is now bound the same way — see lib/attendance/web-device.ts for how the
+  // first laptop is grandfathered in and why that window closes per person.
+  //
+  // EITHER DEVICE SATISFIES THE RULE: this gate only speaks for the browser in
+  // front of it. Someone whose laptop is away for repair punches from their
+  // registered phone through the app, which carries its own gate — neither
+  // device is a prerequisite for the other.
+  const webDevice = await resolveWebDevice(me.id);
+  if (!webDevice.ok) return { ok: false, error: webDevice.error };
+
+  // ── Office geofence ──────────────────────────────────────────────────
   // When office coordinates are configured the punch must carry a GPS fix
   // inside the radius (with an accuracy guard — an imprecise fix asks for
   // precise location). When no coordinates are set the punch is accepted from
@@ -881,6 +897,14 @@ export async function punchRemote(form: FormData): Promise<ActionResult<{ date: 
     }
   }
 
+  // Remote work needs an APPROVED request for this employee and date. Checked
+  // here so the person gets a sentence they can act on; migration 0205's trigger
+  // refuses the same insert regardless, for the writers that forget to ask.
+  // Deliberately before the upload — an unapproved punch must not leave an
+  // orphaned photo in storage.
+  const gate = await assertRemoteWorkApproved(me.id, today, workMode);
+  if (!gate.ok) return { ok: false, error: gate.error };
+
   const safe = photo.name.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80) || "photo.jpg";
   const path = `attendance/remote/${me.id}/${today}-${kind}-${crypto.randomUUID()}/${safe}`;
 
@@ -904,6 +928,9 @@ export async function punchRemote(form: FormData): Promise<ActionResult<{ date: 
     source: "self" as const,
     reason: (workMode === "wfh" ? "wfh" : "client_visit") as PunchReason,
     workMode,
+    // Which client site, taken from the APPROVED request rather than from the
+    // client — the browser does not get to choose where it was.
+    clientLocationId: gate.clientLocationId,
     evidencePath: path,
   };
   const dupError = kind === "in" ? "You already checked in today." : "You already checked out today.";

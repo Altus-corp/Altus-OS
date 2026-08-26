@@ -115,7 +115,13 @@ export async function getLeaveBalance(
 
   // The period never depends on probation-end, so it can always be named — even
   // for someone with no anchor, or no paid entitlement at all.
-  const cycle = leaveCycleFor(probationEnd ?? refTodayISO, refTodayISO);
+  //
+  // Pass the NULL through rather than substituting today. probation-end is now
+  // also the confirmation date that drives pro-rata, and "today" as a stand-in
+  // would read as "confirmed this month" — pro-rating almost the whole roster
+  // down to a fraction of their leave, since only 3 of 24 employees have the
+  // column set. Null means "confirmed long ago" and yields the full allowance.
+  const cycle = leaveCycleFor(probationEnd, refTodayISO);
   const cycleLabel = leaveCycleLabel(cycle);
   const unpaidUsed = await usedDays(
     employeeId,
@@ -164,7 +170,9 @@ export async function getLeaveBalance(
   // allowance: nothing crosses the Jun/Dec boundary.
   let carryForward = 0;
   const priorRef = previousCycleEnd(cycle.cycleStart);
-  if (priorRef >= probationEnd) {
+  // No probation-end recorded ⇒ nothing to be "before", so the prior period is
+  // always in scope. The old string comparison against a null read as false.
+  if (!probationEnd || priorRef >= probationEnd) {
     const prior = leaveCycleFor(probationEnd, priorRef);
     const priorWin = prior.beforeProbation
       ? null

@@ -47,5 +47,11 @@ export function leaveKindAllowedForRaw(
 
 /** The message shown when a non-eligible employee asks for paid leave. */
 export function paidLeaveRefusalFor(w: WorkerType): string {
-  return `Paid leave isn't available for ${w === "part_time" ? "part-time" : w === "afternoon_shift" ? "college / afternoon-shift" : "contract / project"} employees — only unpaid leave can be requested.`;
+  const kind =
+    w === "hybrid"
+      ? "hybrid"
+      : w === "second_half" || w === "first_half"
+        ? "half-day shift"
+        : "contract / project";
+  return `Paid leave isn't available for ${kind} employees — only unpaid leave can be requested.`;
 }

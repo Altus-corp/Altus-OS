@@ -26,7 +26,7 @@ const FULL_TIMER: CurrentSchedule = {
 
 const PART_TIMER: CurrentSchedule = {
   ...FULL_TIMER,
-  workerType: "part_time",
+  workerType: "hybrid",
   weeklyTargetMinutes: 1620,
 };
 
@@ -51,9 +51,9 @@ describe("mergeScheduleForBulk", () => {
 
   it("changing ONLY worker type keeps the times and the weekly off", () => {
     const out = mergeScheduleForBulk(ID, FULL_TIMER, undefined, {
-      workerType: "part_time",
+      workerType: "hybrid",
     });
-    expect(out.workerType).toBe("part_time");
+    expect(out.workerType).toBe("hybrid");
     expect(out.weeklyOff).toBe(FULL_TIMER.weeklyOff);
     expect(out.attOfficialStart).toBe("10:00");
     expect(out.attOfficialEnd).toBe("19:00");
@@ -115,7 +115,7 @@ describe("mergeScheduleForBulk", () => {
   it("releases type-specific fields when the worker type moves away", () => {
     const afternoon: CurrentSchedule = {
       ...FULL_TIMER,
-      workerType: "afternoon_shift",
+      workerType: "second_half",
       attFullDayMinutes: 300,
       attHalfDayMinutes: 150,
     };
@@ -162,9 +162,9 @@ describe("mergeScheduleForBulk", () => {
       attHalfDayMinutes: null,
       weeklyTargetMinutes: null,
     };
-    const out = mergeScheduleForBulk(ID, bare, undefined, { workerType: "part_time" });
+    const out = mergeScheduleForBulk(ID, bare, undefined, { workerType: "hybrid" });
     expect(out.attOfficialStart).toBeNull();
-    expect(out.workerType).toBe("part_time");
+    expect(out.workerType).toBe("hybrid");
     expect(out.monthlyPayAtTarget).toBeNull();
   });
 });

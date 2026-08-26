@@ -18,10 +18,14 @@ import {
   real,
   bigint,
   bigserial,
+  check,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import {
+  type DeviceKind,
+  type RemoteWorkMode,
+  type RemoteWorkStatus,
   TASK_STATUSES,
   EMPLOYEE_ROLES,
   TASK_PRIORITIES,
@@ -167,6 +171,10 @@ export const employees = pgTable("employees", {
   slackUserId: text("slack_user_id"),
   emailOptIn: boolean("email_opt_in").notNull().default(true),
   slackOptIn: boolean("slack_opt_in").notNull().default(true),
+  // The number you CALL (0204). Distinct from `whatsappPhone` on purpose: the
+  // two are frequently different people-facing numbers, and before this the
+  // Admin Panel had to show the WhatsApp number under both labels.
+  phone: text("phone"),
   whatsappPhone: text("whatsapp_phone"),
   whatsappOptedIn: boolean("whatsapp_opted_in").notNull().default(false),
   whatsappTemplateLocale: text("whatsapp_template_locale").notNull().default("en"),
@@ -1724,6 +1732,12 @@ export const attendanceLogs = pgTable(
     // provisioned (report-only by default, so old punches simply carry nulls).
     integrityVerdict: text("integrity_verdict"), // strong | device | basic | failed | unverified
     mockLocation: boolean("mock_location"), // the app reported a mocked GPS provider
+    /** Which saved client site a `client_site` punch was taken at (0205).
+     *  Denormalised onto the punch on purpose: the request can later be edited
+     *  and the location retired, but a punch has to keep saying where it was. */
+    clientLocationId: uuid("client_location_id").references((): AnyPgColumn => clientLocations.id, {
+      onDelete: "set null",
+    }),
     anomalyFlags: jsonb("anomaly_flags").$type<string[]>(), // ["mock_location","integrity_weak",…]
   },
   (t) => [
@@ -1736,6 +1750,104 @@ export const attendanceLogs = pgTable(
     index("attendance_logs_employee_date_idx").on(t.employeeId, t.logDate),
   ],
 );
+
+/**
+ * Client sites an employee can be marked present at (0205).
+ *
+ * STANDALONE, not hung off `clients` or `billing_clients`: this records where
+ * somebody physically WAS, it needs a pin and a radius that no existing client
+ * list carries, and it must not inherit a billing record's lifecycle.
+ *
+ * Only Manan, Rutvisha and Ruchita may write these — see
+ * lib/auth/attendance-permissions.ts. Everyone else picks from them.
+ */
+export const clientLocations = pgTable(
+  "client_locations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    address: text("address"),
+    /** Nullable so a site can be named before anyone drops the pin. */
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    /** Mirrors org_settings.attendance_radius_m — one idea, one shape. */
+    radiusM: integer("radius_m").notNull().default(200),
+    /** The pasted Maps link, kept verbatim for humans; lat/lng is what validates. */
+    mapsUrl: text("maps_url"),
+    isActive: boolean("is_active").notNull().default(true),
+    createdById: uuid("created_by_id").references(() => employees.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Case-insensitive and only among ACTIVE rows, so a retired client's name
+    // can be reused without deleting history.
+    uniqueIndex("client_locations_name_uq")
+      .on(sql`lower(${t.name})`)
+      .where(sql`${t.isActive}`),
+  ],
+);
+export type ClientLocation = typeof clientLocations.$inferSelect;
+export type NewClientLocation = typeof clientLocations.$inferInsert;
+
+/**
+ * Remote-work requests — the missing middle between "I'd like to work from
+ * home" and "this day counts" (0205).
+ *
+ * `work_mode` on a punch has existed since 0127, but nothing gated it: applying
+ * for WFH and being granted it were the same act. A punch in any non-office mode
+ * now requires an APPROVED row here for that employee and date, enforced by the
+ * `attendance_logs_require_approved_remote` trigger rather than by each caller
+ * remembering.
+ *
+ * Decided by Rutvisha or Manan only (lib/auth/attendance-permissions.ts).
+ */
+export const remoteWorkRequests = pgTable(
+  "remote_work_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    workDate: date("work_date").notNull(),
+    workMode: text("work_mode").$type<RemoteWorkMode>().notNull(),
+    clientLocationId: uuid("client_location_id").references(() => clientLocations.id, {
+      onDelete: "set null",
+    }),
+    reason: text("reason"),
+    status: text("status").$type<RemoteWorkStatus>().notNull().default("pending"),
+    requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
+    decidedById: uuid("decided_by_id").references(() => employees.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // These MIRROR migration 0205 exactly. Drizzle never created this table, so
+  // anything declared loosely here reads as drift to `drizzle-kit generate`.
+  (t) => [
+    uniqueIndex("remote_work_requests_emp_date_uq").on(t.employeeId, t.workDate),
+    index("remote_work_requests_status_idx").on(t.status, t.workDate.desc()),
+    index("remote_work_requests_pending_idx")
+      .on(t.workDate.desc())
+      .where(sql`${t.status} = 'pending'`),
+    check("remote_work_requests_mode_chk", sql`${t.workMode} in ('wfh', 'client_site', 'field')`),
+    check(
+      "remote_work_requests_status_chk",
+      sql`${t.status} in ('pending', 'approved', 'rejected')`,
+    ),
+    check(
+      "remote_work_requests_client_chk",
+      sql`${t.workMode} <> 'client_site' or ${t.clientLocationId} is not null`,
+    ),
+    check(
+      "remote_work_requests_decided_chk",
+      sql`${t.status} = 'pending' or (${t.decidedById} is not null and ${t.decidedAt} is not null)`,
+    ),
+  ],
+);
+export type RemoteWorkRequest = typeof remoteWorkRequests.$inferSelect;
+export type NewRemoteWorkRequest = typeof remoteWorkRequests.$inferInsert;
 
 /**
  * Mobile attendance devices (0063) — device-binding anti-proxy for the native
@@ -1756,6 +1868,13 @@ export const mobileDevices = pgTable(
     deviceId: text("device_id").notNull(),
     label: text("label"),
     platform: text("platform"),
+    /**
+     * 'laptop' | 'phone' (0206). An employee designates one of each and may
+     * punch from EITHER — a laptop away for repair must leave the phone working.
+     * Rows predating 0206 are phones: the table was populated exclusively by the
+     * mobile app's keystore id.
+     */
+    kind: text("kind").notNull().default("phone").$type<DeviceKind>(),
     // Device-allowlist lifecycle (Phase 1 anti-proxy, 2026-08). A device must be
     // 'approved' to punch. New registrations land 'pending' (admin approves, cap
     // 1-2); EXISTING rows were grandfathered to 'approved' by the migration
@@ -1771,6 +1890,14 @@ export const mobileDevices = pgTable(
   (t) => [
     uniqueIndex("mobile_devices_device_id_uq").on(t.deviceId),
     index("mobile_devices_employee_idx").on(t.employeeId),
+    index("mobile_devices_kind_idx").on(t.kind),
+    // 0206. At most one APPROVED device of each kind per person. Partial on
+    // status so revoked history and a pending replacement can coexist with the
+    // approved device they are meant to succeed.
+    uniqueIndex("mobile_devices_employee_kind_approved_uq")
+      .on(t.employeeId, t.kind)
+      .where(sql`${t.status} = 'approved'`),
+    check("mobile_devices_kind_chk", sql`${t.kind} in ('laptop', 'phone')`),
   ],
 );
 

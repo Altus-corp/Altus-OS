@@ -20,17 +20,17 @@ describe("schedule requirement display", () => {
   });
 
   it("shows the part-time requirement as 4.5h/day · 27h/week", () => {
-    expect(requirementFor("part_time")).toBe("4.5h/day · 27h/week");
-    expect(targetsFor("part_time")).toEqual({ daily: 270, weekly: 1620 });
+    expect(requirementFor("hybrid")).toBe("4.5h/day · 27h/week");
+    expect(targetsFor("hybrid")).toEqual({ daily: 270, weekly: 1620 });
   });
 
   /**
    * Afternoon/college shift shares the part-timer's schedule (Sir, 2026-08) —
-   * it used to inherit 9h/54h purely by not being `part_time`.
+   * it used to inherit 9h/54h purely by not being `hybrid`.
    */
   it("puts afternoon/college shift on the SAME 4.5h/27h as part-time", () => {
-    expect(requirementFor("afternoon_shift")).toBe("4.5h/day · 27h/week");
-    expect(targetsFor("afternoon_shift")).toEqual(targetsFor("part_time"));
+    expect(requirementFor("second_half")).toBe("4.5h/day · 27h/week");
+    expect(targetsFor("second_half")).toEqual(targetsFor("hybrid"));
   });
 
   it("leaves project/remote on the full-time day", () => {
@@ -65,14 +65,14 @@ describe("schedule requirement display", () => {
  */
 describe("BulkEditEmployeesSchema", () => {
   it("accepts a single-field patch and adds nothing to it", () => {
-    const parsed = BulkEditEmployeesSchema.parse({ workerType: "part_time" });
-    expect(parsed).toEqual({ workerType: "part_time" });
+    const parsed = BulkEditEmployeesSchema.parse({ workerType: "hybrid" });
+    expect(parsed).toEqual({ workerType: "hybrid" });
     expect(Object.keys(parsed)).toHaveLength(1);
   });
 
   it("keeps several touched fields and still omits the rest", () => {
     const parsed = BulkEditEmployeesSchema.parse({
-      workerType: "part_time",
+      workerType: "hybrid",
       weeklyOff: 6,
     });
     expect(Object.keys(parsed).sort()).toEqual(["weeklyOff", "workerType"]);

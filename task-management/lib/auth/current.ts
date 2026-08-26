@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { employees, type Employee } from "@/db/schema";
 import { readSession } from "@/lib/auth/session";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
+import { isAttendanceAdmin } from "@/lib/auth/attendance-permissions";
 
 /**
  * Resolves the signed-in employee row, or null if not signed in.
@@ -105,6 +106,21 @@ export function guardNotCandidate(e: Employee): Employee {
 export async function requireAdmin(): Promise<Employee> {
   const e = await requireUser();
   if (!e.isAdmin) throw new Error("Forbidden");
+  return e;
+}
+
+/**
+ * Like requireUser but throws unless the signed-in employee may administer
+ * DEVICES AND ATTENDANCE SETTINGS (the `ATTENDANCE_ADMIN_EMAILS` allow-list).
+ *
+ * Deliberately NOT "admin AND on the list" — being an admin grants nothing here.
+ * Whoever can register a device against a person can punch as that person, so
+ * this capability has to be narrower than admin for the anti-proxy allowlist to
+ * mean anything at all.
+ */
+export async function requireAttendanceAdmin(): Promise<Employee> {
+  const e = await requireUser();
+  if (!isAttendanceAdmin(e.email)) throw new Error("Forbidden");
   return e;
 }
 

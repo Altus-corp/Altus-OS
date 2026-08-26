@@ -69,7 +69,14 @@ async function run(request: Request): Promise<NextResponse> {
           employeeId,
           logDate: today,
           kind: "out",
-          loggedAt, // = clock-in time ⇒ worked ≈ 0 ⇒ graded Half-Day
+          // = clock-in time, so the pair reads as ZERO minutes worked. That
+          // does NOT grade half-day on its own — the ordinary three-tier rule
+          // puts zero below the half-day floor and returns Absent. What makes
+          // this a half-day is the grader recognising this exact row shape
+          // (admin + forgot + no recordedById) and setting DayContext.autoClosed;
+          // see isAutoPunchOut in lib/queries/attendance-status.ts. Change the
+          // stamp, the source or the reason here and that link silently breaks.
+          loggedAt,
           source: "admin",
           reason: "forgot",
           verifyMethod: "none",

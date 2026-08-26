@@ -30,8 +30,18 @@ import {
  */
 export async function recordHrFormSubmission(input: {
   formKey: string;
-  /** WHOSE form this is — the subject, not necessarily the person filling it. */
-  employeeId: string;
+  /**
+   * WHOSE form this is — the subject, not necessarily the person filling it.
+   *
+   * Supply EXACTLY the one that matches the form's registry `subject`:
+   * `employeeId` for an employee form, `candidateIntakeId` for a candidate-stage
+   * one. Passing the wrong one, both, or neither is rejected below rather than
+   * written, because the database CHECK would reject it anyway and a caller
+   * mid-save deserves a readable reason instead of a constraint name.
+   */
+  employeeId?: string;
+  /** The candidate_intake row, for forms filled before the person is an employee. */
+  candidateIntakeId?: string;
   /** WHO is filling it (the signed-in user). */
   submittedById: string;
   /** `draft` for Save Draft, `submitted` for Submit. */
@@ -72,6 +82,23 @@ export async function recordHrFormSubmission(input: {
     return { ok: false, error: "A submission must reference its source row." };
   }
 
+  // The registry decides which subject a form takes, so a caller cannot quietly
+  // file an employee form against a candidate (or the reverse) and land a row
+  // that no list surface will ever join to a name.
+  const isCandidate = def.subject === "candidate";
+  const subjectId = isCandidate ? input.candidateIntakeId : input.employeeId;
+  if (!subjectId) {
+    return {
+      ok: false,
+      error: isCandidate
+        ? `"${def.key}" is a candidate form — it needs a candidateIntakeId.`
+        : `"${def.key}" is an employee form — it needs an employeeId.`,
+    };
+  }
+  if (isCandidate ? input.employeeId : input.candidateIntakeId) {
+    return { ok: false, error: `"${def.key}" must carry exactly one subject.` };
+  }
+
   // Only a real submit stamps the time, and only once — see the `coalesce` in
   // the conflict branch, which keeps an existing stamp rather than moving it.
   const now = new Date();
@@ -84,7 +111,8 @@ export async function recordHrFormSubmission(input: {
         formKey: def.key,
         formName: def.name,
         section: def.section,
-        employeeId: input.employeeId,
+        employeeId: isCandidate ? null : subjectId,
+        candidateIntakeId: isCandidate ? subjectId : null,
         submittedById: input.submittedById,
         status: input.status,
         responses: input.responses,
@@ -93,14 +121,26 @@ export async function recordHrFormSubmission(input: {
         submittedAt,
       })
       .onConflictDoUpdate({
-        target: [
-          hrFormSubmissions.formKey,
-          hrFormSubmissions.employeeId,
-          hrFormSubmissions.sourceId,
-        ],
-        // `hr_form_submissions_source_uniq` is a PARTIAL index; Postgres only
-        // infers a partial index as the arbiter when the predicate is restated.
-        targetWhere: sql`${hrFormSubmissions.sourceId} is not null`,
+        // Two partial unique indexes exist, one per subject, and Postgres infers
+        // an arbiter from the target columns PLUS the restated predicate. Naming
+        // the employee index for a candidate row would not merely pick the wrong
+        // arbiter — it would match no index at all and the statement would raise
+        // instead of upserting, which for an autosave means a duplicate row per
+        // tick the moment the error is swallowed.
+        target: isCandidate
+          ? [
+              hrFormSubmissions.formKey,
+              hrFormSubmissions.candidateIntakeId,
+              hrFormSubmissions.sourceId,
+            ]
+          : [
+              hrFormSubmissions.formKey,
+              hrFormSubmissions.employeeId,
+              hrFormSubmissions.sourceId,
+            ],
+        targetWhere: isCandidate
+          ? sql`${hrFormSubmissions.candidateIntakeId} is not null and ${hrFormSubmissions.sourceId} is not null`
+          : sql`${hrFormSubmissions.sourceId} is not null`,
         set: {
           formName: def.name,
           section: def.section,

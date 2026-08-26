@@ -16,7 +16,12 @@ import {
   DepartmentMultiSelect,
   type DepartmentOption,
 } from "@/components/admin/department-multi-select";
-import { asWorkerType, isHourlyShift, type WorkerType } from "@/lib/attendance/worker-type";
+import {
+  asWorkerType,
+  isHalfDayShift,
+  isHourlyShift,
+  type WorkerType,
+} from "@/lib/attendance/worker-type";
 import { Alert, Card, Field, NO_CHANGE, Note, NumberInput, inputClass } from "./primitives";
 import { ScheduleFields, type ScheduleDraft } from "./schedule-fields";
 
@@ -62,7 +67,9 @@ export interface EditableEmployee {
   role: Role;
   departments: EmployeeDepartmentMembership[];
   isAdmin: boolean;
+  phone: string | null;
   whatsappPhone: string | null;
+  /** WhatsApp consent — gates whether we may message them at all. */
   whatsappOptedIn: boolean;
   managerId?: string | null;
   dailyTaskQuota?: number;
@@ -226,11 +233,15 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
   /** Seed sensible defaults when switching worker type and the field is blank. */
   function onWorkerType(next: WorkerType | null) {
     setSched((s) => ({ ...s, workerType: next }));
-    if (next === "afternoon_shift") {
+    if (next === "second_half") {
       setSched((s) => ({ ...s, lateAfter: s.lateAfter || "15:30" }));
-      // Same 27h week as part-time — the shift starts later, it is not longer.
+      // Same 27h week as the other short shifts — it starts later, it is not longer.
       setWeeklyHours((v) => v || "27");
-    } else if (next === "part_time") {
+    } else if (next === "first_half") {
+      // The morning mirror: same short week, but it starts with the day, so the
+      // late cutoff seeds from the full-timer's rather than the afternoon's.
+      setWeeklyHours((v) => v || "27");
+    } else if (next === "hybrid") {
       setWeeklyHours((v) => v || "27");
       setPayAtTarget((v) => v || "3500");
     }
@@ -360,14 +371,14 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
           attOfficialEnd: sched.offEnd || null,
           attEarlyBefore: sched.earlyBefore || null,
           workerType: wt,
-          attFullDayMinutes: wt === "afternoon_shift" ? hoursToMinutes(fullDayHours) : null,
-          attHalfDayMinutes: wt === "afternoon_shift" ? hoursToMinutes(halfDayHours) : null,
-          // Both hourly shifts carry an admin-set weekly target. `monthly_pay_at_
-          // target` stays part-time-only: an afternoon-shift employee is on a CTC,
-          // so writing a second monthly figure for them would be a second source
-          // of truth for the same salary.
+          attFullDayMinutes: isHalfDayShift(wt) ? hoursToMinutes(fullDayHours) : null,
+          attHalfDayMinutes: isHalfDayShift(wt) ? hoursToMinutes(halfDayHours) : null,
+          // Every hourly shift carries an admin-set weekly target.
+          // `monthly_pay_at_target` stays hybrid-only: a half-day-shift employee is
+          // on a CTC, so writing a second monthly figure for them would be a second
+          // source of truth for the same salary.
           weeklyTargetMinutes: isHourlyShift(wt) ? hoursToMinutes(weeklyHours) : null,
-          monthlyPayAtTarget: wt === "part_time" ? toMoney(payAtTarget) : null,
+          monthlyPayAtTarget: wt === "hybrid" ? toMoney(payAtTarget) : null,
           weeklyTargetHours: isHourlyShift(wt) ? toMoney(weeklyHours) : null,
           monthlyFee: wt === "project_remote" ? toMoney(monthlyFee) : null,
         });
@@ -848,11 +859,11 @@ function SingleModeExtras(p: {
   monthlyFee: string;
   setMonthlyFee: (v: string) => void;
 }) {
-  if (p.workerType === "afternoon_shift") {
+  if (isHalfDayShift(p.workerType)) {
     return (
       <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
-        {/* Same weekly target as part-time — this shift starts later, it is not
-            longer. Editable here because it is what Attendance grades against
+        {/* Same weekly target across the short shifts — a half-day slot is not a
+            longer one. Editable here because it is what Attendance grades against
             and what overtime is measured from. */}
         <Field label="Weekly target hours">
           <NumberInput value={p.weeklyHours} onChange={p.setWeeklyHours} placeholder="27" step="0.5" />
@@ -866,7 +877,7 @@ function SingleModeExtras(p: {
       </div>
     );
   }
-  if (p.workerType === "part_time") {
+  if (p.workerType === "hybrid") {
     return (
       <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
         <Field label="Weekly target hours">

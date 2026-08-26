@@ -1,7 +1,9 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { salaryProfiles } from "@/db/schema";
+import { employees, remoteWorkRequests, salaryProfiles } from "@/db/schema";
+import { WEEK_TARGET_MINUTES, weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
+import { asWorkerType, isHourlyShift } from "@/lib/attendance/worker-type";
 import {
   getEmployeeMonthStatus,
   NOT_JOINED_CODE,
@@ -30,13 +32,48 @@ import { mondayOf, currentWeekStart, istYmd } from "@/lib/weekly-goals/week";
  *  (weekly-off, holiday, paid/unpaid leave, comp-off). */
 const OFF_CODES = new Set(["W/O", "H", "PL", "CO", "LWP"]);
 
+/**
+ * One period on the KPI bar: the graded summary plus the hours picture.
+ *
+ * `AttendanceSummary` is left alone — the salary engine and the report emails
+ * read it too, and none of them want these fields. The KPI bar's extras are
+ * layered on here instead.
+ */
+export interface SelfPeriod extends AttendanceSummary {
+  /** Target for the WHOLE period: every non-off day in it x the daily target. */
+  requiredHours: number;
+  /**
+   * Target for the days that have already ELAPSED. The difference between this
+   * and `requiredHours` is what separates "still to do" from "behind".
+   */
+  requiredElapsedHours: number;
+  /** Simply requiredHours - workedHours. What is left of the period's target. */
+  hoursToGo: number;
+  /**
+   * The shortfall ALREADY accrued: hours owed against days that have been and
+   * gone. Zero while you are on or ahead of schedule, which is why it is a
+   * different number from `hoursToGo` and not a restatement of it.
+   */
+  hoursToRecover: number;
+  /** Approved days away from the office, by mode (migration 0205). */
+  wfhDays: number;
+  fieldDays: number;
+  clientSiteDays: number;
+}
+
+/** The four selectable periods. A named union rather than `keyof` the summary,
+ *  which also carries non-period fields and so cannot be indexed with safely. */
+export type SelfPeriodKey = "thisWeek" | "thisMonth" | "lastMonth" | "last3Months";
+
 export interface SelfAttendanceSummary {
-  thisWeek: AttendanceSummary;
-  thisMonth: AttendanceSummary;
-  lastMonth: AttendanceSummary;
+  thisWeek: SelfPeriod;
+  thisMonth: SelfPeriod;
+  lastMonth: SelfPeriod;
   /** Rolling trend: this month-to-date + the two prior full months, evaluated
    *  as ONE span so the weekly-54h waiver stays intact across month borders. */
-  last3Months: AttendanceSummary;
+  last3Months: SelfPeriod;
+  /** The employee's daily hours target, for rendering "x h / y h" honestly. */
+  dailyTargetHours: number;
 }
 
 /** (year, month 1-12) shifted back `n` calendar months, wrap-safe. */
@@ -83,6 +120,69 @@ function perDayRateFor(days: DayRow[], monthlyGross: number): number {
   return monthlyGross / workingDays;
 }
 
+/** A day the employee is EXPECTED to work: not a weekly off, not a holiday,
+ *  not leave, not before joining. This is the denominator that makes "Effective
+ *  Days Worked" and the hours target exclude holidays and weekly offs. */
+function isRequiredDay(row: DayRow): boolean {
+  return !row.isWeeklyOff && !OFF_CODES.has(row.code) && row.code !== NOT_JOINED_CODE;
+}
+
+/** Approved remote-work days in [from,to], counted per mode. */
+type RemoteDay = { workDate: string; workMode: string };
+function remoteCounts(rows: RemoteDay[], from: string, to: string) {
+  let wfhDays = 0;
+  let fieldDays = 0;
+  let clientSiteDays = 0;
+  for (const r of rows) {
+    if (r.workDate < from || r.workDate > to) continue;
+    if (r.workMode === "wfh") wfhDays += 1;
+    else if (r.workMode === "field") fieldDays += 1;
+    else if (r.workMode === "client_site") clientSiteDays += 1;
+  }
+  return { wfhDays, fieldDays, clientSiteDays };
+}
+
+/**
+ * Layer the hours picture and the remote-day counts onto a graded summary.
+ *
+ * `periodRows` is the WHOLE period (future days included) and drives the target;
+ * only elapsed days drive the shortfall. Counting the target from elapsed days
+ * alone would make a Monday morning read "0h / 9h" on a six-day week and call it
+ * complete by Tuesday.
+ */
+function enrich(
+  base: AttendanceSummary,
+  periodRows: DayRow[],
+  todayIso: string,
+  dailyTargetHours: number,
+  remote: { wfhDays: number; fieldDays: number; clientSiteDays: number },
+): SelfPeriod {
+  const requiredDays = periodRows.filter(isRequiredDay);
+  const requiredHours = round1(requiredDays.length * dailyTargetHours);
+  const requiredElapsedHours = round1(
+    requiredDays.filter((d) => d.logDate <= todayIso).length * dailyTargetHours,
+  );
+  return {
+    ...base,
+    requiredHours,
+    requiredElapsedHours,
+    hoursToGo: round1(Math.max(0, requiredHours - base.workedHours)),
+    hoursToRecover: round1(Math.max(0, requiredElapsedHours - base.workedHours)),
+    ...remote,
+  };
+}
+
+function round1(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/** `ymd` + n days, UTC so it never drifts across a DST boundary. */
+function addDays(ymd: string, n: number): string {
+  const [y, m, d] = ymd.split("-").map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d + n));
+  return t.toISOString().slice(0, 10);
+}
+
 /** Last day (YYYY-MM-DD) of a given year/month (month 1-12). */
 function lastDayOfMonth(year: number, month: number): string {
   const day = new Date(Date.UTC(year, month, 0)).getUTCDate();
@@ -100,14 +200,44 @@ export async function getSelfAttendanceSummary(
   // The month before last — the third slice of the "Last 3 Months" trend.
   const m2 = monthBack(curYear, curMonth, 2);
 
+  // The widest span any period covers — one read for the remote-work days.
+  const spanFrom = `${m2.year}-${String(m2.month).padStart(2, "0")}-01`;
+  const spanTo = lastDayOfMonth(curYear, curMonth);
+
   // Salary profile → monthly gross for the rupee reduction. Absent profile ⇒ 0.
-  const [profile, thisMonthStatus, lastMonthStatus, m2Status] = await Promise.all([
+  const [profile, emp, remoteRows, thisMonthStatus, lastMonthStatus, m2Status] = await Promise.all([
     db
       .select({ annualCtc: salaryProfiles.annualCtc })
       .from(salaryProfiles)
       .where(eq(salaryProfiles.employeeId, employeeId))
       .limit(1)
       .then((r) => r[0] ?? null),
+    db
+      .select({
+        workerType: employees.workerType,
+        weeklyTargetMinutes: employees.weeklyTargetMinutes,
+      })
+      .from(employees)
+      .where(eq(employees.id, employeeId))
+      .limit(1)
+      .then((r) => r[0] ?? null),
+    // Approved days away from the office. PENDING and REJECTED are excluded on
+    // purpose: an unapproved request is a wish, and counting it would let anyone
+    // inflate their own WFH tally just by asking.
+    db
+      .select({
+        workDate: remoteWorkRequests.workDate,
+        workMode: remoteWorkRequests.workMode,
+      })
+      .from(remoteWorkRequests)
+      .where(
+        and(
+          eq(remoteWorkRequests.employeeId, employeeId),
+          eq(remoteWorkRequests.status, "approved"),
+          gte(remoteWorkRequests.workDate, spanFrom),
+          lte(remoteWorkRequests.workDate, spanTo),
+        ),
+      ),
     getEmployeeMonthStatus(employeeId, curYear, curMonth, todayIso),
     // The whole prior month is elapsed — grade it against its last day.
     getEmployeeMonthStatus(
@@ -122,42 +252,78 @@ export async function getSelfAttendanceSummary(
   const annualCtc = profile ? Number(profile.annualCtc) : 0;
   const monthlyGross = annualCtc > 0 ? annualCtc / 12 : 0;
 
+  // DAILY TARGET = weekly target / 6. The firm works a six-day week, so a
+  // full-timer's 54h lands on 9h/day and an hourly worker's 30h week lands on
+  // 5h/day — which is what makes "17.5h / 30h" read correctly for both without
+  // a second rule. `weeklyTargetMinutesFor` defaults to the PART-TIME 27h, so it
+  // is only consulted for the hourly archetypes; a full-timer falls back to the
+  // 54h week rather than being handed a part-timer's target.
+  const workerType = asWorkerType(emp?.workerType);
+  const weeklyTargetMinutes = isHourlyShift(workerType)
+    ? weeklyTargetMinutesFor(emp?.weeklyTargetMinutes)
+    : (emp?.weeklyTargetMinutes ?? 0) > 0
+      ? (emp?.weeklyTargetMinutes as number)
+      : WEEK_TARGET_MINUTES;
+  const dailyTargetHours = round1(weeklyTargetMinutes / 60 / 6);
+
+  const remote = (remoteRows ?? []) as RemoteDay[];
+
   const thisMonthRate = perDayRateFor(thisMonthStatus.days, monthlyGross);
   const lastMonthRate = perDayRateFor(lastMonthStatus.days, monthlyGross);
 
+  const monthFrom = `${curYear}-${String(curMonth).padStart(2, "0")}-01`;
+  const monthTo = lastDayOfMonth(curYear, curMonth);
+  const lastFrom = `${lastYear}-${String(lastMonthNum).padStart(2, "0")}-01`;
+  const lastTo = lastDayOfMonth(lastYear, lastMonthNum);
+
   // ── This month ──
-  const thisMonth = summarize(
-    thisMonthStatus.days.map((d) => toSummaryDay(d, todayIso)),
-    thisMonthRate,
+  const thisMonth = enrich(
+    summarize(thisMonthStatus.days.map((d) => toSummaryDay(d, todayIso)), thisMonthRate),
+    thisMonthStatus.days,
+    todayIso,
+    dailyTargetHours,
+    remoteCounts(remote, monthFrom, monthTo),
   );
 
   // ── Last month ──
-  const lastMonth = summarize(
-    lastMonthStatus.days.map((d) => toSummaryDay(d, todayIso)),
-    lastMonthRate,
+  const lastMonth = enrich(
+    summarize(lastMonthStatus.days.map((d) => toSummaryDay(d, todayIso)), lastMonthRate),
+    lastMonthStatus.days,
+    todayIso,
+    dailyTargetHours,
+    remoteCounts(remote, lastFrom, lastTo),
   );
 
   // ── This week (Mon → today) — may straddle last & this month, so draw the
   //    week's days from BOTH loaded statuses. Reduction uses this month's rate. ──
   const weekStart = currentWeekStart();
-  const weekRows = [...lastMonthStatus.days, ...thisMonthStatus.days].filter(
-    (d) => d.logDate >= weekStart && d.logDate <= todayIso,
+  // The WHOLE week (Mon–Sun) sets the target; only elapsed days are graded. A
+  // week's target must not shrink as the week goes on, or Monday reads "0h / 9h".
+  const weekEnd = addDays(weekStart, 6);
+  const allWeekRows = [...lastMonthStatus.days, ...thisMonthStatus.days].filter(
+    (d) => d.logDate >= weekStart && d.logDate <= weekEnd,
   );
-  const thisWeek = summarize(
-    weekRows.map((d) => toSummaryDay(d, todayIso)),
-    thisMonthRate,
+  const weekRows = allWeekRows.filter((d) => d.logDate <= todayIso);
+  const thisWeek = enrich(
+    summarize(weekRows.map((d) => toSummaryDay(d, todayIso)), thisMonthRate),
+    allWeekRows,
+    todayIso,
+    dailyTargetHours,
+    remoteCounts(remote, weekStart, weekEnd),
   );
 
   // ── Last 3 months — one span (weeks stay intact across month borders).
   //    Future days in the current month are skipped by `summarize` (not elapsed).
   //    Rupee reduction uses this month's rate (monthly gross is constant; the
   //    per-day divisor barely moves month to month). ──
-  const last3Months = summarize(
-    [...m2Status.days, ...lastMonthStatus.days, ...thisMonthStatus.days].map((d) =>
-      toSummaryDay(d, todayIso),
-    ),
-    thisMonthRate,
+  const last3Rows = [...m2Status.days, ...lastMonthStatus.days, ...thisMonthStatus.days];
+  const last3Months = enrich(
+    summarize(last3Rows.map((d) => toSummaryDay(d, todayIso)), thisMonthRate),
+    last3Rows,
+    todayIso,
+    dailyTargetHours,
+    remoteCounts(remote, spanFrom, spanTo),
   );
 
-  return { thisWeek, thisMonth, lastMonth, last3Months };
+  return { thisWeek, thisMonth, lastMonth, last3Months, dailyTargetHours };
 }

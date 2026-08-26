@@ -19,7 +19,6 @@ import { AttendanceKpiStrip } from "@/components/attendance/attendance-kpi-strip
 import { MonthCalendar } from "@/components/attendance/month-calendar";
 import { RemoteCheckInTrigger } from "@/components/attendance/remote-checkin-trigger";
 import { TeamDatePicker } from "@/components/attendance/team-date-picker";
-import { LiveStatusPanel } from "@/components/attendance/live-status-panel";
 import { UpcomingHolidaysPanel } from "@/components/attendance/upcoming-holidays-panel";
 import { LeaveRequestsCallout } from "@/components/attendance/leave/leave-requests-callout";
 import {
@@ -32,12 +31,11 @@ import { requireUser } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { hasStartedDay } from "@/lib/queries/daily-checklist";
 import { punchPlanGateOn, goalsCascadeEnabled } from "@/lib/goals/flag";
-import { asWorkerType, isHourlyShift } from "@/lib/attendance/worker-type";
-import { weeklyTargetMinutesFor, weekKeyOf } from "@/lib/attendance/hours-rule";
+import { asWorkerType } from "@/lib/attendance/worker-type";
+import { weekKeyOf } from "@/lib/attendance/hours-rule";
 import { employeeEffectiveConfig } from "@/lib/queries/attendance-status";
 import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
 import { ScheduleSummary } from "@/components/attendance/schedule-summary";
-import { PartTimeWeekCard } from "@/components/attendance/part-time-week-card";
 import {
   listMyAttendance,
   listTeamAttendanceForDate,
@@ -51,7 +49,6 @@ import { getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
 import { getWeekReportState } from "@/lib/attendance/week-report";
 import { WeekLossDialog } from "@/components/attendance/week-loss-dialog";
 import { weekLossAckGateOn } from "@/lib/goals/flag";
-import { loadLiveStatus, type LiveStatus } from "@/lib/attendance/analytics/live-status";
 import { listUpcomingHolidays } from "@/lib/queries/upcoming-holidays";
 import {
   countPendingLeaveForReview,
@@ -156,8 +153,6 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // be acted on, instead of only as a smaller payslip at month end.
   // Both hourly shifts live by their hours, so both get the weekly-progress
   // panel — an afternoon-shift employee needs it exactly as much as a part-timer.
-  const isPartTime = isHourlyShift(asWorkerType(me.workerType));
-  const partTimeTargetMinutes = weeklyTargetMinutesFor(me.weeklyTargetMinutes);
 
   // My last 14 calendar days.
   const since = localDateString(tz, new Date(Date.now() - 13 * 86_400_000));
@@ -197,31 +192,18 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   //
   // FAIL-SOFT: a bad read means "no notice", never a page that will not load —
   // the same rule every other gate on this page follows.
-  const [pendingLeave, liveStatus] = await Promise.all([
-    (async () => {
-      const scope = await leaveReviewScopeFor(me).catch(() => ({
-        all: false,
-        ids: [] as string[],
-        canReview: false,
-      }));
-      if (!scope.canReview) return { requests: 0, employees: 0 };
-      return countPendingLeaveForReview(scope).catch(() => ({
-        requests: 0,
-        employees: 0,
-      }));
-    })(),
-    // Live "who's where right now" snapshot for admins — one extra scoped read.
-    me.isAdmin
-      ? withRetry(
-          () =>
-            loadLiveStatus(today, tz, {
-              lateAfter: settings.attLateAfter,
-              earlyBefore: settings.attEarlyBefore,
-            }),
-          { ...RETRY, label: "att-live" },
-        )
-      : Promise.resolve<LiveStatus | null>(null),
-  ]);
+  const pendingLeave = await (async () => {
+    const scope = await leaveReviewScopeFor(me).catch(() => ({
+      all: false,
+      ids: [] as string[],
+      canReview: false,
+    }));
+    if (!scope.canReview) return { requests: 0, employees: 0 };
+    return countPendingLeaveForReview(scope).catch(() => ({
+      requests: 0,
+      employees: 0,
+    }));
+  })();
 
   // ── THE MONDAY REPORT (Sir) ──────────────────────────────────────────
   // On the first punch of a NEW WEEK, last week's attendance-lost + money-lost
@@ -381,7 +363,6 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       weekTargetMinutes={myConfig.weeklyTargetMinutes}
     />
   );
-  const liveBox = liveStatus ? <LiveStatusPanel status={liveStatus} /> : null;
   const holidays = <UpcomingHolidaysPanel holidays={upcomingHolidays} />;
   const teamBox = rosterRows ? (
     <section
@@ -526,17 +507,11 @@ export default async function AttendancePage({ searchParams }: PageProps) {
           </a>
         )}
 
-        {/* ── Part-time: this week's hours vs the weekly target ── */}
-        {isPartTime && (
-          <div className="mb-5">
-            <PartTimeWeekCard
-              workedMinutes={Math.round(selfSummary.thisWeek.workedHours * 60)}
-              targetMinutes={partTimeTargetMinutes}
-            />
-          </div>
-        )}
-
-        {/* ── How am I doing — full-width KPI bar across the top ── */}
+        {/* ── How am I doing — THE KPI bar. One bar, one period toggle, every
+            number. The part-time week card used to sit above this saying the
+            same thing in its own units against its own target; the bar's
+            "Hours worked / required" is now derived from the employee's own
+            weekly target, so it covers both archetypes without a second card. ── */}
         <div className="mb-5">
           <AttendanceKpiStrip data={selfSummary} />
         </div>
@@ -552,12 +527,12 @@ export default async function AttendancePage({ searchParams }: PageProps) {
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
             <div className="flex flex-col gap-5">{teamBox}</div>
             <div className="flex flex-col gap-5">{wfhBox}{punchCard}</div>
-            <div className="flex flex-col gap-5">{calendar}{liveBox}{holidays}</div>
+            <div className="flex flex-col gap-5">{calendar}{holidays}</div>
           </div>
         ) : (
           <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
             <div className="flex flex-col gap-5">{wfhBox}{punchCard}</div>
-            <div className="flex flex-col gap-5">{calendar}{liveBox}</div>
+            <div className="flex flex-col gap-5">{calendar}</div>
             <div className="flex flex-col gap-5">{holidays}</div>
           </div>
         )}

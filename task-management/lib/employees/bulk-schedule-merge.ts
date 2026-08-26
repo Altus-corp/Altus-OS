@@ -1,4 +1,9 @@
-import { asWorkerType, isHourlyShift, type WorkerType } from "@/lib/attendance/worker-type";
+import {
+  asWorkerType,
+  isHalfDayShift,
+  isHourlyShift,
+  type WorkerType,
+} from "@/lib/attendance/worker-type";
 
 /**
  * THE BULK-EDIT MERGE — the one piece of "Edit All" that can silently destroy
@@ -112,13 +117,14 @@ export function mergeScheduleForBulk(
     // does not expose them, so the employee's current value is the correct one.
     // They are nulled only when the new worker type has no use for them, which
     // mirrors exactly what the single-employee editor submits.
-    attFullDayMinutes: workerType === "afternoon_shift" ? current.attFullDayMinutes : null,
-    attHalfDayMinutes: workerType === "afternoon_shift" ? current.attHalfDayMinutes : null,
-    // Both hourly shifts keep their weekly target; only part-time carries a
-    // `monthly_pay_at_target` (afternoon shift is paid from a CTC).
+    // The half-day shifts (first/second) carry their own explicit day minutes.
+    attFullDayMinutes: isHalfDayShift(workerType) ? current.attFullDayMinutes : null,
+    attHalfDayMinutes: isHalfDayShift(workerType) ? current.attHalfDayMinutes : null,
+    // Every hourly shift keeps its weekly target; only `hybrid` carries a
+    // `monthly_pay_at_target` (the half-day shifts are paid from a CTC).
     weeklyTargetMinutes: isHourlyShift(workerType) ? current.weeklyTargetMinutes : null,
     monthlyPayAtTarget:
-      workerType === "part_time" ? numOrNull(rates?.monthlyPayAtTarget) : null,
+      workerType === "hybrid" ? numOrNull(rates?.monthlyPayAtTarget) : null,
     weeklyTargetHours:
       isHourlyShift(workerType) ? numOrNull(rates?.weeklyTargetHours) : null,
     monthlyFee: workerType === "project_remote" ? numOrNull(rates?.monthlyFee) : null,

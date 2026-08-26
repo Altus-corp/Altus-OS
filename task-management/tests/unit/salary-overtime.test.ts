@@ -37,9 +37,9 @@ const BASE = {
 
 describe("the hourly-shift category — one schedule for both", () => {
   it("gives afternoon/college shift the SAME day as part-time", () => {
-    expect(defaultDailyMinutesFor("afternoon_shift")).toBe(4.5 * 60);
-    expect(defaultDailyMinutesFor("afternoon_shift")).toBe(
-      defaultDailyMinutesFor("part_time"),
+    expect(defaultDailyMinutesFor("second_half")).toBe(4.5 * 60);
+    expect(defaultDailyMinutesFor("second_half")).toBe(
+      defaultDailyMinutesFor("hybrid"),
     );
   });
 
@@ -49,7 +49,7 @@ describe("the hourly-shift category — one schedule for both", () => {
   });
 
   it("resolves a 27h week for BOTH hourly shifts, with no target set", () => {
-    for (const workerType of ["part_time", "afternoon_shift"] as const) {
+    for (const workerType of ["hybrid", "second_half"] as const) {
       const cfg = resolveEffectiveConfig({ workerType }, {});
       expect(cfg.dailyTargetMinutes).toBe(4.5 * 60);
       expect(cfg.weeklyTargetMinutes).toBe(27 * 60);
@@ -58,14 +58,14 @@ describe("the hourly-shift category — one schedule for both", () => {
 
   it("honours an admin-set weekly target on afternoon shift too", () => {
     const cfg = resolveEffectiveConfig(
-      { workerType: "afternoon_shift", weeklyTargetMinutes: 20 * 60 },
+      { workerType: "second_half", weeklyTargetMinutes: 20 * 60 },
       {},
     );
     expect(cfg.weeklyTargetMinutes).toBe(20 * 60);
   });
 
   it("agrees with the overtime gate about who is in the category", () => {
-    for (const w of ["part_time", "afternoon_shift"] as const) {
+    for (const w of ["hybrid", "second_half"] as const) {
       expect(isHourlyShift(w)).toBe(true);
       expect(earnsOvertime(w)).toBe(true);
     }
@@ -77,8 +77,8 @@ describe("the hourly-shift category — one schedule for both", () => {
 
 describe("earnsOvertime — who is paid for extra hours", () => {
   it("pays the two hourly-graded shifts", () => {
-    expect(earnsOvertime("part_time")).toBe(true);
-    expect(earnsOvertime("afternoon_shift")).toBe(true);
+    expect(earnsOvertime("hybrid")).toBe(true);
+    expect(earnsOvertime("second_half")).toBe(true);
   });
 
   it("never pays a full-timer or a retainer", () => {
@@ -264,7 +264,7 @@ describe("monthly netting decides what counts as overtime", () => {
       ...BASE,
       monthlySalary: 3500,
       payableHoursRaw: 117,
-      overtimeHours: earnsOvertime("part_time") ? surplus : 0,
+      overtimeHours: earnsOvertime("hybrid") ? surplus : 0,
     });
     expect(intern.overtimeHours).toBe(4);
     expect(intern.overtimeAmount).toBeGreaterThan(0);

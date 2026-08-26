@@ -257,7 +257,7 @@ export function resolveEffectiveConfig(
   let fullDayMinutes: number;
   let halfDayMinutes: number;
 
-  if (workerType === "afternoon_shift") {
+  if (workerType === "second_half" || workerType === "first_half") {
     const orgFull = numOrNull(org.attFullDayHours);
     const orgHalf = numOrNull(org.attHalfDayHours);
     fullDayMinutes =

@@ -44,6 +44,15 @@ export const HR_SECTION_LABEL: Record<HrSectionKey, string> = {
   exit: "Exit",
 };
 
+/**
+ * WHOSE form it is. Candidate-stage forms are filled before the person is an
+ * employee and are keyed to `candidate_intake` instead; see migration 0203 and
+ * the subject CHECK on hr_form_submissions. Getting this wrong is not a cosmetic
+ * error — the recorder picks which unique index arbitrates the upsert from it,
+ * so a mislabelled form silently loses its de-duplication.
+ */
+export type HrFormSubject = "employee" | "candidate";
+
 export interface HrFormDef {
   /** Stable id stored on every submission row. Never change one in place. */
   key: string;
@@ -55,6 +64,8 @@ export interface HrFormDef {
   /** The table that actually owns this form's data — documentation for readers
    *  chasing a row back to its source, and what `sourceTable` is set to. */
   sourceTable: string;
+  /** Employee-subject unless stated. See {@link HrFormSubject}. */
+  subject: HrFormSubject;
 }
 
 /**
@@ -74,6 +85,49 @@ export const HR_FORMS: HrFormDef[] = [
     section: "pre-joining",
     href: "/dossier/onboarding",
     sourceTable: "onboarding_submissions",
+    subject: "employee",
+  },
+  {
+    // Filled before there is an employee record at all — hence subject
+    // "candidate" and the 0203 schema change that made that expressible.
+    key: "candidate-intake",
+    name: "Candidate Intake Form",
+    section: "pre-interview",
+    href: "/hr/intake",
+    sourceTable: "candidate_intake",
+    subject: "candidate",
+  },
+  {
+    key: "candidate-evaluation-v2",
+    name: "Candidate Evaluation",
+    section: "post-interview",
+    href: "/hr/evaluation",
+    sourceTable: "candidate_intake",
+    subject: "candidate",
+  },
+  {
+    key: "management-assessment",
+    name: "Management Assessment",
+    section: "post-interview",
+    href: "/hr/management-assessment",
+    sourceTable: "candidate_intake",
+    subject: "candidate",
+  },
+  {
+    key: "kpi-assignment",
+    name: "KPI Assignment",
+    section: "during",
+    href: "/hr/kpi",
+    sourceTable: "kpi_assignments",
+    subject: "employee",
+  },
+  {
+    key: "ctc-breakup",
+    name: "CTC / Compensation",
+    section: "pre-joining",
+    href: "/hr/ctc",
+    sourceTable: "ctc_breakups",
+    subject: "employee",
   },
   {
     key: "exit-interview",
@@ -81,6 +135,7 @@ export const HR_FORMS: HrFormDef[] = [
     section: "exit",
     href: "/hr/exit",
     sourceTable: "exit_records",
+    subject: "employee",
   },
   {
     key: "exit-handover",
@@ -88,6 +143,7 @@ export const HR_FORMS: HrFormDef[] = [
     section: "exit",
     href: "/hr/exit",
     sourceTable: "exit_records",
+    subject: "employee",
   },
 ];
 

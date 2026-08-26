@@ -3,6 +3,7 @@ import "server-only";
 import { and, eq, sql, desc, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { mobileDevices, employees } from "@/db/schema";
+import type { DeviceKind } from "@/db/enums";
 
 /**
  * Device-allowlist anti-proxy (Phase 1, 2026-08).
@@ -17,10 +18,30 @@ import { mobileDevices, employees } from "@/db/schema";
  * 'approved', so no one was locked out; only NEW phones need approval.
  */
 
+/**
+ * ONE approved device of each KIND — one laptop and one phone — so two per
+ * person in total (migration 0206).
+ *
+ * The cap is counted PER KIND, not as a total. Counting the total let someone
+ * register two phones and then find their laptop refused because "you already
+ * have 2 devices", which is not the rule and reads as a bug to whoever hits it.
+ */
+export const MAX_DEVICES_PER_KIND = 1;
+
+/** Kept for callers that mean "how many devices may one person hold". */
 export const MAX_DEVICES_PER_EMPLOYEE = 2;
 
 /** Why a device can't punch — the app maps this to the right screen/message. */
-export type DeviceRejectReason = "invalid" | "unregistered" | "pending" | "revoked" | "other_employee";
+export type DeviceRejectReason =
+  | "invalid"
+  | "unregistered"
+  | "pending"
+  | "revoked"
+  | "other_employee"
+  // The registration itself failed — a DB error, not a verdict about the device.
+  // Distinct from "invalid" so a caller can tell "we could not check" apart from
+  // "we checked and the answer is no"; the two deserve different messages.
+  | "other";
 
 export type ResolveDeviceResult =
   | { ok: true; rowId: string }
@@ -83,8 +104,16 @@ export type RegisterDeviceResult =
  */
 export async function registerMobileDevice(
   employeeId: string,
-  input: { deviceId: string; label?: string | null; platform?: string | null },
+  input: {
+    deviceId: string;
+    label?: string | null;
+    platform?: string | null;
+    /** Defaults to 'phone': this is the mobile app's enrolment path. Laptops
+     *  come from the web punch (lib/attendance/web-device.ts). */
+    kind?: DeviceKind;
+  },
 ): Promise<RegisterDeviceResult> {
+  const kind: DeviceKind = input.kind ?? "phone";
   const deviceId = cleanDeviceId(input.deviceId);
   if (!deviceId) return { ok: false, error: "Invalid device id." };
 
@@ -110,11 +139,11 @@ export async function registerMobileDevice(
     };
   }
 
-  // Cap on active (approved + pending) devices for this employee.
-  if ((await activeCount(employeeId)) >= MAX_DEVICES_PER_EMPLOYEE) {
+  // Cap on active (approved + pending) devices of THIS KIND for this employee.
+  if ((await activeCountOfKind(employeeId, kind)) >= MAX_DEVICES_PER_KIND) {
     return {
       ok: false,
-      error: `You've already registered the maximum of ${MAX_DEVICES_PER_EMPLOYEE} devices. Ask HR to remove an old one first.`,
+      error: `You already have a registered ${kind}. Ask an attendance administrator to remove the old one first.`,
     };
   }
 
@@ -122,6 +151,7 @@ export async function registerMobileDevice(
     await db.insert(mobileDevices).values({
       employeeId,
       deviceId,
+      kind,
       label: input.label?.slice(0, 120) ?? null,
       platform: input.platform?.slice(0, 20) ?? null,
       status: "pending",
@@ -133,6 +163,21 @@ export async function registerMobileDevice(
     if (msg.includes("mobile_devices_device_id_uq")) return registerMobileDevice(employeeId, input);
     return { ok: false, error: `Could not register device: ${msg}` };
   }
+}
+
+/** Active (approved OR pending) devices of one KIND — what the cap measures. */
+async function activeCountOfKind(employeeId: string, kind: DeviceKind): Promise<number> {
+  const [r] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(mobileDevices)
+    .where(
+      and(
+        eq(mobileDevices.employeeId, employeeId),
+        eq(mobileDevices.kind, kind),
+        inArray(mobileDevices.status, ["approved", "pending"]),
+      ),
+    );
+  return r?.n ?? 0;
 }
 
 /** Active (approved OR pending) device count — what the cap is measured against. */
@@ -181,6 +226,8 @@ export interface AdminDeviceRow {
   id: string;
   employeeId: string;
   employeeName: string;
+  /** 'laptop' | 'phone' — which of the person's two designated devices this is. */
+  kind: DeviceKind;
   label: string | null;
   platform: string | null;
   status: string;
@@ -196,6 +243,7 @@ export async function listAllDevices(): Promise<AdminDeviceRow[]> {
       id: mobileDevices.id,
       employeeId: mobileDevices.employeeId,
       employeeName: employees.name,
+      kind: mobileDevices.kind,
       label: mobileDevices.label,
       platform: mobileDevices.platform,
       status: mobileDevices.status,
@@ -223,12 +271,24 @@ export async function setDeviceStatus(
 
   if (status === "approved") {
     // Enforce the cap at approval time too (in case two pendings sit under the cap).
+    // Per KIND, matching the registration cap and the 0206 unique index. Left
+    // as a total, this check would pass and the INSERT would then die on the
+    // index — a constraint-name error where a sentence belongs.
     const [c] = await db
       .select({ n: sql<number>`count(*)::int` })
       .from(mobileDevices)
-      .where(and(eq(mobileDevices.employeeId, row.employeeId), eq(mobileDevices.status, "approved")));
-    if ((c?.n ?? 0) >= MAX_DEVICES_PER_EMPLOYEE && row.status !== "approved") {
-      return { ok: false, error: `This employee already has ${MAX_DEVICES_PER_EMPLOYEE} approved devices. Revoke one first.` };
+      .where(
+        and(
+          eq(mobileDevices.employeeId, row.employeeId),
+          eq(mobileDevices.kind, row.kind),
+          eq(mobileDevices.status, "approved"),
+        ),
+      );
+    if ((c?.n ?? 0) >= MAX_DEVICES_PER_KIND && row.status !== "approved") {
+      return {
+        ok: false,
+        error: `This employee already has an approved ${row.kind}. Revoke it first.`,
+      };
     }
     await db.update(mobileDevices)
       .set({ status: "approved", approvedById: adminId, approvedAt: new Date(), revokedAt: null })
