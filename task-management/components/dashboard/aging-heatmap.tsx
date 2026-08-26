@@ -34,6 +34,7 @@ import { AgingTaskDrawer } from "@/components/dashboard/aging-task-drawer";
 import { SectionDispatch } from "@/components/dashboard/section-dispatch";
 import type { SectionReport } from "@/lib/reports/section-report";
 import { SectionIcon } from "@/components/dashboard/section-icon";
+import { isAppDepartment, type TeamView } from "@/lib/teams/app-team";
 
 /**
  * THE AGE RAMP — one continuous risk gradient, green through burgundy.
@@ -77,21 +78,6 @@ const BUCKET_WEIGHT: Record<AgeBucketId, number> = {
 
 const CRITICAL_BUCKETS: AgeBucketId[] = ["31-45", "46-60", "60+"];
 
-/**
- * Which departments count as the App side of the board.
- *
- * Matched on a word starting "app" rather than an exact allow-list, so the two
- * areas that already exist — "App Devp" and "BSS App" — both land left without
- * being named here, and a later "App Support" does too. An exact list would
- * silently drop anyone in a department nobody remembered to add.
- *
- * Employees with NO department fall to Non-App. That is the deliberate default:
- * Non-App is the larger, catch-all side, and an unset department is far more
- * likely to be an ops hire nobody has filed than a developer.
- */
-function isAppDepartment(department: string | null): boolean {
-  return department != null && /\bapp/i.test(department);
-}
 
 type EnrichedAgingRow = AgingRow & { risk: number };
 
@@ -191,8 +177,6 @@ function riskBreakdown(row: AgingRow): RiskBreakdown {
 type SortMode = "risk" | "total" | "oldest" | "employee";
 type SortDir = "asc" | "desc";
 
-/** Which slice of the roster the lane list is showing. */
-type TeamView = "all" | "app" | "nonApp";
 
 
 /**

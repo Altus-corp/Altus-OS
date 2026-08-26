@@ -24,6 +24,7 @@ import {
   SECTION_CONTROL,
 } from "@/components/dashboard/section-chrome";
 import type { PunctualityPerson } from "@/lib/types";
+import { isAppDepartment, type TeamView } from "@/lib/teams/app-team";
 import Link from "next/link";
 import type { Route } from "next";
 import { formatDate } from "@/lib/format";
@@ -232,6 +233,10 @@ export function PerformanceByPersonTable({
   // else. Separate from the FilterBar's page-wide box on purpose: the answer to
   // "is this person behind?" is one row, and paging to find it is the slow way.
   const [query, setQuery] = React.useState("");
+  // Which slice of the roster the table is showing. Same three views, same
+  // control, same "all" default as the aging heatmap — a reader who learns the
+  // split in one section does not relearn it in the other.
+  const [teamView, setTeamView] = React.useState<TeamView>("all");
   // Lazy, once, shared by every spread cell in the table.
   const preview = useLateSpreadPreview();
 
@@ -252,12 +257,32 @@ export function PerformanceByPersonTable({
     if (!q) return allScoped;
     return allScoped.filter((p) => p.employeeName.toLowerCase().includes(q));
   }, [allScoped, query]);
+
+  /* The App / Non-App split, partitioned AFTER the privacy scope and the
+     search so both sides honour exactly the filters the single list did —
+     the same order the aging heatmap uses.
+
+     isAppDepartment is imported, not re-written here: it is a word-match on
+     "app" rather than an equality test against one literal department name,
+     because the departments that actually exist are "App Devp" and "BSS App".
+     A second copy of the predicate is how two sections start disagreeing
+     about who is on which team while both look right. */
+  const appRows = React.useMemo(
+    () => scoped.filter((p) => isAppDepartment(p.department)),
+    [scoped],
+  );
+  const nonAppRows = React.useMemo(
+    () => scoped.filter((p) => !isAppDepartment(p.department)),
+    [scoped],
+  );
+  const teamScoped =
+    teamView === "app" ? appRows : teamView === "nonApp" ? nonAppRows : scoped;
   // HEAVIEST OVERDUE BURDEN FIRST — this section is read as "who is behind",
   // so the count of late deliveries leads, not raw throughput. Ties break on the
   // worse on-time rate, then on volume, so of two people with 4 late each the
   // one who is late a larger share of the time surfaces first.
   const rows = React.useMemo(() => {
-    const base = [...scoped].sort(
+    const base = [...teamScoped].sort(
       (a, b) => b.late - a.late || a.rate - b.rate || b.done - a.done,
     );
     if (!sort) return base;
@@ -276,7 +301,7 @@ export function PerformanceByPersonTable({
           : (av as number) - (bv as number);
       return cmp * dir;
     });
-  }, [scoped, sort]);
+  }, [teamScoped, sort]);
 
   // PAGED, 8 to a page, with the pager in the section header.
   //
@@ -295,7 +320,15 @@ export function PerformanceByPersonTable({
     return {
       title: "Overdue Tasks by Person",
       subtitle: "On-time rate and late spread · heaviest overdue burden first",
-      meta: query.trim() ? [{ label: "Search", value: query.trim() }] : [],
+      /* The tab goes in the meta line for the same reason the search term
+         does: the export is the filtered list, and a sheet of App-team rows
+         headed only "Overdue Tasks by Person" reads as the whole roster. */
+      meta: [
+        ...(query.trim() ? [{ label: "Search", value: query.trim() }] : []),
+        ...(teamView === "all"
+          ? []
+          : [{ label: "Team", value: teamView === "app" ? "App Team" : "Non-App Team" }]),
+      ],
       summary: `${rows.length} ${rows.length === 1 ? "person" : "people"}`,
       columns: [
         { label: "Person", weight: 3, align: "left" },
@@ -318,7 +351,7 @@ export function PerformanceByPersonTable({
         String(p.late),
       ]),
     };
-  }, [rows, query]);
+  }, [rows, query, teamView]);
   const visible = paged.visible;
 
   // Re-sorting reshuffles who is on which page, so staying on page 3 would show
@@ -329,7 +362,9 @@ export function PerformanceByPersonTable({
     setPage(1);
     // `query` joins `sort` here: typing shrinks the list, and a reader left on
     // page 3 of the old list would be looking at an empty page of the new one.
-  }, [sort, query, setPage]);
+    // `teamView` too: the tabs change the list under the pager exactly the way
+    // a search does, so page 2 of the old team is not page 2 of the new one.
+  }, [sort, query, teamView, setPage]);
 
   // Header ABOVE the card — see components/dashboard/section-header.tsx. The
   // pager rides along in the actions slot because its page state lives here,
@@ -400,9 +435,33 @@ export function PerformanceByPersonTable({
       aria-label="Overdue tasks by person"
     >
       <div className="relative">
+        {/* THE TEAM TABS, directly under the section sub-header and above
+            everything the card shows.
+
+            Gated on `allScoped`, not `rows`: the whole point of a segmented
+            control is that an empty view is still one you can leave. Keyed on
+            the privacy-scoped roster so a non-admin — who only ever sees their
+            own row — is not shown a team switcher that can do nothing. */}
+        {allScoped.length > 0 && (
+          <div className="mb-4 border-b border-slate-100 pb-4">
+            <TeamToggle
+              view={teamView}
+              onChange={setTeamView}
+              counts={{
+                all: scoped.length,
+                app: appRows.length,
+                nonApp: nonAppRows.length,
+              }}
+            />
+          </div>
+        )}
         {rows.length === 0 ? (
           <p className="text-[13.5px] font-semibold text-ink-subtle">
-            No delivered tasks to break down in this range.
+            {teamView === "app"
+              ? "No App-team member has delivered tasks to break down in this range."
+              : teamView === "nonApp"
+                ? "No Non-App member has delivered tasks to break down in this range."
+                : "No delivered tasks to break down in this range."}
           </p>
         ) : (
           <>
@@ -470,6 +529,75 @@ export function PerformanceByPersonTable({
       </div>
     </section>
     </CollapsibleSection>
+  );
+}
+
+/**
+ * The All / App / Non-App segmented control.
+ *
+ * A SEGMENTED CONTROL, not two checkboxes or a dropdown: the three options are
+ * mutually exclusive views of one list, and the counts have to be readable
+ * without opening anything — comparing 9 against 9 is most of why someone looks
+ * at this split at all. Deliberately the same markup, order, labels and default
+ * as the aging heatmap's toggle, so the two sections read as one control.
+ *
+ * ── NO `dark:` VARIANTS ──────────────────────────────────────────────────
+ * Same correctness point SortHeader records above, not a style preference.
+ * This app registers no dark theme, so Tailwind compiles `dark:` to a bare
+ * @media (prefers-color-scheme: dark) keyed on the READER'S OS SETTING — while
+ * the card underneath stays DASHBOARD_CARD's unconditional `bg-white`. A
+ * `dark:bg-slate-800/80` pill would therefore paint a near-black bar onto a
+ * white card for every reader browsing in dark mode, and `dark:hover:text-white`
+ * would make the inactive tabs vanish on hover at 1.00:1. The light rules below
+ * are the whole control until a real dark theme exists.
+ */
+function TeamToggle({
+  view,
+  onChange,
+  counts,
+}: {
+  view: TeamView;
+  onChange: (v: TeamView) => void;
+  counts: { all: number; app: number; nonApp: number };
+}) {
+  const tabs: { id: TeamView; label: string; count: number }[] = [
+    { id: "all", label: "All Employees", count: counts.all },
+    { id: "app", label: "App Team", count: counts.app },
+    { id: "nonApp", label: "Non-App Team", count: counts.nonApp },
+  ];
+  return (
+    <div
+      role="tablist"
+      aria-label="Which team to show"
+      className="inline-flex items-center gap-1 rounded-xl bg-slate-100 p-1 text-xs font-bold"
+    >
+      {tabs.map((t) => {
+        const active = view === t.id;
+        return (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(t.id)}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 ${
+              active
+                ? "bg-white text-slate-900 shadow-sm transition-all"
+                : "text-slate-500 transition-colors hover:text-slate-900"
+            }`}
+          >
+            {t.label}
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                active ? "bg-slate-100 text-slate-700" : "bg-slate-200 text-slate-600"
+              }`}
+            >
+              {t.count}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
