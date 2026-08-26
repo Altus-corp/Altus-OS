@@ -34,6 +34,17 @@ import type { SectionReport } from "@/lib/reports/section-report";
  * closed four tasks and was late on none does not belong here; someone who
  * closed forty and was late on thirty does.
  *
+ * ── WHY VOLUME RANKS THE LIST BUT DOES NOT SELECT IT ─────────────────────
+ * Rows are ordered by TOTAL TASKS, so the card answers "who is carrying the
+ * most" rather than "whose percentage is worst" — a 100%-late person with two
+ * tasks no longer outranks someone drowning in forty.
+ *
+ * The filter is what keeps that honest. Membership is still earned by having
+ * late work at all (`late > 0`), so ordering by volume cannot promote a busy,
+ * punctual person onto a card about slippage. Selection is about lateness;
+ * ordering is about burden. Drop the filter and this silently becomes Top
+ * Performers with a red icon.
+ *
  * ── AND WHY IT ONLY LOOKS LIKE "Overdue by Person" ───────────────────────
  * That table is the analytical view: every person, every bucket, sortable,
  * paged. This is a LEADERBOARD — the handful worth a conversation, in the same
@@ -72,11 +83,13 @@ export function BottomPerformersSection({
   const ranked = React.useMemo(() => {
     return people
       .filter((p) => p.late > 0 && p.done >= MIN_SAMPLE)
-      // WORST FIRST: lowest on-time rate, then the heaviest overdue burden as
-      // the tie-break. Rate leads because it is the rate this card is about;
-      // burden breaks ties because between two people at 40%, the one carrying
-      // twelve late tasks is the more urgent conversation.
-      .sort((a, b) => a.rate - b.rate || b.late - a.late)
+      // HEAVIEST FIRST: ranked by total task volume, with the worst on-time
+      // rate breaking ties. The population is still only people carrying late
+      // work — without that filter, ordering by volume would put the busiest
+      // *punctual* people at the top of a card about slippage. So this reads
+      // "of the people slipping, who is carrying the most", which is the
+      // workload-burden question rather than the pure-rate one.
+      .sort((a, b) => b.done - a.done || a.rate - b.rate)
       .slice(0, DEPTH)
       .filter(
         (p) =>
@@ -88,14 +101,14 @@ export function BottomPerformersSection({
   const buildReport = React.useCallback((): SectionReport => {
     return {
       title: "Bottom Performers",
-      subtitle: "Lowest on-time delivery among people with late work",
+      subtitle: "People carrying late work, heaviest task volume first",
       meta: localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : [],
       summary: `${ranked.length} ${ranked.length === 1 ? "person" : "people"}`,
       columns: [
         { label: "Rank", weight: 0.6, align: "right" },
         { label: "Member", weight: 3, align: "left" },
         { label: "Department", weight: 2, align: "left" },
-        { label: "Overdue", weight: 1, align: "right", tone: "count" },
+        { label: "Total tasks", weight: 1, align: "right", tone: "count" },
         { label: "On-time rate", weight: 1.2, align: "right" },
         { label: "Avg delay", weight: 1.2, align: "right" },
       ],
@@ -103,7 +116,7 @@ export function BottomPerformersSection({
         `#${i + 1}`,
         p.employeeName,
         p.department ?? "—",
-        String(p.late),
+        String(p.done),
         `${p.rate}%`,
         p.avgDaysLate != null ? `+${p.avgDaysLate} days` : "—",
       ]),
@@ -115,7 +128,7 @@ export function BottomPerformersSection({
       <DashboardSectionHeader
         icon={<SectionIcon icon={TrendingDown} tone="red" />}
         title="Bottom Performers"
-        subtitle="Lowest on-time delivery among people carrying late work — worst first."
+        subtitle="People carrying late work, ranked by total task volume — heaviest first."
         actions={
           <>
             <SectionSearchBox
@@ -148,69 +161,93 @@ export function BottomPerformersSection({
               </p>
             </div>
           ) : (
-            <ul className="flex flex-col">
-              {ranked.map((p, i) => (
-                <li
-                  key={p.employeeId}
-                  className="flex items-center gap-3 border-b border-slate-100 py-2.5 last:border-b-0"
-                >
-                  {/* Rank reads 1..n within THIS list and is deliberately not a
-                      global position: "worst on the board" is the claim, and a
-                      global rank would imply a league table nobody maintains. */}
-                  <span className="w-6 shrink-0 text-right text-[13px] font-black tabular-nums text-rose-600">
-                    {i + 1}
-                  </span>
-                  <Avatar name={p.employeeName} avatarUrl={avatarById[p.employeeId] ?? null} size={32} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13.5px] font-bold text-slate-900">
-                      {p.employeeName}
-                    </span>
-                    <span className="block truncate text-[11.5px] font-medium text-slate-500">
-                      {p.department ?? "No department"}
-                    </span>
-                  </span>
+            <>
+              {/* Column headers. The row below uses the SAME 12-column track,
+                  so the two stay aligned by construction rather than by two
+                  sets of widths kept in sync by hand. */}
+              <div
+                className="mb-2 grid grid-cols-12 items-center gap-4 rounded-xl bg-slate-50 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm dark:bg-slate-900 dark:text-slate-100"
+                role="row"
+              >
+                <span className="col-span-1 text-center" role="columnheader">#</span>
+                <span className="col-span-4" role="columnheader">Member</span>
+                <span className="col-span-2 text-center" role="columnheader">Total Tasks</span>
+                <span className="col-span-2 text-center" role="columnheader">On-Time Rate</span>
+                <span className="col-span-2 text-center" role="columnheader">Avg Delay</span>
+                <span className="col-span-1 text-right" role="columnheader">Action</span>
+              </div>
 
-                  <span className="shrink-0 text-right">
-                    <span className="block text-[14px] font-black tabular-nums text-red-600">
-                      {p.late}
-                    </span>
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Overdue
-                    </span>
-                  </span>
-
-                  <span
-                    className={`ml-3 shrink-0 rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums ${ratePill(p.rate)}`}
-                    title={`${p.onTime} of ${p.done} dated completions landed on time`}
+              <ul className="flex flex-col">
+                {ranked.map((p, i) => (
+                  <li
+                    key={p.employeeId}
+                    className="grid grid-cols-12 items-center gap-4 border-b border-slate-100 px-4 py-2.5 last:border-b-0"
                   >
-                    {p.rate}%
-                  </span>
+                    {/* Rank reads 1..n within THIS list and is deliberately not
+                        a global position: "heaviest on the board" is the claim,
+                        and a global rank would imply a league table nobody
+                        maintains. */}
+                    <span className="col-span-1 text-center text-[13px] font-black tabular-nums text-rose-600">
+                      {i + 1}
+                    </span>
 
-                  <span className="ml-3 w-20 shrink-0 text-right">
-                    <span className="block text-[13px] font-bold tabular-nums text-slate-700">
+                    <span className="col-span-4 flex min-w-0 items-center gap-3">
+                      <Avatar name={p.employeeName} avatarUrl={avatarById[p.employeeId] ?? null} size={32} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-bold text-slate-900">
+                          {p.employeeName}
+                        </span>
+                        <span className="block truncate text-[11.5px] font-medium text-slate-500">
+                          {p.department ?? "No department"}
+                        </span>
+                      </span>
+                    </span>
+
+                    {/* `done` = dated tasks this person DELIVERED (on-time +
+                        late). It is the only per-person volume this card's data
+                        carries — PunctualityPerson has no count of still-open
+                        assigned work — so the tooltip states the scope rather
+                        than letting "Total Tasks" imply a wider one. */}
+                    <span
+                      className="col-span-2 text-center text-[14px] font-black tabular-nums text-slate-900"
+                      title={`${p.done} dated completions — ${p.late} of them late`}
+                    >
+                      {p.done}
+                    </span>
+
+                    <span className="col-span-2 text-center">
+                      <span
+                        className={`inline-block rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums ${ratePill(p.rate)}`}
+                        title={`${p.onTime} of ${p.done} dated completions landed on time`}
+                      >
+                        {p.rate}%
+                      </span>
+                    </span>
+
+                    <span className="col-span-2 text-center text-[13px] font-bold tabular-nums text-slate-700">
                       {p.avgDaysLate != null ? `+${p.avgDaysLate}d` : "—"}
                     </span>
-                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                      Avg delay
-                    </span>
-                  </span>
 
-                  {/* A LINK, not a drawer. Top Performers opens a drawer because
-                      its drill-down is a bespoke completions list; the overdue
-                      breakdown already exists as a filtered /tasks view, and
-                      building a second one here would be a second thing to keep
-                      correct. `view=doer` because this is work they were
-                      ASSIGNED, not work they raised. */}
-                  <Link
-                    href={`/tasks?emp=${p.employeeId}&view=doer` as Route}
-                    className="ml-3 inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] font-bold text-slate-700 transition-colors hover:border-rose-300 hover:text-rose-700"
-                  >
-                    View tasks
-                    <ArrowRight size={13} strokeWidth={2.6} />
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                    {/* A LINK, not a drawer. Top Performers opens a drawer
+                        because its drill-down is a bespoke completions list;
+                        the overdue breakdown already exists as a filtered
+                        /tasks view, and building a second one here would be a
+                        second thing to keep correct. `view=doer` because this
+                        is work they were ASSIGNED, not work they raised. */}
+                    <span className="col-span-1 flex justify-end">
+                      <Link
+                        href={`/tasks?emp=${p.employeeId}&view=doer` as Route}
+                        aria-label={`View tasks for ${p.employeeName}`}
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] font-bold text-slate-700 transition-colors hover:border-rose-300 hover:text-rose-700"
+                      >
+                        View tasks
+                        <ArrowRight size={13} strokeWidth={2.6} />
+                      </Link>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </CollapsibleBody>
       </div>
