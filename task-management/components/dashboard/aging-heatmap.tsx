@@ -229,8 +229,11 @@ function TransposedAging({
     );
   }, [rows, sortBy]);
 
+  // Matches the lane view's caps. This is the SAME board in a different
+  // orientation, so a reader flipping between the two should not find the
+  // headings a size and a weight lighter on one of them.
   const head =
-    "px-3 py-3 text-[11px] font-bold uppercase tracking-wider text-slate-900";
+    "px-3 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm";
 
   return (
     <div className="overflow-x-auto">
@@ -716,6 +719,8 @@ export function AgingHeatmap({
                       onDrill={openDrill}
                       emptyLabel="No App-team member is carrying pending work here."
                       masterSort={sortMode}
+                      tone="solid"
+                      dividing
                     />
                     <HeatmapColumn
                       title="Non-App Employees"
@@ -726,6 +731,7 @@ export function AgingHeatmap({
                       onDrill={openDrill}
                       emptyLabel="No Operations member is carrying pending work here."
                       masterSort={sortMode}
+                      tone="outline"
                     />
                   </div>
                 </>
@@ -909,7 +915,7 @@ const LANE_COLUMNS = "minmax(0, 210px) 58px 1fr 40px 18px";
 function ColumnCap({ label, align }: { label: string; align: "left" | "center" | "right" }) {
   return (
     <span
-      className={`block py-3 text-sm font-extrabold uppercase tracking-wider text-slate-800 ${
+      className={`block py-3 text-sm font-extrabold uppercase tracking-wider text-slate-900 ${
         align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"
       }`}
     >
@@ -944,7 +950,7 @@ function SortCap({
       aria-label={`Sort by ${label}`}
       className={`group flex w-full cursor-pointer select-none items-center gap-1.5 py-3 text-sm font-extrabold uppercase tracking-wider transition-colors hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)] ${
         align === "right" ? "justify-end" : align === "center" ? "justify-center" : "justify-start"
-      } ${active ? "text-red-600" : "text-slate-800"}`}
+      } ${active ? "text-red-600" : "text-slate-900"}`}
     >
       {label}
       {!active ? (
@@ -1015,6 +1021,8 @@ function HeatmapColumn({
   onDrill,
   emptyLabel,
   masterSort,
+  tone,
+  dividing = false,
 }: {
   title: string;
   rows: EnrichedAgingRow[];
@@ -1026,6 +1034,14 @@ function HeatmapColumn({
   /** The card-level dropdown. Sets BOTH columns; each column's own caps then
    *  override locally until the master changes again. */
   masterSort: SortMode;
+  /** `solid` for the App side, `outline` for its counterpart. A PROP rather
+   *  than a check on `title`: matching a display string to pick a colour breaks
+   *  the moment somebody renames the column. */
+  tone: "solid" | "outline";
+  /** True on the left column only — it carries the rule between the two.
+   *  `lg:` because below that breakpoint the grid is one column and a right
+   *  border would be a line down the middle of nothing. */
+  dividing?: boolean;
 }) {
   const [sortMode, setSortMode] = React.useState<SortMode>(masterSort);
   const [sortDir, setSortDir] = React.useState<SortDir>(
@@ -1063,14 +1079,32 @@ function HeatmapColumn({
   );
 
   return (
-    <section className="flex min-w-0 flex-col" aria-label={title}>
-      <div className="flex items-baseline gap-2 px-3 pb-1">
-        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm dark:text-slate-100">
+    <section className={`flex min-w-0 flex-col ${dividing ? "lg:border-r lg:border-slate-200 lg:pr-6" : ""}`} aria-label={title}>
+      {/* A FILLED BADGE, not a caption.
+          These two labels are the only thing telling a reader which half of a
+          side-by-side grid they are looking at, and as bare uppercase text they
+          read as chrome — the eye skips them and the split stops being
+          legible. A solid fill makes the App side the anchor and the outlined
+          twin its counterpart, which is the relationship the columns actually
+          have. The count rides INSIDE the badge: beside it, at 11px
+          ink-subtle, it was the faintest thing in the section. */}
+      <div className="flex items-center gap-2 px-3 pb-2">
+        <h3
+          className={`inline-flex items-center gap-2 rounded-lg px-3 py-1 text-xs font-black uppercase tracking-wider ${
+            tone === "solid"
+              ? "bg-slate-900 text-white"
+              : "border border-slate-300 bg-slate-100 text-slate-800"
+          }`}
+        >
           {title}
+          <span
+            className={`rounded px-1.5 text-[11px] font-black tabular-nums ${
+              tone === "solid" ? "bg-white/20 text-white" : "bg-white text-slate-700"
+            }`}
+          >
+            {sorted.length}
+          </span>
         </h3>
-        <span className="text-[11px] font-bold tabular-nums text-ink-subtle">
-          {sorted.length}
-        </span>
       </div>
 
       <LaneSortRow sortMode={sortMode} sortDir={sortDir} onSort={onSort} />
