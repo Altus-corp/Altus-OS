@@ -374,7 +374,7 @@ export function TasksBulkGrid(props: {
           if (initCell) d.initiator = findMember(props.roster, initCell) ?? props.me;
           return d;
         }),
-    [props.roster, props.me],
+    [props.roster, props.me, blank],
   );
 
   /** Append drafts after whatever the user has already filled in. */
