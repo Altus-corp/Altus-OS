@@ -1,5 +1,4 @@
 "use client";
-import { MultiSelect } from "@/components/ui/multi-select";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
@@ -17,7 +16,6 @@ import {
   X,
   Users,
   ChevronRight,
-  ChevronDown,
   ChevronsUpDown,
   ArrowUp,
   ArrowDown,
@@ -43,6 +41,26 @@ import { CriticalBadge } from "@/components/ui/critical-badge";
 import { Avatar } from "@/components/ui/avatar";
 import { SectionIcon } from "@/components/dashboard/section-icon";
 import { PageShell } from "@/components/layout/page-shell";
+
+/* The two non-department tab keys. Sentinels rather than "" / null so the tab
+   list, the active-tab check and the filter all speak one type — and prefixed
+   with __ so they cannot collide with a real department someone names "All". */
+const ALL_DEPTS = "__all__";
+const UNASSIGNED_DEPT = "__unassigned__";
+
+/**
+ * Does this row belong under the given tab?
+ *
+ * ANY-of, not all-of: a person can hold several departments, so someone in
+ * both Sales and Apps belongs under either tab. That is the rule the old
+ * multi-select carried and the reason it existed; the tab bar keeps it.
+ */
+function rowInDepartment(row: EmployeeStatusRow, dept: string): boolean {
+  if (dept === ALL_DEPTS) return true;
+  const names = departmentNames(row).filter(Boolean);
+  if (dept === UNASSIGNED_DEPT) return names.length === 0;
+  return names.includes(dept);
+}
 
 type Tone = "green" | "amber" | "red" | "rose";
 
@@ -405,7 +423,9 @@ export function StatusTable({
     );
   }, []);
   const [query, setQuery] = React.useState("");
-  const [selectedDepts, setSelectedDepts] = React.useState<string[]>([]);
+  /* ONE department at a time, because the control is now a segmented tab bar
+     rather than a multi-select. See DepartmentTabs for what that trades. */
+  const [selectedDept, setSelectedDept] = React.useState<string>(ALL_DEPTS);
   // Paged 10 people at a time, with the shared top-right pager (was a
   // "Show more" expander that grew the section without bound).
   const PAGE = 10;
@@ -419,12 +439,6 @@ export function StatusTable({
     },
     [view],
   );
-
-  const departments = React.useMemo(() => {
-    const set = new Set<string>();
-    rows.forEach((r) => departmentNames(r).forEach((d) => d && set.add(d)));
-    return Array.from(set).sort();
-  }, [rows]);
 
   // Two searches narrow this table and they AND together: this widget's own
   // box (below the header) and the FilterBar's section search at the top of
@@ -446,19 +460,14 @@ export function StatusTable({
     [focusColumns],
   );
 
-  const filtered = React.useMemo(() => {
+  /* EVERYTHING EXCEPT THE DEPARTMENT — the set the tabs are built from.
+     Split out so the tab counts are what each tab will actually render: a bar
+     reading "Sales 4" that shows 1 row once you click it, because the search
+     box was already narrowing the list, is a bar nobody can trust. Same order
+     the other sections partition in (privacy/search first, team split last). */
+  const preDeptFiltered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter((r) => {
-      // A person now carries every department they belong to, so the chip
-      // filter matches if ANY of them is the selected one.
-      // ANY-of, not all-of: the picks are alternatives ("Sales or Apps"), and
-      // since a person can hold several departments an all-of rule would still
-      // be wrong — it would demand membership in every ticked one.
-      if (
-        selectedDepts.length > 0 &&
-        !departmentNames(r).some((d) => selectedDepts.includes(d))
-      )
-        return false;
       if (q && !r.employeeName.toLowerCase().includes(q)) return false;
       if (!matchesSearch(sectionQuery, r.employeeName)) return false;
       // Under a KPI focus, a person with none of that status is noise — the
@@ -467,7 +476,55 @@ export function StatusTable({
       if (focusColumns && !focusColumns.some((k) => Number(r[k] ?? 0) > 0)) return false;
       return true;
     });
-  }, [rows, query, selectedDepts, sectionQuery, focusColumns]);
+  }, [rows, query, sectionQuery, focusColumns]);
+
+  /* THE TABS, DERIVED FROM THE DATA rather than a hardcoded list of names.
+     The department roster is an admin-editable table (lib/queries/departments
+     .ts), and people carry the structured membership PLUS a legacy free-text
+     value, so the live set holds names no constant in this repo lists. A fixed
+     bar would show a permanently-empty tab for a department that no longer
+     exists and silently omit one that was added last week; this one cannot.
+
+     Ordered by headcount, so the tab worth clicking is nearest the left. The
+     unassigned bucket is pinned last whatever its size — it is the leftovers,
+     and leftovers sorting above a real department reads as a ranking error. */
+  const deptTabs = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    let unassigned = 0;
+    preDeptFiltered.forEach((r) => {
+      const names = departmentNames(r).filter(Boolean);
+      if (names.length === 0) {
+        unassigned += 1;
+        return;
+      }
+      // A person in two departments counts once under EACH, matching the
+      // any-of rule the filter below uses. The tab counts therefore sum to
+      // more than the roster, which is correct: they are not a partition.
+      new Set(names).forEach((d) => counts.set(d, (counts.get(d) ?? 0) + 1));
+    });
+    const tabs = [
+      { key: ALL_DEPTS, label: "All", count: preDeptFiltered.length },
+      ...Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([label, count]) => ({ key: label, label, count })),
+    ];
+    if (unassigned > 0) {
+      tabs.push({ key: UNASSIGNED_DEPT, label: "Unassigned", count: unassigned });
+    }
+    return tabs;
+  }, [preDeptFiltered]);
+
+  /* A tab can vanish under the reader — the last Sales person drops out when
+     the search narrows, and "Sales" goes with them. Falling back to All beats
+     showing an empty table under a tab that is no longer in the bar. */
+  const activeDept = deptTabs.some((t) => t.key === selectedDept)
+    ? selectedDept
+    : ALL_DEPTS;
+
+  const filtered = React.useMemo(
+    () => preDeptFiltered.filter((r) => rowInDepartment(r, activeDept)),
+    [preDeptFiltered, activeDept],
+  );
 
   const columns = React.useMemo(
     () => buildColumns(avatarById, view, statusColumns, focusColumns !== null),
@@ -502,7 +559,7 @@ export function StatusTable({
 
   const hasActiveFilter =
     query.trim().length > 0 ||
-    selectedDepts.length > 0 ||
+    activeDept !== ALL_DEPTS ||
     sectionQuery.length > 0 ||
     focusColumns !== null;
 
@@ -517,9 +574,15 @@ export function StatusTable({
       meta: [
         { label: "View", value: view === "doer" ? "By doer" : "By initiator" },
         ...(query.trim() ? [{ label: "Search", value: query.trim() }] : []),
-        ...(selectedDepts.length > 0
-          ? [{ label: "Department", value: selectedDepts.join(", ") }]
-          : [{ label: "Department", value: "All" }]),
+        {
+          label: "Department",
+          value:
+            activeDept === ALL_DEPTS
+              ? "All"
+              : activeDept === UNASSIGNED_DEPT
+                ? "Unassigned"
+                : activeDept,
+        },
         ...(kpiFocus ? [{ label: "Focused on", value: kpiFocus }] : []),
       ],
       summary: `${filtered.length} ${filtered.length === 1 ? "person" : "people"}`,
@@ -532,7 +595,7 @@ export function StatusTable({
         ...STATUS_COLUMNS.map((c) => String(r[c.key] ?? 0)),
       ]),
     };
-  }, [filtered, query, selectedDepts, kpiFocus, view]);
+  }, [filtered, query, activeDept, kpiFocus, view]);
 
   // `filtered`) so paging follows the table's own sort order.
   const pagedRows = usePagedRows(table.getRowModel().rows, PAGE);
@@ -543,7 +606,9 @@ export function StatusTable({
   const setPage = pagedRows.setPage;
   React.useEffect(() => {
     setPage(1);
-  }, [sorting, setPage]);
+    // `activeDept` joins `sorting`: switching tabs replaces the list under the
+    // pager outright, so page 3 of Sales is not page 3 of Apps.
+  }, [sorting, activeDept, setPage]);
 
   return (
     <PageShell
@@ -602,13 +667,6 @@ export function StatusTable({
                 department picker and KPI focus rather than the raw roster. */}
             <SectionDispatch report={buildReport} />
             <SectionSearchBox query={query} onQuery={setQuery} />
-            {departments.length > 0 && (
-              <DepartmentSelect
-                departments={departments}
-                selected={selectedDepts}
-                onChange={setSelectedDepts}
-              />
-            )}
             {hasActiveFilter && (
               <button
                 type="button"
@@ -617,7 +675,7 @@ export function StatusTable({
                 // button on the page.
                 onClick={() => {
                   setQuery("");
-                  setSelectedDepts([]);
+                  setSelectedDept(ALL_DEPTS);
                   setKpiFocus(null);
                 }}
                 className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[13px] font-bold text-ink-muted transition-colors hover:text-altus-red"
@@ -658,7 +716,7 @@ export function StatusTable({
       {/* Header (with its controls) stays visible; the table folds. */}
       <CollapsibleBody expanded={open}>
 
-      {filtered.length === 0 ? (
+      {preDeptFiltered.length === 0 ? (
         <div
           className={`${DASHBOARD_CARD} p-10 text-center`}
           style={{ boxShadow: "0 1px 3px rgba(15, 23, 42, 0.04)" }}
@@ -675,7 +733,7 @@ export function StatusTable({
               type="button"
               onClick={() => {
                 setQuery("");
-                setSelectedDepts([]);
+                setSelectedDept(ALL_DEPTS);
                 setKpiFocus(null);
               }}
               className="bg-surface-card mt-3 text-cta text-altus-red hover:underline"
@@ -691,7 +749,28 @@ export function StatusTable({
              hard against the card edge. */
           className={`${DASHBOARD_CARD} p-6`}
         >
-          {isTransposed ? (
+          {/* THE DEPARTMENT TABS — inside the card, above the column headers.
+              Only when there is a choice to make: on a single-department
+              roster the bar would be "All 9 / Sales 9", two buttons that do
+              the same thing. */}
+          {deptTabs.length > 2 && (
+            <DepartmentTabs
+              tabs={deptTabs}
+              active={activeDept}
+              onChange={setSelectedDept}
+            />
+          )}
+
+          {filtered.length === 0 ? (
+            /* A tab with nothing under it, rather than a roster with nothing in
+               it — the outer empty state above cannot say this, because it only
+               renders when the department filter has not run yet. */
+            <p className="py-10 text-center text-body-lg text-ink-subtle">
+              Nobody in{" "}
+              {activeDept === UNASSIGNED_DEPT ? "the unassigned group" : activeDept} matches
+              the current filters.
+            </p>
+          ) : isTransposed ? (
             /* Transposed reads the SAME filtered set, but not the paged one:
                people are columns here, and paging columns would hide a person
                mid-comparison rather than shortening a list. */
@@ -867,9 +946,6 @@ export function StatusTable({
   );
 }
 
-/** Departments shown inline before the "+N more" reveal. */
-const DEPT_VISIBLE = 2;
-
 /**
  * Read a row's departments, tolerating a STALE cached payload.
  *
@@ -888,55 +964,82 @@ function departmentNames(row: EmployeeStatusRow): string[] {
 }
 
 /**
- * Department as a multi-select dropdown, replacing a wrapping strip of pills.
+ * Department as a segmented tab bar, replacing the multi-select dropdown.
  *
- * The strip grew one chip per department and wrapped onto a second and third
- * line on a real roster, which is what pushed the table down the page. A
- * dropdown is fixed-width whatever the count, and multi-select is the honest
- * shape: a person can hold several departments, so picking two should mean
- * "either", not "swap the one selected".
+ * WHY TABS BEAT THE DROPDOWN HERE. The dropdown was fixed-width and closed,
+ * which is exactly what you want from a filter you rarely touch — and exactly
+ * wrong for the one number a reader of this table wants first, which is how the
+ * departments compare. "Sales 4, Apps 5, Handholding 3" is the comparison, and
+ * a closed dropdown reading "Department (All)" hides all three counts behind a
+ * click. Laid out, the bar answers the question without being used.
  *
- * Built on the same MultiSelect + checkbox list every other filter in the app
- * uses, so the interaction is already familiar.
+ * WHAT IT COSTS: the dropdown could select two departments at once; a tab bar
+ * picks one. That was a real capability and it is genuinely gone. It goes
+ * because two controls that can each filter the same column is two controls
+ * that can disagree, with no way for a reader to tell which one the table is
+ * obeying — and because the any-of rule the multi-select existed to express
+ * survives inside a single tab anyway (see rowInDepartment: a person in Sales
+ * and Apps appears under both).
+ *
+ * THE TABS ARE DERIVED, NOT DECLARED. See the deptTabs memo — the department
+ * roster is an admin-editable table, so any list hardcoded here starts rotting
+ * the day someone adds a department.
+ *
+ * ── NO `dark:` VARIANTS ──────────────────────────────────────────────────
+ * The rule section-chrome.tsx states for DASHBOARD_CARD, which is the card
+ * this bar sits inside: no dark theme is registered anywhere in the app, so
+ * Tailwind compiles `dark:` to a bare @media (prefers-color-scheme: dark)
+ * keyed on the reader's OS while the card underneath stays unconditionally
+ * white. `dark:bg-slate-800/80` would therefore paint a near-black bar onto a
+ * white card for anyone browsing in dark mode, and `dark:hover:text-white`
+ * would erase the inactive tabs on hover at 1.00:1.
  */
-function DepartmentSelect({
-  departments,
-  selected,
+function DepartmentTabs({
+  tabs,
+  active,
   onChange,
 }: {
-  departments: string[];
-  selected: string[];
-  onChange: (v: string[]) => void;
+  tabs: { key: string; label: string; count: number }[];
+  active: string;
+  onChange: (key: string) => void;
 }) {
-  const options = React.useMemo(
-    () => departments.map((d) => ({ value: d, label: d })),
-    [departments],
-  );
-  const summary =
-    selected.length === 0
-      ? "All"
-      : selected.length === 1
-        ? (selected[0] ?? "")
-        : `${selected.length} Selected`;
-
   return (
-    <MultiSelect
-      options={options}
-      selected={selected}
-      onChange={onChange}
-      renderTrigger={() => (
-        <span
-          className={`inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border bg-surface-card px-2.5 text-[13px] font-semibold transition-colors ${
-            selected.length > 0
-              ? "border-altus-red/40 text-altus-red-deep"
-              : "border-hairline text-ink-soft hover:border-hairline-strong"
-          }`}
-        >
-          <Users className="size-3.5 shrink-0" />
-          <span className="max-w-[130px] truncate">Department ({summary})</span>
-          <ChevronDown className="size-3.5 shrink-0 opacity-60" />
-        </span>
-      )}
-    />
+    <div
+      role="tablist"
+      aria-label="Filter by department"
+      /* `max-w-full overflow-x-auto` with `no-scrollbar` (app/globals.css —
+         the project's existing hide-the-bar utility): a real roster runs to a
+         dozen departments, which is wider than the card on a laptop. It scrolls
+         sideways rather than wrapping onto a second and third line, which is
+         the exact failure the chip strip before the dropdown had. */
+      className="no-scrollbar mb-4 inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1 text-xs font-bold"
+    >
+      {tabs.map((t) => {
+        const isActive = active === t.key;
+        return (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onChange(t.key)}
+            className={`flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 ${
+              isActive
+                ? "bg-white text-slate-900 shadow-sm transition-all"
+                : "text-slate-500 transition-colors hover:text-slate-900"
+            }`}
+          >
+            {t.label}
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold tabular-nums ${
+                isActive ? "bg-slate-100 text-slate-700" : "bg-slate-200 text-slate-600"
+              }`}
+            >
+              {t.count}
+            </span>
+          </button>
+        );
+      })}
+    </div>
   );
 }
