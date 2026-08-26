@@ -47,6 +47,9 @@ interface Draft {
 
 const DEFAULT_PRIORITY: TaskPriority = "not_imp_not_urgent";
 
+/** Tallest a suggestion popover gets before it scrolls: ~7 rows plus chrome. */
+const SUGGEST_MAX = 240;
+
 /** Priority enum → the {value,label} shape the house Select takes. */
 const PRIORITY_OPTIONS = TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }));
 
@@ -54,10 +57,13 @@ const CELL =
   "w-full bg-transparent px-2 py-1.5 text-[13px] text-ink-strong outline-none focus:bg-[color-mix(in_oklab,var(--color-altus-red)_5%,transparent)]";
 
 type TextKey = "title" | "subject" | "description";
-/** The free-text columns (date, Priority, Doer and Initiator are all pickers). */
-const TEXT_COLS: { key: TextKey; label: string; minW: number; list?: string; placeholder: string }[] = [
-  { key: "title", label: "Client Name", minW: 190, list: "tbg-clients", placeholder: "Client / task title" },
-  { key: "subject", label: "Subject", minW: 150, list: "tbg-subjects", placeholder: "Subject" },
+/** The free-text columns (date, Priority, Doer and Initiator are all pickers).
+ *  `suggest` names which prop feeds the cell's suggestion popover; a column
+ *  without one is a plain input. This replaced a `list` datalist id — see
+ *  SuggestInput for why the native control had to go. */
+const TEXT_COLS: { key: TextKey; label: string; minW: number; suggest?: "clients" | "subjects"; placeholder: string }[] = [
+  { key: "title", label: "Client Name", minW: 190, suggest: "clients", placeholder: "Client / task title" },
+  { key: "subject", label: "Subject", minW: 150, suggest: "subjects", placeholder: "Subject" },
   { key: "description", label: "Description", minW: 240, placeholder: "What needs doing?" },
 ];
 
@@ -99,6 +105,211 @@ function toISODate(raw: string): string {
     if (/^\d{4}$/.test(y) && +mm >= 1 && +mm <= 12 && +dd >= 1 && +dd <= 31) return `${y}-${mm}-${dd}`;
   }
   return "";
+}
+
+/* ------------------------------------------------------------------ */
+/* Suggest input — the in-app replacement for <datalist>.              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A free-text cell with a suggestion list.
+ *
+ * ── WHY NOT `<datalist>`, WHICH THIS REPLACES ────────────────────────────
+ * A datalist popup is painted by the BROWSER, not by the page. Three
+ * consequences, all of which were live bugs here:
+ *
+ *  1. It cannot be styled. Not "is hard to style" — `background`, `color` and
+ *     `border-radius` on a datalist or its options do nothing in Chrome. So on
+ *     Windows with the OS in dark mode the list rendered as dark chrome inside
+ *     a white modal, and no class could change it. That is the black dropdown.
+ *  2. It sits in the browser's own layer, above every z-index the page owns,
+ *     and it swallows wheel and pointer events aimed at the dialog underneath.
+ *  3. Its match rule is the browser's, not ours, and differs between engines.
+ *
+ * Rendering the list ourselves fixes all three at once and is what the rest of
+ * this grid already does — the header comment's "in-app components, so they
+ * render above the dialog and follow the app's own visual language rather than
+ * the OS's" was true of every picker except these two cells.
+ *
+ * FREE TEXT IS PRESERVED. This is a suggestion list, not a select: Client Name
+ * accepts values that are not in `options` (that is how a new client gets
+ * added), so typing never constrains the input and the popover is only ever an
+ * accelerator.
+ */
+function SuggestInput({
+  value,
+  onChange,
+  options,
+  placeholder,
+  className,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  options: string[];
+  placeholder: string;
+  className?: string;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [box, setBox] = React.useState<{ top: number; left: number; width: number; maxH: number } | null>(null);
+  const [active, setActive] = React.useState(0);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const listRef = React.useRef<HTMLDivElement>(null);
+
+  /* Case-insensitive contains, minus an option the user has already typed in
+     full — a lone suggestion identical to the input is noise. */
+  const q = value.trim().toLowerCase();
+  const filtered = React.useMemo(
+    () =>
+      options.filter((o) => {
+        const lo = o.toLowerCase();
+        return lo !== q && (!q || lo.includes(q));
+      }),
+    [options, q],
+  );
+
+  /* Identical geometry to MemberPicker, including the flip: a cell on the last
+     row of a tall grid would otherwise open its list past the viewport. */
+  const place = React.useCallback(() => {
+    const r = inputRef.current?.getBoundingClientRect();
+    if (!r) return;
+    const below = window.innerHeight - r.bottom - 8;
+    const above = r.top - 8;
+    const up = below < Math.min(SUGGEST_MAX, above) && above > below;
+    const maxH = Math.max(120, Math.min(SUGGEST_MAX, up ? above : below));
+    setBox({
+      top: up ? r.top - 4 - maxH : r.bottom + 4,
+      left: Math.max(8, Math.min(r.left, window.innerWidth - 232)),
+      width: Math.max(r.width, 200),
+      maxH,
+    });
+  }, []);
+
+  // `position: fixed` does not ride the dialog's scroll container, so without
+  // re-placing on scroll the panel detaches from its cell and hangs over
+  // unrelated rows. Capture phase catches ancestor scrolls, not just window.
+  React.useEffect(() => {
+    if (!open) return;
+    const reflow = () => place();
+    window.addEventListener("scroll", reflow, true);
+    window.addEventListener("resize", reflow);
+    return () => {
+      window.removeEventListener("scroll", reflow, true);
+      window.removeEventListener("resize", reflow);
+    };
+  }, [open, place]);
+
+  /* Close on outside click via a listener rather than a full-screen backdrop.
+     A `fixed inset-0` catcher is what used to eat every wheel event over the
+     modal, which is precisely the "frozen, will not scroll" symptom. The input
+     itself is excluded, so clicking into the field to edit never closes it. */
+  React.useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (panelRef.current?.contains(t) || inputRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  React.useEffect(() => {
+    listRef.current
+      ?.querySelector<HTMLElement>(`[data-idx="${active}"]`)
+      ?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  const show = open && filtered.length > 0;
+
+  function choose(v: string) {
+    onChange(v);
+    setOpen(false);
+    inputRef.current?.focus();
+  }
+
+  return (
+    <>
+      <input
+        ref={inputRef}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setActive(0);
+          place();
+          setOpen(true);
+        }}
+        onFocus={() => { place(); setActive(0); setOpen(true); }}
+        onKeyDown={(e) => {
+          if (!show) {
+            /* ArrowDown on a closed cell opens the full list — the keyboard
+               equivalent of clicking in, and the only way to browse the
+               options without typing a character first. */
+            if (e.key === "ArrowDown") { place(); setOpen(true); }
+            return;
+          }
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setActive((a) => Math.min(a + 1, filtered.length - 1));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setActive((a) => Math.max(a - 1, 0));
+          } else if (e.key === "Enter" && filtered[active]) {
+            e.preventDefault();
+            choose(filtered[active]);
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            setOpen(false);
+          }
+          /* Tab is deliberately NOT intercepted: this grid is keyboard-first
+             and Tab has to keep moving to the next cell. */
+        }}
+        onBlur={(e) => {
+          /* Close when focus leaves for anywhere outside the panel. Without
+             this, tabbing out of the cell leaves an orphaned list floating
+             over the grid. The panel itself is excluded so a mousedown on an
+             option still lands. */
+          if (panelRef.current?.contains(e.relatedTarget as Node)) return;
+          setOpen(false);
+        }}
+        placeholder={placeholder}
+        autoComplete="off"
+        className={className}
+      />
+
+      {show && box && typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="wg-fade-in fixed z-[300] flex flex-col overflow-hidden rounded-xl border bg-surface-card shadow-xl"
+            style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxH, borderColor: "var(--color-hairline-strong)" }}
+          >
+            {/* `slim-scroll` rather than the native bar: a 17px grey Windows
+                scrollbar inside a 200px popover is most of the popover.
+                overscroll-contain keeps a flick at the end of the list out of
+                the grid and the dialog behind it. */}
+            <div ref={listRef} className="slim-scroll flex-1 overflow-y-auto overscroll-contain py-1">
+              {filtered.map((o, idx) => (
+                <button
+                  key={o}
+                  type="button"
+                  data-idx={idx}
+                  /* mousedown, not click: the input holds focus, and a click
+                     handler fires only after the blur that would already have
+                     closed the panel out from under the pointer. */
+                  onMouseDown={(e) => { e.preventDefault(); choose(o); }}
+                  onMouseEnter={() => setActive(idx)}
+                  className={`flex w-full items-center px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong ${idx === active ? "bg-surface-soft" : ""}`}
+                >
+                  {o}
+                </button>
+              ))}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -462,8 +673,6 @@ export function TasksBulkGrid(props: {
 
   return (
     <div>
-      <datalist id="tbg-clients">{props.clients.map((c) => <option key={c} value={c} />)}</datalist>
-      <datalist id="tbg-subjects">{props.subjects.map((s) => <option key={s} value={s} />)}</datalist>
 
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <Sparkles size={15} className="text-altus-red" strokeWidth={2.4} />
@@ -549,13 +758,22 @@ export function TasksBulkGrid(props: {
                 <td className="border-b px-1 text-center align-middle text-[12px] font-bold tabular-nums text-ink-subtle" style={{ borderColor: "var(--color-hairline)" }}>{i + 1}</td>
                 {TEXT_COLS.map((c) => (
                   <td key={c.key} className="border-b border-l align-middle" style={{ borderColor: "var(--color-hairline)", minWidth: c.minW }}>
-                    <input
-                      value={r[c.key]}
-                      list={c.list}
-                      onChange={(e) => setCell(r.id, { [c.key]: e.target.value } as Partial<Draft>)}
-                      placeholder={c.placeholder}
-                      className={`${CELL} ${c.key === "title" ? "font-semibold" : ""}`}
-                    />
+                    {c.suggest ? (
+                      <SuggestInput
+                        value={r[c.key]}
+                        onChange={(v) => setCell(r.id, { [c.key]: v } as Partial<Draft>)}
+                        options={c.suggest === "clients" ? props.clients : props.subjects}
+                        placeholder={c.placeholder}
+                        className={`${CELL} ${c.key === "title" ? "font-semibold" : ""}`}
+                      />
+                    ) : (
+                      <input
+                        value={r[c.key]}
+                        onChange={(e) => setCell(r.id, { [c.key]: e.target.value } as Partial<Draft>)}
+                        placeholder={c.placeholder}
+                        className={CELL}
+                      />
+                    )}
                   </td>
                 ))}
                 <td className="border-b border-l align-middle" style={{ borderColor: "var(--color-hairline)", minWidth: 120 }}>
