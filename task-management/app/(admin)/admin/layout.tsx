@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { AdminShell } from "@/components/admin/admin-shell";
+import { getColumnPrefs } from "@/lib/table-prefs/server";
+import { ColumnPrefsProvider } from "@/components/ui/column-prefs-provider";
 
 // Never cache the admin shell — it is per-user (name/email/avatar) and must be
 // resolved fresh on every request so one user's render can never be served to
@@ -17,8 +19,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     redirect("/hub");
   }
   // Auto sign-out on idle was removed — sessions persist like a normal app.
+  // Per-user column arrangements for every admin table (see (app)/layout.tsx).
+  const columnPrefs = await getColumnPrefs(me.id);
   return (
-    <>
+    <ColumnPrefsProvider employeeId={me.id} initial={columnPrefs}>
       <AdminShell
         adminName={me.name}
         adminEmail={me.email}
@@ -27,6 +31,6 @@ export default async function AdminLayout({ children }: { children: ReactNode })
       >
         {children}
       </AdminShell>
-    </>
+    </ColumnPrefsProvider>
   );
 }

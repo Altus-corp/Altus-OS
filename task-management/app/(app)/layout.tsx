@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/current";
+import { getColumnPrefs } from "@/lib/table-prefs/server";
+import { ColumnPrefsProvider } from "@/components/ui/column-prefs-provider";
 import { accessFor } from "@/lib/auth/workspace-access";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { gateSkipActive } from "@/lib/auth/gate-skip";
@@ -44,6 +46,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // bottom both need it, and `accessFor` hits the DB for the employee's
   // departments — computing it twice would double that on every page.
   const access = await accessFor(me);
+
+  // Every column arrangement THIS user has saved, in one indexed query, so any
+  // table in any module renders in their own order on the first paint — no
+  // per-table fetch and no flash of the default layout. Fail-open: on error the
+  // map is empty and every table simply uses its code-declared order.
+  const columnPrefs = await getColumnPrefs(me.id);
 
   // Workspace access control: department-restricted rooms (e.g. Sales) are
   // reachable only by super-admins or members of that department. Everyone else
@@ -196,7 +204,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // status CLIENT-SIDE after mount (never a query on this SSR/dashboard load
   // path). Floats over any route without touching the chrome/layout branching.
   return (
-    <>
+    <ColumnPrefsProvider employeeId={me.id} initial={columnPrefs}>
       <KeyboardShortcuts />
       <FocusMode />
       {/* Number-row module shortcuts (1–9, 0), the keyboard half of the module
@@ -222,6 +230,6 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       >
         {children}
       </ChromeShell>
-    </>
+    </ColumnPrefsProvider>
   );
 }
