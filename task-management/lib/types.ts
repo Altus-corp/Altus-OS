@@ -182,6 +182,9 @@ export interface AgingRow {
   employeeName: string;
   buckets: Record<AgeBucketId, number>;
   total: number;
+  /** Legacy free-text department, used to split the heatmap into App vs
+   *  Non-App lanes. Null when the employee has none set. */
+  department: string | null;
 }
 
 export interface AgingHeatmapCell {

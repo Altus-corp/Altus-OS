@@ -157,9 +157,14 @@ function SortHeader({
          layout ever squeezes it. Belt and braces, cheap, and the failure it
          prevents ("8-" above "14") is one nobody reads as a bug in the CSS —
          they read it as a broken heading. */
+      /* The row now sets the weight and the near-black colour, so the ACTIVE
+         state can no longer be "bold + slate-900" — that was lighter than the
+         font-extrabold it sits among, which made the sorted column look thinner
+         than the six it outranks. Active goes heavier (font-black); inactive
+         only shifts hue on hover, since it is already at full contrast. */
       className={`group/sort inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap transition-colors ${
         col.center ? "w-full min-w-[56px] justify-center text-center" : ""
-      } ${active ? "font-bold text-slate-900" : "hover:text-slate-700"}`}
+      } ${active ? "font-black text-rose-700 dark:text-rose-300" : "hover:text-rose-700 dark:hover:text-rose-300"}`}
     >
       {col.label}
       {/* THE SAME THREE-STATE INDICATOR STATUS BY DOER USES — dim ⇅ when
@@ -394,7 +399,7 @@ export function PerformanceByPersonTable({
             {/* ── Desktop table ── */}
             <div className={isTransposed ? "hidden" : "max-md:hidden"}>
               <div
-                className="grid items-center gap-3 px-3 pb-2.5 text-[12px] font-black uppercase tracking-[0.08em] text-ink-subtle"
+                className="grid items-center gap-3 px-3 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm dark:text-slate-100"
                 style={{ gridTemplateColumns: COLS }}
               >
                 {SORT_COLS.map((c) => (

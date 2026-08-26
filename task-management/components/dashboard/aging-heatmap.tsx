@@ -77,6 +77,53 @@ const BUCKET_WEIGHT: Record<AgeBucketId, number> = {
 
 const CRITICAL_BUCKETS: AgeBucketId[] = ["31-45", "46-60", "60+"];
 
+/**
+ * Which departments count as the App side of the board.
+ *
+ * Matched on a word starting "app" rather than an exact allow-list, so the two
+ * areas that already exist — "App Devp" and "BSS App" — both land left without
+ * being named here, and a later "App Support" does too. An exact list would
+ * silently drop anyone in a department nobody remembered to add.
+ *
+ * Employees with NO department fall to Non-App. That is the deliberate default:
+ * Non-App is the larger, catch-all side, and an unset department is far more
+ * likely to be an ops hire nobody has filed than a developer.
+ */
+function isAppDepartment(department: string | null): boolean {
+  return department != null && /\bapp/i.test(department);
+}
+
+type EnrichedAgingRow = AgingRow & { risk: number };
+
+/**
+ * The ordering both columns use. Extracted from the single-list version so the
+ * App and Non-App columns cannot drift into sorting by different rules — they
+ * hold separate sort STATE, not separate sort LOGIC.
+ */
+function sortAgingRows(
+  rows: EnrichedAgingRow[],
+  mode: SortMode,
+  dir: SortDir,
+): EnrichedAgingRow[] {
+  const copy = [...rows];
+  // `desc` is the resting direction and it means WORST FIRST on every numeric
+  // column — the whole point of this board. Employee is the exception: A→Z is
+  // what a reader means by ascending on a name, so its default flips.
+  const flip = dir === "desc" ? 1 : -1;
+  const critical = (r: EnrichedAgingRow) =>
+    CRITICAL_BUCKETS.reduce((n, k) => n + r.buckets[k], 0);
+  if (mode === "employee") {
+    copy.sort((a, b) => -flip * a.employeeName.localeCompare(b.employeeName));
+  } else if (mode === "total") {
+    copy.sort((a, b) => flip * (b.total - a.total));
+  } else if (mode === "risk") {
+    copy.sort((a, b) => flip * (b.risk - a.risk));
+  } else {
+    copy.sort((a, b) => flip * (critical(b) - critical(a)));
+  }
+  return copy;
+}
+
 // Horizontal display order for THIS section only — oldest first, left → right:
 // 60+ · 46-60 · 31-45 · 21-30 · 15-20 · 8-14 · 4-7 · 0-3.
 // The canonical AGE_BUCKETS (db/enums.ts) deliberately stays youngest-first:
@@ -306,21 +353,12 @@ export function AgingHeatmap({
   me: { id: string; isAdmin: boolean };
 }) {
   const [open, setOpen] = React.useState(true);
+  /* The CARD-LEVEL sort. Since the board split into two independently sorted
+     columns this is no longer the only sort control — it is the MASTER the
+     columns adopt (see HeatmapColumn's `masterSort`), and it still orders the
+     transposed view and the exported report, neither of which is split. */
   const [sortMode, setSortMode] = React.useState<SortMode>("risk");
-  const [sortDir, setSortDir] = React.useState<SortDir>("desc");
-  /* Clicking the column already sorted flips it; a new column adopts its own
-     natural direction — names A→Z, counts worst-first. */
-  const onColumnSort = React.useCallback(
-    (key: SortMode) => {
-      if (key === sortMode) {
-        setSortDir((d) => (d === "desc" ? "asc" : "desc"));
-        return;
-      }
-      setSortMode(key);
-      setSortDir(key === "employee" ? "asc" : "desc");
-    },
-    [sortMode],
-  );
+  const sortDir: SortDir = "desc";
   const [ageFilter, setAgeFilter] = React.useState<AgeBucketId | null>(null);
   // Orientation, plus the transposed view's own sort. Both live here so
   // flipping back and forth never discards the other view's ordering — the
@@ -453,28 +491,30 @@ export function AgingHeatmap({
     [enrichedAll, ageFilter],
   );
 
-  const sorted = React.useMemo(() => {
-    const copy = [...enriched];
-    // `desc` is the resting direction and it means WORST FIRST on every numeric
-    // column — the whole point of this board. Employee is the exception: A→Z is
-    // what a reader means by ascending on a name, so its default flips.
-    const flip = sortDir === "desc" ? 1 : -1;
-    const critical = (r: (typeof copy)[number]) =>
-      CRITICAL_BUCKETS.reduce((n, k) => n + r.buckets[k], 0);
-    if (sortMode === "employee") {
-      copy.sort((a, b) => -flip * a.employeeName.localeCompare(b.employeeName));
-    } else if (sortMode === "total") {
-      copy.sort((a, b) => flip * (b.total - a.total));
-    } else if (sortMode === "risk") {
-      copy.sort((a, b) => flip * (b.risk - a.risk));
-    } else {
-      copy.sort((a, b) => flip * (critical(b) - critical(a)));
-    }
-    return copy;
-  }, [enriched, sortMode, sortDir]);
+  const sorted = React.useMemo(
+    () => sortAgingRows(enriched, sortMode, sortDir),
+    [enriched, sortMode, sortDir],
+  );
 
   const top12 = sorted.slice(0, 12);
-  const maxTotal = Math.max(...top12.map((r) => r.total), 1);
+
+  /* The App / Non-App split, partitioned AFTER search and age filtering so both
+     columns honour exactly the filters the single list did. */
+  const appRows = React.useMemo(
+    () => enriched.filter((r) => isAppDepartment(r.department)),
+    [enriched],
+  );
+  const nonAppRows = React.useMemo(
+    () => enriched.filter((r) => !isAppDepartment(r.department)),
+    [enriched],
+  );
+
+  /* Bar scale spans EVERY lane on the board, not just the twelve the transposed
+     view caps at: the split columns render all of their people, so a scale
+     taken from twelve would overflow the bars of everyone below them — and a
+     per-column scale would draw a 4-task lane the same width as a 40-task one
+     in the column beside it. */
+  const maxTotal = Math.max(...enriched.map((r) => r.total), 1);
 
   const totalAging = enriched.reduce((s, r) => s + r.total, 0);
 
@@ -656,29 +696,37 @@ export function AgingHeatmap({
                 />
               ) : (
                 <>
-                  <LaneHeader
-                    selected={ageFilter}
-                    onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
-                    sortMode={sortMode}
-                    sortDir={sortDir}
-                    onSort={onColumnSort}
-                  />
-                  {/* space-y-4 between people. The lanes used to be table
-                      rows divided by a hairline; with the bars this much
-                      thicker they need air between them instead, and a rule
-                      under a floating row reads as a stray underline. */}
-                  <div className="space-y-4 pt-3">
-                  {top12.map((r, i) => (
-                    <Lane
-                      key={r.employeeId}
-                      row={r}
-                      maxTotal={maxTotal}
-                      index={i}
-                      employeeTasks={cellTasks[r.employeeId] ?? {}}
-                      onDrill={openDrill}
-                      avatarUrl={avatarById[r.employeeId] ?? null}
+                  {/* The age legend renders ONCE, above both columns — it
+                      drives a single shared `ageFilter`, so duplicating it per
+                      column would show two controls for one piece of state. */}
+                  <div className="flex items-center border-b border-hairline px-3 pb-2.5 pt-1 max-md:hidden">
+                    <Legend
+                      selected={ageFilter}
+                      onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
                     />
-                  ))}
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-6 pt-2 lg:grid-cols-2">
+                    <HeatmapColumn
+                      title="App Employees"
+                      rows={appRows}
+                      maxTotal={maxTotal}
+                      cellTasks={cellTasks}
+                      avatarById={avatarById}
+                      onDrill={openDrill}
+                      emptyLabel="No App-team member is carrying pending work here."
+                      masterSort={sortMode}
+                    />
+                    <HeatmapColumn
+                      title="Non-App Employees"
+                      rows={nonAppRows}
+                      maxTotal={maxTotal}
+                      cellTasks={cellTasks}
+                      avatarById={avatarById}
+                      onDrill={openDrill}
+                      emptyLabel="No Operations member is carrying pending work here."
+                      masterSort={sortMode}
+                    />
                   </div>
                 </>
               )}
@@ -910,36 +958,30 @@ function SortCap({
   );
 }
 
-function LaneHeader({
-  selected,
-  onToggle,
+
+/**
+ * The sortable column caps for one lane list.
+ *
+ * The App / Non-App columns each need their OWN sort controls, but they share
+ * one age filter — so the legend above cannot come along for the ride. Two pill
+ * rows toggling the same `ageFilter` would look like two independent filters
+ * and behave like one, which is worse than either. The legend stays rendered
+ * once, above the split; only this row is per-column.
+ */
+function LaneSortRow({
   sortMode,
   sortDir,
   onSort,
 }: {
-  selected: AgeBucketId | null;
-  onToggle: (b: AgeBucketId) => void;
   sortMode: SortMode;
   sortDir: SortDir;
   onSort: (k: SortMode) => void;
 }) {
   return (
-    <>
-      {/* THE LEGEND GETS ITS OWN BAR AGAIN, above the column titles.
-          These pills have now moved three times, and the note that survived the
-          last move said their size is a function of WHERE they live rather than
-          a preference. That still holds: squeezed into the header's third cell
-          they had to sit on a 10px caption line and shrank to a 10px chip; back
-          on a row of their own they carry a pill the eye can actually read a
-          colour key from. */}
-      <div className="flex items-center border-b border-hairline px-3 pb-2.5 pt-1 max-md:hidden">
-        <Legend selected={selected} onToggle={onToggle} />
-      </div>
-
-      <div
-        className="mb-2 grid items-center gap-3 border-b border-hairline px-3 pb-2 pt-2 max-md:hidden"
-        style={{ gridTemplateColumns: LANE_COLUMNS }}
-      >
+    <div
+      className="mb-2 grid items-center gap-3 border-b border-hairline px-3 pb-2 pt-2 max-md:hidden"
+      style={{ gridTemplateColumns: LANE_COLUMNS }}
+    >
       <SortCap label="Employee" sortKey="employee" mode={sortMode} dir={sortDir} onSort={onSort} align="left" />
       <SortCap label="Risk" sortKey="risk" mode={sortMode} dir={sortDir} onSort={onSort} align="center" />
       <span className="min-w-0">
@@ -947,8 +989,114 @@ function LaneHeader({
       </span>
       <SortCap label="Total" sortKey="total" mode={sortMode} dir={sortDir} onSort={onSort} align="right" />
       <span aria-hidden />
+    </div>
+  );
+}
+
+/**
+ * One side of the split heatmap — App or Non-App — owning its own sort.
+ *
+ * The sort state lives HERE rather than in the parent precisely so the two
+ * columns are independent: sorting App by Total must not reorder Operations.
+ * Everything the lanes need to stay interactive (drill-through, cell tasks,
+ * avatars) is passed straight through untouched.
+ *
+ * `maxTotal` is deliberately NOT computed per column. Bar width is the visual
+ * comparison this board exists for, and scaling each side to its own busiest
+ * person would make a 4-task lane and a 40-task lane draw identical bars in
+ * adjacent columns.
+ */
+function HeatmapColumn({
+  title,
+  rows,
+  maxTotal,
+  cellTasks,
+  avatarById,
+  onDrill,
+  emptyLabel,
+  masterSort,
+}: {
+  title: string;
+  rows: EnrichedAgingRow[];
+  maxTotal: number;
+  cellTasks: Record<string, Record<string, HeatmapCellTask[]>>;
+  avatarById: Record<string, string | null>;
+  onDrill: (employeeId: string | null, bucketId: AgeBucketId | null) => void;
+  emptyLabel: string;
+  /** The card-level dropdown. Sets BOTH columns; each column's own caps then
+   *  override locally until the master changes again. */
+  masterSort: SortMode;
+}) {
+  const [sortMode, setSortMode] = React.useState<SortMode>(masterSort);
+  const [sortDir, setSortDir] = React.useState<SortDir>(
+    masterSort === "employee" ? "asc" : "desc",
+  );
+
+  /* Follow the card-level dropdown when it changes, without making this a
+     controlled component — the whole point is that a cap click here can then
+     diverge from the other column. Derived-state-during-render, the sanctioned
+     pattern: state, not a ref, so React sees the update. */
+  const [lastMaster, setLastMaster] = React.useState(masterSort);
+  if (masterSort !== lastMaster) {
+    setLastMaster(masterSort);
+    setSortMode(masterSort);
+    setSortDir(masterSort === "employee" ? "asc" : "desc");
+  }
+
+  /* Same rule as the single-list version: re-clicking the active column flips
+     it, a new column adopts its own natural direction. */
+  const onSort = React.useCallback(
+    (key: SortMode) => {
+      if (key === sortMode) {
+        setSortDir((d) => (d === "desc" ? "asc" : "desc"));
+        return;
+      }
+      setSortMode(key);
+      setSortDir(key === "employee" ? "asc" : "desc");
+    },
+    [sortMode],
+  );
+
+  const sorted = React.useMemo(
+    () => sortAgingRows(rows, sortMode, sortDir),
+    [rows, sortMode, sortDir],
+  );
+
+  return (
+    <section className="flex min-w-0 flex-col" aria-label={title}>
+      <div className="flex items-baseline gap-2 px-3 pb-1">
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm dark:text-slate-100">
+          {title}
+        </h3>
+        <span className="text-[11px] font-bold tabular-nums text-ink-subtle">
+          {sorted.length}
+        </span>
       </div>
-    </>
+
+      <LaneSortRow sortMode={sortMode} sortDir={sortDir} onSort={onSort} />
+
+      {/* The scroll container is PER COLUMN, not on the grid that holds them —
+          one scrollbar around both would move them together, which is the
+          opposite of independent scrolling. overscroll-contain keeps a flick at
+          the end of one column out of the page behind it. */}
+      <div className="max-h-[600px] space-y-4 overflow-y-auto overscroll-contain pr-1 pt-3">
+        {sorted.length === 0 ? (
+          <p className="px-3 py-6 text-[13px] font-semibold text-ink-subtle">{emptyLabel}</p>
+        ) : (
+          sorted.map((r, i) => (
+            <Lane
+              key={r.employeeId}
+              row={r}
+              maxTotal={maxTotal}
+              index={i}
+              employeeTasks={cellTasks[r.employeeId] ?? {}}
+              onDrill={onDrill}
+              avatarUrl={avatarById[r.employeeId] ?? null}
+            />
+          ))
+        )}
+      </div>
+    </section>
   );
 }
 
