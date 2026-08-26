@@ -261,7 +261,7 @@ export default async function WorkSessionReviewPage({ searchParams }: PageProps)
               <Camera size={20} strokeWidth={2.2} />
             </span>
             <p className="text-[13.5px] font-medium text-ink-subtle">
-              No project / remote workers yet. Set an employee&apos;s worker type to &quot;project remote&quot; to start logging sessions.
+              No project / remote workers yet. Set an employee&apos;s employee type to &quot;project remote&quot; to start logging sessions.
             </p>
           </div>
         ) : (

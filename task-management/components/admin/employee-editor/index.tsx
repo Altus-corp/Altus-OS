@@ -293,7 +293,7 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
     }
     if (p.workerType) {
       out.push({
-        label: "Worker Type",
+        label: "Employee Type",
         value: p.workerType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       });
     }

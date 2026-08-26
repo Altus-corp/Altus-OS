@@ -7,6 +7,9 @@ import { getMonthDashboard, type DashboardRow } from "@/lib/queries/attendance-s
 import { getMonthDashboardMerged } from "@/lib/queries/attendance-sheet-report";
 import { localDateString } from "@/lib/format";
 import { AttendanceDashboardTable } from "@/components/attendance/dashboard/dashboard-table";
+import { LiveStatusPanel } from "@/components/attendance/live-status-panel";
+import { loadLiveStatus } from "@/lib/attendance/analytics/live-status";
+import { getOrgSettings } from "@/lib/queries/org-settings";
 import { AttendanceMonthSelector } from "@/components/attendance/dashboard/month-selector";
 import { GenerateSalaryButton } from "@/components/attendance/dashboard/generate-salary-button";
 
@@ -49,6 +52,26 @@ export default async function AttendanceDashboardPage({ searchParams }: PageProp
 
   const todayISO = localDateString(DEFAULT_TZ);
   const { year, month } = resolveMonth(sp, todayISO);
+
+  // ── LIVE STATUS — "who's where right now" ────────────────────────────
+  // It belongs in the dashboard area, not on the screen an individual opens to
+  // clock in. Gated on isAdmin rather than on reaching this page: the route is
+  // open to the Accounts department too (requireFinanceAccess), and a
+  // whole-roster presence snapshot is a wider thing to hand out than a salary
+  // report. FAIL-SOFT — a bad read costs the panel, never the dashboard.
+  const live = me.isAdmin
+    ? await (async () => {
+        try {
+          const org = await getOrgSettings();
+          return await loadLiveStatus(todayISO, DEFAULT_TZ, {
+            lateAfter: org?.attLateAfter ?? null,
+            earlyBefore: org?.attEarlyBefore ?? null,
+          });
+        } catch {
+          return null;
+        }
+      })()
+    : null;
 
   // Months through July 2026 came from the HR sheet — show the MERGED view
   // (locked sheet counts + real punch times + app-native joiners). From August
@@ -184,6 +207,12 @@ export default async function AttendanceDashboardPage({ searchParams }: PageProp
         ) : (
           <AttendanceDashboardTable rows={rows} year={year} month={month} />
         )}
+
+        {live ? (
+          <div className="mt-6 max-w-[420px]">
+            <LiveStatusPanel status={live} />
+          </div>
+        ) : null}
       </PageShell>
     </>
   );

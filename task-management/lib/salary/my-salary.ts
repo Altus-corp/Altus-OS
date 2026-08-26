@@ -1,5 +1,5 @@
 import "server-only";
-import { assembleMonthInputs, computeForRow } from "./generate";
+import { refreshOpenMonthRun } from "./refresh-open-month";
 import { myRuns } from "@/lib/queries/salary";
 import { mySalaryBreakup } from "@/lib/queries/salary-breakup";
 import { isHourlyShift, asWorkerType, type WorkerType } from "@/lib/attendance/worker-type";
@@ -87,70 +87,6 @@ export function currentMonthKey(now: Date = new Date()): string {
 }
 
 /**
- * Compute the OPEN month live for one employee.
- *
- * `assembleMonthInputs` builds the whole org's inputs in a handful of batched
- * queries and we keep one row — the same cost the admin salary screen already
- * pays. Returns null when the employee has no row (no salary profile yet), which
- * the caller treats as "no live month", never as zero pay.
- *
- * Fail-soft: a live computation that throws must not take down a page whose
- * remaining months are perfectly readable.
- */
-async function liveMonth(
-  employeeId: string,
-  month: string,
-  hourly: boolean,
-): Promise<MySalaryMonth | null> {
-  // BOTH the assembly and the per-row computation sit inside the guard. The
-  // docstring above promises a throw here can never take the page down, and
-  // computeForRow throws on a malformed row just as readily as the query does.
-  let row: Awaited<ReturnType<typeof assembleMonthInputs>>[number] | undefined;
-  let b: ReturnType<typeof computeForRow>;
-  try {
-    const rows = await assembleMonthInputs(month);
-    row = rows.find((r) => r.employeeId === employeeId);
-    if (!row) return null;
-    b = computeForRow(row);
-  } catch (err) {
-    console.error("[my-salary] live compute failed for", month, err);
-    return null;
-  }
-  const overtimeAmount = b.overtimeAmount ?? 0;
-
-  return {
-    month,
-    label: monthLabel(month),
-    designation: null,
-    companyName: null,
-    source: "live",
-    monthlyCtc: b.monthlyCtc || row.annualCtc / 12,
-    // The base is the gross MINUS overtime, so the two lines on screen always
-    // add back up to the gross rather than double-counting it.
-    baseAmount: b.gross - overtimeAmount,
-    overtimeAmount,
-    gross: b.gross,
-    pt: b.pt,
-    advance: b.advances,
-    previousPending: b.pendingBalanceIn,
-    finalPayment: b.net,
-    salaryGiven: null,
-    paid: false,
-    hourly,
-    workedHours: b.workedHours ?? null,
-    targetHours: b.targetHours ?? null,
-    overtimeHours: b.overtimeHours ?? 0,
-    hourlyRate: b.hourlyRate ?? null,
-    present: b.payableDays,
-    absent: 0,
-    halfDay: 0,
-    finalWorkingDays: b.effectiveDays,
-    daysInMonth: row.daysInMonth,
-    remarks: null,
-  };
-}
-
-/**
  * Every month of this employee's pay, newest first.
  *
  * `workerType` decides only how the month is PRESENTED (hours vs days) — never
@@ -164,6 +100,19 @@ export async function loadMySalaryMonths(
   const wt: WorkerType = asWorkerType(workerType);
   const hourly = isHourlyShift(wt);
   const open = currentMonthKey(now);
+
+  // ── ONE NUMBER, EVERYWHERE ───────────────────────────────────────────
+  // This page used to COMPUTE the open month and show a figure that existed
+  // nowhere else — the payslip and the Accounts salary module read the stored
+  // run, which was only as current as the last Generate Salary. Same arithmetic,
+  // different moment, two different answers, and only one of them visible to the
+  // employee.
+  //
+  // Now the computation WRITES what it derives, so reading this page refreshes
+  // the row those other surfaces already read. Everything below is a plain read
+  // of stored rows. Fail-soft and throttled — see refreshOpenMonthRun; a refusal
+  // (paid out, recomputed moments ago) simply leaves the stored run in place.
+  await refreshOpenMonthRun(employeeId, open, now);
 
   // The two stored tiers load independently. If one fails — a column the DB has
   // not been migrated for yet, a stale pooled connection — it costs only its own
@@ -252,19 +201,5 @@ export async function loadMySalaryMonths(
   }
 
   // Tier 1 — the open month always wins.
-  const live = await liveMonth(employeeId, open, hourly);
-  if (live) {
-    const prior = byMonth.get(open);
-    byMonth.set(open, {
-      ...live,
-      // Keep the identity + disbursement facts a stored run knows and a live
-      // computation cannot: whether this month has already been paid out.
-      designation: prior?.designation ?? live.designation,
-      companyName: prior?.companyName ?? live.companyName,
-      salaryGiven: prior?.salaryGiven ?? null,
-      paid: prior?.paid ?? false,
-    });
-  }
-
   return [...byMonth.values()].sort((a, b) => b.month.localeCompare(a.month));
 }

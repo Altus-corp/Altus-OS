@@ -69,7 +69,7 @@ export function ScheduleFields({
   return (
     <>
       <Card title="Attendance & Work Schedule">
-        <Field label="Worker Type">
+        <Field label="Employee Type">
           <Select
             value={draft.workerType ?? (bulk ? NO_CHANGE : wt)}
             onValueChange={(v) =>

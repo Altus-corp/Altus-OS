@@ -6,10 +6,14 @@ import {
   Clock,
   CalendarCheck,
   CalendarX,
+  CalendarPlus,
+  PieChart,
+  Scale,
+  ShieldCheck,
+  Handshake,
   Home,
   Briefcase,
   Building2,
-  History,
 } from "lucide-react";
 import type {
   SelfAttendanceSummary,
@@ -19,26 +23,26 @@ import type {
 import { CardGrid } from "@/components/layout/card-grid";
 
 /**
- * THE attendance KPI bar — one bar, one period toggle, eight numbers.
+ * THE attendance KPI bar — one bar, one period toggle, every number.
  *
  * ── WHY ONE BAR ────────────────────────────────────────────────────────────
  * The attendance page used to carry this strip, a part-time week card and a
  * schedule summary, each stating the hours picture in its own units. Three
- * places to read one fact is three places for them to disagree, and they did:
- * the week card counted against a weekly target while this strip counted against
- * 9h x working-days. Everything the employee needs about "how am I doing" is now
- * here, and the other cards are gone rather than left to drift.
+ * places to read one fact is three places for them to disagree, and they did.
+ * Everything the employee needs about "how am I doing" is here, and the other
+ * cards are gone rather than left to drift.
  *
- * ── WHAT CHANGED IN THE NUMBERS ────────────────────────────────────────────
- * Late check-ins, early check-outs and half-days are no longer boxes. They are
- * inputs to the deduction, not outcomes — and they were three amber tiles for
- * what is ultimately one consequence, Salary Lost, which now leads.
+ * ── PLUS-MINUS, NOT TWO CLAMPED HALVES ─────────────────────────────────────
+ * Hours Balance is SIGNED. It used to be "hours to recover", which could only
+ * ever say you were behind — a month of overtime and a month exactly on target
+ * both read "0h". One signed number shows surplus and shortfall as what they
+ * are: the same measurement from opposite sides.
  *
- * HOURS TO GO vs HOURS TO RECOVER are deliberately different numbers, not two
- * renderings of one. "To go" is what remains of the whole period's target and
- * shrinks as the period runs out. "To recover" is the shortfall already accrued
- * against days that have been and gone — it is zero while you are on schedule,
- * and it is the one that means you owe time.
+ * ── REMOTE WORK IS ONE CONDITIONAL LINE ────────────────────────────────────
+ * WFH, On Field and Client Site are three tiles that are zero for most people
+ * most of the time. They collapse into a single "Remote / Outside Office" line
+ * that renders only when there IS something to say, and names only the modes
+ * that actually occurred. Three permanent zeroes is three tiles of nothing.
  */
 const PERIODS: { key: SelfPeriodKey; label: string }[] = [
   { key: "thisWeek", label: "This Week" },
@@ -51,7 +55,8 @@ const GREEN = "#15803d";
 const AMBER = "#b45309";
 const RED = "#b91c1c";
 const BLUE = "#1d4ed8";
-const VIOLET = "#6d28d9";
+const TEAL = "#0f766e";
+const SLATE = "#475569";
 
 interface Kpi {
   icon: React.ReactNode;
@@ -66,6 +71,10 @@ interface Kpi {
 }
 
 const h = (n: number) => `${Math.round(n * 10) / 10}h`;
+/** Always carries its sign — "+24.7h" / "-8.5h". A bare "24.7h" is ambiguous. */
+const signedH = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}${h(Math.abs(n))}`;
+/** 2.5 → "2.5", 3 → "3". Half-days survive; whole numbers don't grow a ".0". */
+const num = (n: number) => (n === Math.trunc(n) ? String(n) : n.toFixed(1));
 
 export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
   const [period, setPeriod] = React.useState<SelfPeriodKey>("thisWeek");
@@ -73,33 +82,33 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
   const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
   const met = s.requiredHours > 0 && s.workedHours >= s.requiredHours;
-  const hoursTone = met ? GREEN : s.hoursToRecover > 0 ? RED : AMBER;
+  const ahead = s.hoursBalance >= 0;
 
   const kpis: Kpi[] = [
     {
       icon: <Clock size={16} strokeWidth={2.4} />,
-      label: "Hours worked",
+      label: "Hrs worked",
       value: h(s.workedHours),
       sub: `/ ${h(s.requiredHours)}`,
       hint: met ? "Target met 🎉" : `${h(s.hoursToGo)} to go`,
-      tone: hoursTone,
+      tone: met ? GREEN : AMBER,
     },
     {
-      icon: <History size={16} strokeWidth={2.4} />,
-      label: "Hours to recover",
-      value: h(s.hoursToRecover),
-      // Naming the benchmark matters: "4h to recover" is meaningless without
-      // knowing what it is measured against.
-      hint: s.hoursToRecover > 0 ? `behind ${h(s.requiredElapsedHours)} so far` : "On schedule",
-      warn: s.hoursToRecover > 0,
-      tone: s.hoursToRecover > 0 ? RED : GREEN,
+      icon: <Scale size={16} strokeWidth={2.4} />,
+      label: "Hours balance",
+      value: signedH(s.hoursBalance),
+      // Naming the benchmark matters: "-8.5h" is meaningless without knowing
+      // what it is measured against.
+      hint: ahead ? "Surplus / overtime" : `behind ${h(s.requiredElapsedHours)} due so far`,
+      warn: !ahead,
+      tone: ahead ? GREEN : RED,
     },
     {
       icon: <CalendarCheck size={16} strokeWidth={2.4} />,
       label: "Effective days worked",
-      value: `${s.presentDays}`,
-      sub: `of ${s.workingDays}`,
-      // Says out loud what the denominator excludes, because "of 24" invites the
+      value: num(s.presentDays),
+      sub: `of ${num(s.workingDays)}`,
+      // Says out loud what the denominator excludes, because "of 26" invites the
       // reader to check it against the calendar and conclude it is wrong.
       hint: "Excludes holidays & weekly offs",
       tone: GREEN,
@@ -114,29 +123,47 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
     {
       icon: <CalendarX size={16} strokeWidth={2.4} />,
       label: "Days absent",
-      value: `${s.absentDays}`,
+      value: num(s.absentDays),
       warn: s.absentDays > 0,
       tone: RED,
     },
     {
-      icon: <Home size={16} strokeWidth={2.4} />,
-      label: "WFH days",
-      value: `${s.wfhDays}`,
-      tone: BLUE,
+      icon: <PieChart size={16} strokeWidth={2.4} />,
+      label: "Half days",
+      value: num(s.halfDays),
+      warn: s.halfDays > 0,
+      tone: AMBER,
     },
     {
-      icon: <Briefcase size={16} strokeWidth={2.4} />,
-      label: "On field days",
-      value: `${s.fieldDays}`,
-      tone: VIOLET,
+      icon: <CalendarPlus size={16} strokeWidth={2.4} />,
+      label: "Extra days worked",
+      value: num(s.extraDaysWorked),
+      hint: s.extraDaysWorked > 0 ? "Worked a holiday / weekly off" : undefined,
+      tone: TEAL,
     },
     {
-      icon: <Building2 size={16} strokeWidth={2.4} />,
-      label: "Client side days",
-      value: `${s.clientSiteDays}`,
-      tone: VIOLET,
+      icon: <ShieldCheck size={16} strokeWidth={2.4} />,
+      label: "Grace days",
+      value: num(s.graceDays),
+      hint: "Half-days forgiven this month",
+      tone: SLATE,
+    },
+    {
+      icon: <Handshake size={16} strokeWidth={2.4} />,
+      label: "Condoned days",
+      value: num(s.condonedDays),
+      hint: s.condonedDays > 0 ? "Waived off by admin" : undefined,
+      tone: SLATE,
     },
   ];
+
+  // Only the modes that actually happened. All three zero ⇒ the line is absent
+  // entirely rather than rendering "Remote Work: —".
+  const remote: { label: string; n: number; Icon: typeof Home }[] = [
+    { label: "WFH", n: s.wfhDays, Icon: Home },
+    { label: "On Field", n: s.fieldDays, Icon: Briefcase },
+    { label: "Client Site", n: s.clientSiteDays, Icon: Building2 },
+  ].filter((r) => r.n > 0);
 
   return (
     <section
@@ -178,9 +205,8 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
         </div>
       </div>
 
-      {/* Width-adaptive: all eight across on a real screen, reflowing smoothly
-          as the effective width drops (zoom / OS scaling / snapped window) —
-          no hard breakpoint jump that crams eight into a tight column. */}
+      {/* Width-adaptive: reflows smoothly as the effective width drops (zoom /
+          OS scaling / snapped window) rather than jumping at a breakpoint. */}
       <CardGrid min={150} gap="0.5rem">
         {kpis.map((k) => (
           <div
@@ -236,6 +262,27 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
           </div>
         ))}
       </CardGrid>
+
+      {remote.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-hairline px-3 py-2">
+          <span
+            className="text-[9.5px] font-bold uppercase tracking-wide"
+            style={{ color: BLUE }}
+          >
+            Remote / Outside Office
+          </span>
+          {remote.map(({ label, n, Icon }) => (
+            <span
+              key={label}
+              className="inline-flex items-center gap-1.5 text-[12.5px] font-bold text-ink-strong"
+            >
+              <Icon size={13} strokeWidth={2.4} style={{ color: BLUE }} />
+              {label}
+              <span className="tabular-nums">{n}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </section>
   );
 }

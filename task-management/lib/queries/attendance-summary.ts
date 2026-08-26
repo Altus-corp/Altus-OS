@@ -1,9 +1,11 @@
 import "server-only";
 import { and, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { employees, remoteWorkRequests, salaryProfiles } from "@/db/schema";
-import { WEEK_TARGET_MINUTES, weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
-import { asWorkerType, isHourlyShift } from "@/lib/attendance/worker-type";
+import { employees, remoteWorkRequests, salaryBreakup, salaryProfiles } from "@/db/schema";
+import { weekKeyOf } from "@/lib/attendance/hours-rule";
+import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
+import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
+import { getOrgSettings } from "@/lib/queries/org-settings";
 import {
   getEmployeeMonthStatus,
   NOT_JOINED_CODE,
@@ -50,11 +52,26 @@ export interface SelfPeriod extends AttendanceSummary {
   /** Simply requiredHours - workedHours. What is left of the period's target. */
   hoursToGo: number;
   /**
-   * The shortfall ALREADY accrued: hours owed against days that have been and
-   * gone. Zero while you are on or ahead of schedule, which is why it is a
-   * different number from `hoursToGo` and not a restatement of it.
+   * PLUS-MINUS HOURS — worked minus what was due on the days already elapsed.
+   * SIGNED: positive is surplus/overtime, negative is hours to recover. One
+   * number rather than two, because "+24.7" and "-8.5" are the same measurement
+   * read from opposite sides, and a pair of clamped fields let the two drift.
    */
-  hoursToRecover: number;
+  hoursBalance: number;
+  /** max(0, hoursBalance) — the surplus half, for the breakdown table. */
+  extraHours: number;
+  /** max(0, -hoursBalance) — the shortfall half. Was "hoursToRecover". */
+  lessHours: number;
+  /** Days worked on a holiday or weekly off (code "HP"), already paid double. */
+  extraDaysWorked: number;
+  /**
+   * Half-days that cost nothing: the 3-per-month allowance plus any the
+   * weekly-hours waiver absorbed. MONTH-SCOPED by nature — the allowance resets
+   * monthly — so the week view reports its containing month's figure.
+   */
+  graceDays: number;
+  /** Days an admin explicitly waived off (salary_breakup.waive_off_days). */
+  condonedDays: number;
   /** Approved days away from the office, by mode (migration 0205). */
   wfhDays: number;
   fieldDays: number;
@@ -156,18 +173,29 @@ function enrich(
   todayIso: string,
   dailyTargetHours: number,
   remote: { wfhDays: number; fieldDays: number; clientSiteDays: number },
+  forgiven: { graceDays: number; condonedDays: number },
 ): SelfPeriod {
   const requiredDays = periodRows.filter(isRequiredDay);
   const requiredHours = round1(requiredDays.length * dailyTargetHours);
   const requiredElapsedHours = round1(
     requiredDays.filter((d) => d.logDate <= todayIso).length * dailyTargetHours,
   );
+  // Signed, and derived ONCE so the two halves below can never disagree.
+  const hoursBalance = round1(base.workedHours - requiredElapsedHours);
+
   return {
     ...base,
     requiredHours,
     requiredElapsedHours,
     hoursToGo: round1(Math.max(0, requiredHours - base.workedHours)),
-    hoursToRecover: round1(Math.max(0, requiredElapsedHours - base.workedHours)),
+    hoursBalance,
+    extraHours: round1(Math.max(0, hoursBalance)),
+    lessHours: round1(Math.max(0, -hoursBalance)),
+    // "HP" is the code for a day worked on a holiday or weekly off. Counted from
+    // the period's own rows rather than a running total, so each period answers
+    // for itself.
+    extraDaysWorked: periodRows.filter((d) => d.code === "HP").length,
+    ...forgiven,
     ...remote,
   };
 }
@@ -215,6 +243,13 @@ export async function getSelfAttendanceSummary(
     db
       .select({
         workerType: employees.workerType,
+        weeklyOff: employees.weeklyOff,
+        attOfficialStart: employees.attOfficialStart,
+        attOfficialEnd: employees.attOfficialEnd,
+        attLateAfter: employees.attLateAfter,
+        attEarlyBefore: employees.attEarlyBefore,
+        attFullDayMinutes: employees.attFullDayMinutes,
+        attHalfDayMinutes: employees.attHalfDayMinutes,
         weeklyTargetMinutes: employees.weeklyTargetMinutes,
       })
       .from(employees)
@@ -252,21 +287,68 @@ export async function getSelfAttendanceSummary(
   const annualCtc = profile ? Number(profile.annualCtc) : 0;
   const monthlyGross = annualCtc > 0 ? annualCtc / 12 : 0;
 
-  // DAILY TARGET = weekly target / 6. The firm works a six-day week, so a
-  // full-timer's 54h lands on 9h/day and an hourly worker's 30h week lands on
-  // 5h/day — which is what makes "17.5h / 30h" read correctly for both without
-  // a second rule. `weeklyTargetMinutesFor` defaults to the PART-TIME 27h, so it
-  // is only consulted for the hourly archetypes; a full-timer falls back to the
-  // 54h week rather than being handed a part-timer's target.
-  const workerType = asWorkerType(emp?.workerType);
-  const weeklyTargetMinutes = isHourlyShift(workerType)
-    ? weeklyTargetMinutesFor(emp?.weeklyTargetMinutes)
-    : (emp?.weeklyTargetMinutes ?? 0) > 0
-      ? (emp?.weeklyTargetMinutes as number)
-      : WEEK_TARGET_MINUTES;
-  const dailyTargetHours = round1(weeklyTargetMinutes / 60 / 6);
+  // THE EMPLOYEE'S OWN SCHEDULE, from the one resolver the grader and the salary
+  // engine already share. This replaces a weekly-target/6 approximation: the
+  // resolver knows the real daily target for every archetype, so the KPI bar and
+  // the payslip can never disagree about what a day is worth.
+  const org = await getOrgSettings().catch(() => null);
+  const cfg = resolveEffectiveConfig(emp ?? {}, {
+    attLateAfter: org?.attLateAfter ?? null,
+    attEarlyBefore: org?.attEarlyBefore ?? null,
+    attFullDayHours: org?.attFullDayHours ?? null,
+    attHalfDayHours: org?.attHalfDayHours ?? null,
+  });
+  const dailyTargetHours = round1(cfg.dailyTargetMinutes / 60);
 
   const remote = (remoteRows ?? []) as RemoteDay[];
+
+  /**
+   * GRACE for one month, via the SAME reconciliation the salary engine runs.
+   * Both forgiveness routes count: the 3-per-month allowance (`warnedHalfDays`)
+   * and half-days the weekly-hours waiver absorbed — which deliberately do not
+   * consume a grace slot, so adding them is the only way the employee sees every
+   * half-day that cost them nothing.
+   */
+  const graceForMonth = (rows: DayRow[], monthKey: string): number => {
+    const graded = rows
+      .filter((d) => monthKeyOf(d.logDate) === monthKey && d.logDate <= todayIso)
+      .map((d) => ({
+        date: d.logDate,
+        weekKey: weekKeyOf(d.logDate),
+        code: d.code,
+        dayValue: d.dayValue,
+        workedMinutes: d.workedMinutes,
+        late: d.late,
+        leftEarly: d.leftEarly,
+      }));
+    if (!graded.length) return 0;
+    const r = reconcileMonth(graded, {
+      month: monthKey,
+      weeklyTargetMinutes: cfg.weeklyTargetMinutes,
+      waiverThresholdMinutes: cfg.waiverThresholdMinutes,
+      workingDaysPerWeek: cfg.workingDaysPerWeek,
+    });
+    return r.warnedHalfDays + r.waiverAbsorbedHalfDays;
+  };
+
+  // CONDONED — days an admin explicitly waived off. Read from salary_breakup,
+  // which is where that decision is already recorded with its note and author;
+  // inventing a second place to forgive a day would leave two answers.
+  const condonedByMonth = new Map<string, number>();
+  try {
+    const waived = await db
+      .select({ month: salaryBreakup.month, days: salaryBreakup.waiveOffDays })
+      .from(salaryBreakup)
+      .where(eq(salaryBreakup.employeeId, employeeId));
+    for (const w of waived) {
+      const key = String(w.month).slice(0, 7);
+      condonedByMonth.set(key, (condonedByMonth.get(key) ?? 0) + Number(w.days ?? 0));
+    }
+  } catch {
+    /* fail-soft: a missing waive-off read costs one number, never the page */
+  }
+  const condonedFor = (...months: string[]) =>
+    months.reduce((n, m) => n + (condonedByMonth.get(m) ?? 0), 0);
 
   const thisMonthRate = perDayRateFor(thisMonthStatus.days, monthlyGross);
   const lastMonthRate = perDayRateFor(lastMonthStatus.days, monthlyGross);
@@ -283,6 +365,10 @@ export async function getSelfAttendanceSummary(
     todayIso,
     dailyTargetHours,
     remoteCounts(remote, monthFrom, monthTo),
+    {
+      graceDays: graceForMonth(thisMonthStatus.days, `${curYear}-${String(curMonth).padStart(2, "0")}`),
+      condonedDays: condonedFor(`${curYear}-${String(curMonth).padStart(2, "0")}`),
+    },
   );
 
   // ── Last month ──
@@ -292,6 +378,10 @@ export async function getSelfAttendanceSummary(
     todayIso,
     dailyTargetHours,
     remoteCounts(remote, lastFrom, lastTo),
+    {
+      graceDays: graceForMonth(lastMonthStatus.days, `${lastYear}-${String(lastMonthNum).padStart(2, "0")}`),
+      condonedDays: condonedFor(`${lastYear}-${String(lastMonthNum).padStart(2, "0")}`),
+    },
   );
 
   // ── This week (Mon → today) — may straddle last & this month, so draw the
@@ -310,6 +400,12 @@ export async function getSelfAttendanceSummary(
     todayIso,
     dailyTargetHours,
     remoteCounts(remote, weekStart, weekEnd),
+    // The grace allowance resets MONTHLY, so a week reports the month it sits
+    // in. Prorating it to seven days would describe an allowance nobody has.
+    {
+      graceDays: graceForMonth(thisMonthStatus.days, `${curYear}-${String(curMonth).padStart(2, "0")}`),
+      condonedDays: condonedFor(`${curYear}-${String(curMonth).padStart(2, "0")}`),
+    },
   );
 
   // ── Last 3 months — one span (weeks stay intact across month borders).
@@ -323,6 +419,13 @@ export async function getSelfAttendanceSummary(
     todayIso,
     dailyTargetHours,
     remoteCounts(remote, spanFrom, spanTo),
+    {
+      graceDays:
+        graceForMonth(m2Status.days, `${m2.year}-${String(m2.month).padStart(2, "0")}`) +
+        graceForMonth(lastMonthStatus.days, `${lastYear}-${String(lastMonthNum).padStart(2, "0")}`) +
+        graceForMonth(thisMonthStatus.days, `${curYear}-${String(curMonth).padStart(2, "0")}`),
+      condonedDays: condonedFor(`${m2.year}-${String(m2.month).padStart(2, "0")}`, `${lastYear}-${String(lastMonthNum).padStart(2, "0")}`, `${curYear}-${String(curMonth).padStart(2, "0")}`),
+    },
   );
 
   return { thisWeek, thisMonth, lastMonth, last3Months, dailyTargetHours };

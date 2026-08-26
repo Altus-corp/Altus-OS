@@ -1391,7 +1391,7 @@ export function BroadcastComposer({
                   onToggle={(id) => toggle(designationIds, setDesignationIds, id)}
                 />
                 <ChipGroup
-                  title="Worker types"
+                  title="Employee types"
                   options={WORKER_TYPES.map((w) => ({ id: w, name: WORKER_TYPE_LABELS[w] }))}
                   selected={workerTypes}
                   onToggle={(id) => toggle(workerTypes, setWorkerTypes, id)}
