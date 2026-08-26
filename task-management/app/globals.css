@@ -2547,6 +2547,34 @@ html {
   box-shadow: 0 2px 10px -3px color-mix(in srgb, var(--color-altus-red) 6%, transparent);
 }
 
+/* A SLIM scrollbar, for lists that are long enough to need one but light
+   enough that the native bar dominates them. `no-scrollbar` hides the bar
+   outright, which is wrong here: these lists scroll, and a reader has to be
+   able to see that they do. 6px with a pill thumb that only darkens on hover
+   says "there is more" without becoming the loudest thing on the card.
+
+   Firefox gets `scrollbar-width: thin` — it has no ::-webkit pseudo-elements,
+   and leaving it out is how a "custom scrollbar" ends up custom in Chrome and
+   chunky grey everywhere else. */
+.slim-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-200, #e2e8f0) transparent;
+}
+.slim-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.slim-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.slim-scroll::-webkit-scrollbar-thumb {
+  background: #e2e8f0;
+  border-radius: 9999px;
+}
+.slim-scroll::-webkit-scrollbar-thumb:hover {
+  background: #cbd5e1;
+}
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
