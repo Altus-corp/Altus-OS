@@ -187,6 +187,27 @@ function enrich(
   // Signed, and derived ONCE so the two halves below can never disagree.
   const hoursBalance = round1(base.workedHours - requiredElapsedHours);
 
+  // ── EFFECTIVE DAYS: THE SAME COUNT MY SALARY SHOWS ──────────────────────────
+  // `summarize` reports `presentDays` as HOURS-RULE payable days (worked hours ÷
+  // ~9h), so a month of short-but-present days reads e.g. 17.5 while the My
+  // Salary page — and the payslip — count 21 days actually attended. Two screens,
+  // one fact, two numbers. We recount here with the EXACT partition My Salary
+  // uses (lib/salary/my-salary.ts): elapsed, joined, non-off days split into
+  // present (dayValue ≥ 1) / half (0.5) / absent (0). `summarize` is deliberately
+  // left alone, so the salary engine and report emails that read
+  // `AttendanceSummary` directly are unaffected; only the KPI bar's `SelfPeriod`
+  // is corrected, and it now agrees with My Salary day-for-day.
+  const workingRows = periodRows.filter(
+    (d) =>
+      d.logDate <= todayIso &&
+      d.code !== NOT_JOINED_CODE &&
+      !d.isWeeklyOff &&
+      !OFF_CODES.has(d.code),
+  );
+  const presentDays = workingRows.filter((d) => d.dayValue >= 1).length;
+  const halfDays = workingRows.filter((d) => d.dayValue === 0.5).length;
+  const absentDays = workingRows.filter((d) => d.dayValue === 0).length;
+
   return {
     ...base,
     requiredHours,
@@ -201,6 +222,12 @@ function enrich(
     extraDaysWorked: periodRows.filter((d) => d.code === "HP").length,
     ...forgiven,
     ...remote,
+    // Override AFTER the spread so the KPI's "Effective Days Worked" is the same
+    // present / working-days count My Salary renders, not the hours-rule figure.
+    presentDays,
+    workingDays: workingRows.length,
+    halfDays,
+    absentDays,
   };
 }
 

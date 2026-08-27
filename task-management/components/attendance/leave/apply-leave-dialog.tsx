@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, Check, X } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import {
   LEAVE_KIND_LABELS,
@@ -18,10 +18,15 @@ import {
   LEAVE_INPUT_RING,
   LeaveField,
   dayCountLabel,
+  prettyDate,
 } from "./leave-ui";
 
 /** The half of the day a boundary date carries. */
 type Portion = "full" | "half";
+
+const GREEN = "#15803d";
+const RED = "#b91c1c";
+const SLATE = "#475569";
 
 export interface ApplyLeaveDialogProps {
   today: string;
@@ -36,10 +41,12 @@ export interface ApplyLeaveDialogProps {
   paidRemaining: number;
   /** Whether paid leave is an entitlement at all (drives the guard's message). */
   paidEligible: boolean;
-  /** This period's entitlement and its name — the "leave credit" line. */
+  /** This period's entitlement and its name. Still accepted (the parent computes
+   *  it and the leave-credit logic is unchanged) but no longer shown in the
+   *  form — the standing balance lives on the Leave page, not inside every
+   *  application. */
   allowance: number;
   cycleLabel: string;
-  /** True while the employee is still on probation: nothing has accrued yet. */
   beforeProbation: boolean;
   /** The admin-editable dropdown (0208). Empty ⇒ the field is not rendered. */
   categories: readonly { id: string; name: string }[];
@@ -48,31 +55,29 @@ export interface ApplyLeaveDialogProps {
 /**
  * APPLY FOR LEAVE (0208).
  *
+ * ── TWO COLUMNS, ONE SCREEN ────────────────────────────────────────────────
+ * Leave Details (what and when) on the left, Request Details (why and how to
+ * reach you) on the right, so the form reads across rather than scrolls down.
+ * The "available leave credit" bar was removed from here — it stated a standing
+ * balance that belongs on the Leave page, not re-drawn inside every application,
+ * and it cost a row of vertical space the two-column layout exists to reclaim.
+ * The credit LOGIC is untouched: `paidRemaining` / `paidEligible` still drive
+ * the over-request guard below.
+ *
  * ── HALF DAYS SIT BESIDE THE DATE THEY BELONG TO ───────────────────────────
- * Each date carries its own Full / Half picker, because the two halves are not
- * the same half: on the START date "half" means you work the morning and leave
- * at lunch; on the END date it means you are back after lunch. A single
- * "half-day leave" checkbox — the obvious simpler design — cannot express "out
- * from Tuesday lunchtime, back Friday lunchtime", which is exactly the case
- * this was asked for.
- *
- * The running total does the arithmetic out loud, so nobody has to trust that
- * 24 Sep (2nd half) → 30 Sep (1st half) is six days rather than seven.
- *
- * ── THE CREDIT LINE IS SHOWN, NOT ASSUMED ──────────────────────────────────
- * The 4-and-3 half-year entitlement applies only to a CONFIRMED full-timer.
- * Everyone else is told why it does not apply to them, rather than finding an
- * unexplained absence where the number should be. An unstated rule gets asked
- * about once a month forever.
+ * Each boundary date carries its own Full / Half picker, because the two halves
+ * are not the same half: on the START date "half" means you work the morning and
+ * leave at lunch; on the END date it means you are back after lunch. The leave
+ * engine models a range with a half on the first and/or last day (intermediate
+ * days are always full), so the middle dates show as Full — and every real case
+ * this was asked for (out Tuesday lunchtime, back Friday lunchtime) is a boundary
+ * half. The running total does the arithmetic out loud.
  */
 export function ApplyLeaveDialog({
   today,
   allowedKinds,
   paidRemaining,
   paidEligible,
-  allowance,
-  cycleLabel,
-  beforeProbation,
   categories,
 }: ApplyLeaveDialogProps) {
   const router = useRouter();
@@ -99,6 +104,7 @@ export function ApplyLeaveDialog({
 
   const validRange = /^\d{4}-\d{2}-\d{2}$/.test(startDate) && endDate >= startDate;
   const days = validRange ? leaveDays({ startDate, endDate, startHalfDay, endHalfDay }) : null;
+  const dates = validRange ? eachDateInclusive(startDate, endDate) : [];
 
   // Over-request guard, mirrored from the server action so the employee is told
   // BEFORE submitting rather than after. The server is still the boundary.
@@ -181,7 +187,7 @@ export function ApplyLeaveDialog({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[90] bg-black/30" />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-[100] max-h-[calc(100dvh-32px)] w-full max-w-[480px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[16px] bg-surface-card p-5"
+          className="fixed left-1/2 top-1/2 z-[100] max-h-[calc(100dvh-32px)] w-[calc(100vw-24px)] max-w-[920px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[16px] bg-surface-card p-5 max-md:p-4"
           style={{
             border: "1px solid var(--color-hairline)",
             boxShadow: "0 24px 60px -30px rgba(15,23,42,0.5)",
@@ -216,240 +222,241 @@ export function ApplyLeaveDialog({
             </Dialog.Close>
           </div>
 
-          <LeaveCreditLine
-            paidEligible={paidEligible}
-            beforeProbation={beforeProbation}
-            allowance={allowance}
-            remaining={paidRemaining}
-            cycleLabel={cycleLabel}
-          />
+          <form onSubmit={onSubmit}>
+            <div className="grid grid-cols-1 gap-x-6 gap-y-4 md:grid-cols-2">
+              {/* ── LEFT: Leave Details ─────────────────────────────────── */}
+              <section className="space-y-3.5">
+                <ColumnHeading>Leave Details</ColumnHeading>
 
-          <form onSubmit={onSubmit} className="space-y-3.5">
-            <LeaveField label="Leave Type">
-              {allowedKinds.length === 1 ? (
+                <LeaveField label="Leave Type">
+                  {allowedKinds.length === 1 ? (
+                    <div
+                      className="rounded-lg px-3 py-2 text-[14px] font-medium text-ink-strong"
+                      style={{
+                        background: "var(--color-surface-soft)",
+                        border: "1px solid var(--color-hairline)",
+                      }}
+                    >
+                      {LEAVE_KIND_LABELS[allowedKinds[0]!]}
+                      <span className="ml-1.5 text-[12px] font-normal text-ink-subtle">
+                        (the only type available to you)
+                      </span>
+                    </div>
+                  ) : (
+                    <div
+                      role="radiogroup"
+                      aria-label="Leave type"
+                      className="grid grid-cols-2 gap-1 rounded-lg p-1"
+                      style={{
+                        background: "var(--color-surface-soft)",
+                        border: "1px solid var(--color-hairline)",
+                      }}
+                    >
+                      {allowedKinds.map((k) => {
+                        const active = kind === k;
+                        return (
+                          <button
+                            key={k}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            onClick={() => setKind(k)}
+                            className="rounded-md px-3 py-1.5 text-[13.5px] font-semibold transition-colors"
+                            style={
+                              active
+                                ? {
+                                    background: "var(--color-surface-card)",
+                                    color: "var(--color-ink-strong)",
+                                    boxShadow: "0 1px 3px rgba(15,23,42,0.12)",
+                                  }
+                                : { background: "transparent", color: "var(--color-ink-subtle)" }
+                            }
+                          >
+                            {LEAVE_KIND_LABELS[k]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </LeaveField>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <LeaveField label="From Date" htmlFor="leave-start">
+                    <input
+                      id="leave-start"
+                      required
+                      type="date"
+                      value={startDate}
+                      onChange={(e) => {
+                        setStartDate(e.target.value);
+                        if (endDate < e.target.value) setEndDate(e.target.value);
+                      }}
+                      className={`${LEAVE_INPUT_CLASS} tabular-nums`}
+                      style={LEAVE_INPUT_RING}
+                    />
+                  </LeaveField>
+                  <LeaveField label="To Date" htmlFor="leave-end">
+                    <input
+                      id="leave-end"
+                      required
+                      type="date"
+                      value={endDate}
+                      min={startDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className={`${LEAVE_INPUT_CLASS} tabular-nums`}
+                      style={LEAVE_INPUT_RING}
+                    />
+                  </LeaveField>
+                </div>
+
+                <LeaveField label="Leave Duration">
+                  <DurationByDate
+                    dates={dates}
+                    singleDay={singleDay}
+                    startPortion={startPortion}
+                    endPortion={endPortion}
+                    setStartPortion={setStartPortion}
+                    setEndPortion={setEndPortion}
+                  />
+                </LeaveField>
+
                 <div
-                  className="rounded-lg px-3 py-2 text-[14px] font-medium text-ink-strong"
+                  className="flex items-center justify-between rounded-lg px-3 py-2"
                   style={{
                     background: "var(--color-surface-soft)",
                     border: "1px solid var(--color-hairline)",
                   }}
                 >
-                  {LEAVE_KIND_LABELS[allowedKinds[0]!]}
-                  <span className="ml-1.5 text-[12px] font-normal text-ink-subtle">
-                    (the only type available to you)
+                  <span className="text-[12.5px] font-semibold text-ink-soft">Total Days</span>
+                  <span
+                    className="text-[15px] font-bold tabular-nums text-ink-strong"
+                    aria-live="polite"
+                  >
+                    {days == null ? "—" : dayCountLabel(days)}
                   </span>
                 </div>
-              ) : (
-                <div
-                  role="radiogroup"
-                  aria-label="Leave type"
-                  className="grid grid-cols-2 gap-1 rounded-lg p-1"
-                  style={{
-                    background: "var(--color-surface-soft)",
-                    border: "1px solid var(--color-hairline)",
-                  }}
-                >
-                  {allowedKinds.map((k) => {
-                    const active = kind === k;
-                    return (
-                      <button
-                        key={k}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => setKind(k)}
-                        className="rounded-md px-3 py-1.5 text-[13.5px] font-semibold transition-colors"
-                        style={
-                          active
-                            ? {
-                                background: "var(--color-surface-card)",
-                                color: "var(--color-ink-strong)",
-                                boxShadow: "0 1px 3px rgba(15,23,42,0.12)",
-                              }
-                            : { background: "transparent", color: "var(--color-ink-subtle)" }
-                        }
-                      >
-                        {LEAVE_KIND_LABELS[k]}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </LeaveField>
+              </section>
 
-            {categories.length > 0 && (
-              <LeaveField label="Leave Category" htmlFor="leave-category">
-                <select
-                  id="leave-category"
-                  value={categoryId}
-                  onChange={(e) => setCategoryId(e.target.value)}
-                  className={LEAVE_INPUT_CLASS}
-                  style={LEAVE_INPUT_RING}
-                >
-                  <option value="">Select a category…</option>
-                  {categories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </LeaveField>
-            )}
+              {/* ── RIGHT: Request Details ──────────────────────────────── */}
+              <section className="space-y-3.5">
+                <ColumnHeading>Request Details</ColumnHeading>
 
-            <div className="grid grid-cols-2 gap-3">
-              <LeaveField label="From Date" htmlFor="leave-start">
-                <input
-                  id="leave-start"
-                  required
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    if (endDate < e.target.value) setEndDate(e.target.value);
-                  }}
-                  className={`${LEAVE_INPUT_CLASS} tabular-nums`}
-                  style={LEAVE_INPUT_RING}
-                />
-                <PortionToggle
-                  ariaLabel="Start date portion"
-                  value={startPortion}
-                  onChange={setStartPortion}
-                  halfLabel={singleDay ? "Half day" : "2nd half"}
-                />
-              </LeaveField>
-              <LeaveField label="To Date" htmlFor="leave-end">
-                <input
-                  id="leave-end"
-                  required
-                  type="date"
-                  value={endDate}
-                  min={startDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className={`${LEAVE_INPUT_CLASS} tabular-nums`}
-                  style={LEAVE_INPUT_RING}
-                />
-                {singleDay ? (
-                  <p className="mt-1.5 text-[11.5px] text-ink-subtle">
-                    Same day — set the portion on the left.
-                  </p>
-                ) : (
-                  <PortionToggle
-                    ariaLabel="End date portion"
-                    value={endPortion}
-                    onChange={setEndPortion}
-                    halfLabel="1st half"
-                  />
+                {categories.length > 0 && (
+                  <LeaveField label="Leave Category" htmlFor="leave-category">
+                    <select
+                      id="leave-category"
+                      value={categoryId}
+                      onChange={(e) => setCategoryId(e.target.value)}
+                      className={LEAVE_INPUT_CLASS}
+                      style={LEAVE_INPUT_RING}
+                    >
+                      <option value="">Select a category…</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </LeaveField>
                 )}
-              </LeaveField>
-            </div>
 
-            <div
-              className="flex items-center justify-between rounded-lg px-3 py-2"
-              style={{
-                background: "var(--color-surface-soft)",
-                border: "1px solid var(--color-hairline)",
-              }}
-            >
-              <span className="text-[12.5px] font-semibold text-ink-soft">Total Days</span>
-              <span
-                className="text-[14px] font-bold tabular-nums text-ink-strong"
-                aria-live="polite"
-              >
-                {days == null ? "—" : dayCountLabel(days)}
-              </span>
-            </div>
+                <LeaveField label="Leave Reason" hint="optional" htmlFor="leave-reason">
+                  <textarea
+                    id="leave-reason"
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="e.g. Family function in Surat"
+                    className={`${LEAVE_INPUT_CLASS} resize-y`}
+                    style={LEAVE_INPUT_RING}
+                  />
+                </LeaveField>
 
-            <LeaveField label="Leave Reason" hint="optional" htmlFor="leave-reason">
-              <textarea
-                id="leave-reason"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                maxLength={1000}
-                rows={3}
-                placeholder="e.g. Family function in Surat"
-                className={`${LEAVE_INPUT_CLASS} resize-y`}
-                style={LEAVE_INPUT_RING}
-              />
-            </LeaveField>
+                <fieldset className="space-y-2.5">
+                  <legend className="mb-1.5 text-[12px] font-semibold text-ink-soft">
+                    While you&rsquo;re away
+                  </legend>
+                  <ChoiceRow
+                    label="Available on personal phone"
+                    value={personalPhone}
+                    onChange={setPersonalPhone}
+                    options={[
+                      { value: "yes", label: "Yes" },
+                      { value: "no", label: "No" },
+                    ]}
+                  />
+                  <ChoiceRow
+                    label="Available on office phone"
+                    value={officePhone}
+                    onChange={setOfficePhone}
+                    options={(["yes", "no", "na"] as const).map((v) => ({
+                      value: v,
+                      label: OFFICE_PHONE_AVAILABILITY_LABELS[v],
+                    }))}
+                  />
+                  <ChoiceRow
+                    label="Computer & internet access"
+                    value={computer}
+                    onChange={setComputer}
+                    options={[
+                      { value: "yes", label: "Yes" },
+                      { value: "no", label: "No" },
+                    ]}
+                  />
+                </fieldset>
+              </section>
 
-            {/* ── Reachability ─────────────────────────────────────────── */}
-            <fieldset className="space-y-2.5">
-              <legend className="mb-1.5 text-[12px] font-semibold text-ink-soft">
-                While you&rsquo;re away
-              </legend>
-              <ChoiceRow
-                label="Available on personal phone"
-                value={personalPhone}
-                onChange={setPersonalPhone}
-                options={[
-                  { value: "yes", label: "Yes" },
-                  { value: "no", label: "No" },
-                ]}
-              />
-              <ChoiceRow
-                label="Available on office phone"
-                value={officePhone}
-                onChange={setOfficePhone}
-                options={(["yes", "no", "na"] as const).map((v) => ({
-                  value: v,
-                  label: OFFICE_PHONE_AVAILABILITY_LABELS[v],
-                }))}
-              />
-              <ChoiceRow
-                label="Computer & internet access"
-                value={computer}
-                onChange={setComputer}
-                options={[
-                  { value: "yes", label: "Yes" },
-                  { value: "no", label: "No" },
-                ]}
-              />
-            </fieldset>
-
-            {kind === "unpaid" && (
-              <p className="text-[12px] text-ink-subtle">
-                Approved unpaid leave marks these dates Absent and the applicable
-                salary is deducted.
-              </p>
-            )}
-
-            {(error || overBalance) && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg px-3 py-2 text-[13px] font-medium"
-                style={{
-                  background: "rgba(225,6,0,0.06)",
-                  color: "#A80400",
-                  border: "1px solid rgba(225,6,0,0.22)",
-                }}
-              >
-                <AlertCircle size={14} strokeWidth={2.4} className="mt-0.5 shrink-0" />
-                {error ??
-                  `You have ${paidRemaining} paid ${paidRemaining === 1 ? "day" : "days"} left this period.`}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  className="wg-btn rounded-lg px-3.5 py-2 text-[13.5px] font-semibold text-ink-soft"
-                  style={{ border: "1px solid var(--color-hairline)" }}
+              {/* ── FOOTER (full width) ─────────────────────────────────── */}
+              <div className="md:col-span-2">
+                {(error || overBalance) && (
+                  <div
+                    role="alert"
+                    className="mb-3 flex items-start gap-2 rounded-lg px-3 py-2 text-[13px] font-medium"
+                    style={{
+                      background: "rgba(225,6,0,0.06)",
+                      color: "#A80400",
+                      border: "1px solid rgba(225,6,0,0.22)",
+                    }}
+                  >
+                    <AlertCircle size={14} strokeWidth={2.4} className="mt-0.5 shrink-0" />
+                    {error ??
+                      `You have ${paidRemaining} paid ${paidRemaining === 1 ? "day" : "days"} left this period.`}
+                  </div>
+                )}
+                <div
+                  className="flex flex-wrap items-center justify-between gap-3 border-t pt-3.5"
+                  style={{ borderColor: "var(--color-hairline)" }}
                 >
-                  Cancel
-                </button>
-              </Dialog.Close>
-              <button
-                type="submit"
-                disabled={pending || overBalance}
-                className="wg-btn rounded-lg px-4 py-2 text-[13.5px] font-semibold text-white disabled:opacity-50"
-                style={{
-                  background: "linear-gradient(135deg, #E10600, #A80400)",
-                  boxShadow: "0 3px 12px -6px rgba(225,6,0,0.55)",
-                }}
-              >
-                {pending ? "Submitting…" : "Submit Leave Request"}
-              </button>
+                  <p className="max-w-[52ch] text-[12px] text-ink-subtle">
+                    {kind === "unpaid"
+                      ? "Approved unpaid leave marks these dates Absent and the applicable salary is deducted."
+                      : ""}
+                  </p>
+                  <div className="ml-auto flex gap-2">
+                    <Dialog.Close asChild>
+                      <button
+                        type="button"
+                        className="wg-btn rounded-lg px-3.5 py-2 text-[13.5px] font-semibold text-ink-soft"
+                        style={{ border: "1px solid var(--color-hairline)" }}
+                      >
+                        Cancel
+                      </button>
+                    </Dialog.Close>
+                    <button
+                      type="submit"
+                      disabled={pending || overBalance}
+                      className="wg-btn rounded-lg px-4 py-2 text-[13.5px] font-semibold text-white disabled:opacity-50"
+                      style={{
+                        background: "linear-gradient(135deg, #E10600, #A80400)",
+                        boxShadow: "0 3px 12px -6px rgba(225,6,0,0.55)",
+                      }}
+                    >
+                      {pending ? "Submitting…" : "Submit Leave Request"}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
           </form>
         </Dialog.Content>
@@ -458,77 +465,170 @@ export function ApplyLeaveDialog({
   );
 }
 
+/** Small uppercase section label heading a column. */
+function ColumnHeading({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
+      {children}
+    </p>
+  );
+}
+
+/** Every calendar date from `start` to `end` inclusive (YYYY-MM-DD), UTC so it
+ *  never drifts across a DST boundary. Bounded so a mis-typed range can't spin. */
+function eachDateInclusive(start: string, end: string): string[] {
+  const out: string[] = [];
+  const [y, m, d] = start.split("-").map(Number) as [number, number, number];
+  const cur = new Date(Date.UTC(y, m - 1, d));
+  for (let i = 0; i < 400; i++) {
+    const iso = cur.toISOString().slice(0, 10);
+    out.push(iso);
+    if (iso >= end) break;
+    cur.setUTCDate(cur.getUTCDate() + 1);
+  }
+  return out;
+}
+
 /**
- * "Available leave credit" — the one line that states the 4-and-3 rule and this
- * person's standing under it.
- *
- * Three distinct cases, each said plainly rather than collapsed into a number:
- * not entitled at all, entitled but not yet confirmed, and entitled with a
- * balance. A blank where a number should be reads as a bug; a bare "0 of 0"
- * reads as an accusation.
+ * The per-date duration list. A single day is one Full / Half toggle; a range
+ * lists each date, with the FIRST and LAST selectable (they map to the leave's
+ * start/end half-day). Intermediate dates are Full — the leave engine has no
+ * per-day portion for them — and say so once, quietly, rather than looking
+ * broken. A long range collapses its middle so the list never runs off-screen.
  */
-function LeaveCreditLine({
-  paidEligible,
-  beforeProbation,
-  allowance,
-  remaining,
-  cycleLabel,
+function DurationByDate({
+  dates,
+  singleDay,
+  startPortion,
+  endPortion,
+  setStartPortion,
+  setEndPortion,
 }: {
-  paidEligible: boolean;
-  beforeProbation: boolean;
-  allowance: number;
-  remaining: number;
-  cycleLabel: string;
+  dates: string[];
+  singleDay: boolean;
+  startPortion: Portion;
+  endPortion: Portion;
+  setStartPortion: (v: Portion) => void;
+  setEndPortion: (v: Portion) => void;
 }) {
-  const body = !paidEligible
-    ? "Paid leave isn't part of your employment type — unpaid leave only."
-    : beforeProbation
-      ? "Paid leave starts accruing once you're confirmed."
-      : `${remaining} of ${allowance} left for ${cycleLabel}.`;
+  if (dates.length === 0) {
+    return (
+      <div
+        className="rounded-lg px-3 py-2 text-[12.5px] text-ink-subtle"
+        style={{ background: "var(--color-surface-soft)", border: "1px solid var(--color-hairline)" }}
+      >
+        Pick a valid date range.
+      </div>
+    );
+  }
+
+  if (singleDay) {
+    return (
+      <FullHalfToggle
+        value={startPortion}
+        onChange={setStartPortion}
+        halfLabel="Half Day"
+        ariaLabel="Leave duration"
+      />
+    );
+  }
+
+  const first = dates[0]!;
+  const last = dates[dates.length - 1]!;
+  const middle = dates.slice(1, -1);
+  const collapse = middle.length > 12;
 
   return (
     <div
-      className="mb-4 rounded-lg px-3 py-2.5"
-      style={{
-        background: "var(--color-surface-soft)",
-        border: "1px solid var(--color-hairline)",
-      }}
+      className="space-y-1 rounded-lg p-1.5"
+      style={{ background: "var(--color-surface-soft)", border: "1px solid var(--color-hairline)" }}
     >
-      <p className="text-[12px] font-semibold text-ink-soft">Available leave credit</p>
-      <p className="mt-0.5 text-[13px] text-ink-strong">{body}</p>
-      {paidEligible && !beforeProbation && (
-        <p className="mt-1 text-[11.5px] text-ink-subtle">
-          4 paid leaves Oct–Mar, 3 Apr–Sep. Unused days are paid out when the period closes.
+      <DateRow iso={first} editable portion={startPortion} onChange={setStartPortion} halfLabel="2nd half" />
+
+      {collapse ? (
+        <p className="px-1.5 py-1 text-[11.5px] text-ink-subtle">
+          {middle.length} days in between · Full day
         </p>
+      ) : (
+        middle.map((iso) => <DateRow key={iso} iso={iso} editable={false} />)
+      )}
+
+      <DateRow iso={last} editable portion={endPortion} onChange={setEndPortion} halfLabel="1st half" />
+
+      <p className="px-1.5 pt-0.5 text-[11px] text-ink-subtle">
+        Half-days apply to the first and last day of the range.
+      </p>
+    </div>
+  );
+}
+
+/** One date in the duration list: label + either a Full/Half toggle or a static
+ *  "Full day" chip for the intermediate dates. */
+function DateRow({
+  iso,
+  editable,
+  portion,
+  onChange,
+  halfLabel,
+}: {
+  iso: string;
+  editable: boolean;
+  portion?: Portion;
+  onChange?: (v: Portion) => void;
+  halfLabel?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+      <span className="text-[12.5px] font-medium tabular-nums text-ink-strong">
+        {prettyDate(iso)}
+      </span>
+      {editable && portion && onChange ? (
+        <FullHalfToggle
+          value={portion}
+          onChange={onChange}
+          halfLabel={halfLabel ?? "Half day"}
+          ariaLabel={`Duration for ${prettyDate(iso)}`}
+          compact
+        />
+      ) : (
+        <span
+          className="rounded-md px-2.5 py-1 text-[11.5px] font-semibold text-ink-subtle"
+          style={{ background: "var(--color-surface-card)", border: "1px solid var(--color-hairline)" }}
+        >
+          Full day
+        </span>
       )}
     </div>
   );
 }
 
-/** Full / Half, sitting directly under the date it applies to. */
-function PortionToggle({
+/** Full / Half segmented control. `compact` shrinks it for the per-date rows. */
+function FullHalfToggle({
   value,
   onChange,
   halfLabel,
   ariaLabel,
+  compact = false,
 }: {
   value: Portion;
   onChange: (v: Portion) => void;
   halfLabel: string;
   ariaLabel: string;
+  compact?: boolean;
 }) {
   const options: { v: Portion; label: string }[] = [
-    { v: "full", label: "Full day" },
+    { v: "full", label: "Full Day" },
     { v: "half", label: halfLabel },
   ];
   return (
     <div
       role="radiogroup"
       aria-label={ariaLabel}
-      className="mt-1.5 grid grid-cols-2 gap-1 rounded-lg p-1"
+      className={`grid grid-cols-2 gap-1 rounded-lg ${compact ? "p-0.5" : "p-1"}`}
       style={{
-        background: "var(--color-surface-soft)",
+        background: "var(--color-surface-card)",
         border: "1px solid var(--color-hairline)",
+        minWidth: compact ? 152 : undefined,
       }}
     >
       {options.map((o) => {
@@ -540,11 +640,13 @@ function PortionToggle({
             role="radio"
             aria-checked={active}
             onClick={() => onChange(o.v)}
-            className="rounded-md px-2 py-1 text-[12px] font-semibold transition-colors"
+            className={`rounded-md font-semibold transition-colors ${
+              compact ? "px-2 py-1 text-[11.5px]" : "px-3 py-1.5 text-[13px]"
+            }`}
             style={
               active
                 ? {
-                    background: "var(--color-surface-card)",
+                    background: "var(--color-surface-soft)",
                     color: "var(--color-ink-strong)",
                     boxShadow: "0 1px 3px rgba(15,23,42,0.12)",
                   }
@@ -560,11 +662,13 @@ function PortionToggle({
 }
 
 /**
- * One reachability question.
+ * One reachability question, Yes = green / No = red, everything else neutral.
  *
- * Answers are OPTIONAL and start UNSET — the columns are nullable precisely so
- * "didn't say" stays distinguishable from "said no". Defaulting a radio to Yes
- * would put a commitment in the record that nobody made.
+ * The selected state is never colour ALONE: the chosen answer also gains a tick,
+ * a solid tinted fill and a heavier border, so it reads for a colour-blind user
+ * and in a screenshot. Answers are OPTIONAL and start UNSET — the columns are
+ * nullable so "didn't say" stays distinct from "said no" — and clicking the
+ * chosen answer again clears it, so one given by accident can be taken back.
  */
 function ChoiceRow({
   label,
@@ -580,37 +684,33 @@ function ChoiceRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-[12.5px] text-ink-soft">{label}</span>
-      <div
-        role="radiogroup"
-        aria-label={label}
-        className="inline-flex gap-1 rounded-lg p-1"
-        style={{
-          background: "var(--color-surface-soft)",
-          border: "1px solid var(--color-hairline)",
-        }}
-      >
+      <div role="radiogroup" aria-label={label} className="inline-flex gap-1.5">
         {options.map((o) => {
           const active = value === o.value;
+          const tone = o.value === "yes" ? GREEN : o.value === "no" ? RED : SLATE;
           return (
             <button
               key={o.value}
               type="button"
               role="radio"
               aria-checked={active}
-              // Clicking the chosen answer again clears it, so one given by
-              // accident can be taken back rather than only changed.
               onClick={() => onChange(active ? "" : o.value)}
-              className="rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors"
+              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors"
               style={
                 active
                   ? {
-                      background: "var(--color-surface-card)",
-                      color: "var(--color-ink-strong)",
-                      boxShadow: "0 1px 3px rgba(15,23,42,0.12)",
+                      background: `color-mix(in srgb, ${tone} 13%, transparent)`,
+                      border: `1px solid color-mix(in srgb, ${tone} 45%, transparent)`,
+                      color: tone,
                     }
-                  : { background: "transparent", color: "var(--color-ink-subtle)" }
+                  : {
+                      background: "var(--color-surface-soft)",
+                      border: "1px solid var(--color-hairline)",
+                      color: "var(--color-ink-subtle)",
+                    }
               }
             >
+              {active && <Check size={11} strokeWidth={3} />}
               {o.label}
             </button>
           );
