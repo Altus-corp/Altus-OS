@@ -28,6 +28,7 @@ import {
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
+import { isManagerWithReports } from "@/lib/manager-gates";
 import { hasStartedDay } from "@/lib/queries/daily-checklist";
 import { punchPlanGateOn, goalsCascadeEnabled } from "@/lib/goals/flag";
 import { asWorkerType } from "@/lib/attendance/worker-type";
@@ -141,6 +142,11 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // The Team roster + attendance editing are SUPER-ADMIN only. Admins keep the
   // report buttons but no longer see the (editable) Team box.
   const isSA = isSuperAdmin(me.email);
+  // Anyone with active direct reports gets a "My Team" button into the (already
+  // self-scoped) team attendance dashboard at /attendance/insights/team. Fail-open:
+  // a DB hiccup hides the button, never breaks this hot page. Admins who manage
+  // see it beside their admin buttons; a non-admin manager sees only this one.
+  const isManager = await isManagerWithReports(me.id).catch(() => false);
   // Project / remote staff clock in by starting a screen-share Work Session
   // (session grading) instead of a punch — surface it as their headline action.
   const isProjectRemote = asWorkerType(me.workerType) === "project_remote";
@@ -374,14 +380,24 @@ export default async function AttendancePage({ searchParams }: PageProps) {
               Good to see you, {firstName}
             </h1>
           </div>
-          {(me.isAdmin || isSA) && (
+          {(me.isAdmin || isSA || isManager) && (
             <div className="flex shrink-0 items-center gap-2 flex-wrap">
-              <a
-                href="/attendance/work-session/review"
-                className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
-              >
-                <MonitorPlay size={15} strokeWidth={2.4} /> Work Sessions
-              </a>
+              {isManager && (
+                <a
+                  href="/attendance/insights/team"
+                  className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
+                >
+                  <Users size={15} strokeWidth={2.4} /> My Team
+                </a>
+              )}
+              {(me.isAdmin || isSA) && (
+                <a
+                  href="/attendance/work-session/review"
+                  className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
+                >
+                  <MonitorPlay size={15} strokeWidth={2.4} /> Work Sessions
+                </a>
+              )}
               {me.isAdmin && (
                 <>
                   <a
