@@ -8,6 +8,7 @@ import { employees, type Employee } from "@/db/schema";
 import { readSession } from "@/lib/auth/session";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { isAttendanceAdmin } from "@/lib/auth/attendance-permissions";
+import { FORBIDDEN_DIGEST as FORBIDDEN_DIGEST_VALUE } from "./forbidden";
 
 /**
  * Resolves the signed-in employee row, or null if not signed in.
@@ -100,12 +101,29 @@ export function guardNotCandidate(e: Employee): Employee {
 }
 
 /**
+ * The 403 marker lives in `./forbidden` so the client error boundaries — which
+ * cannot import this `server-only` module — recognise exactly what these guards
+ * raise. Re-exported here so server callers have one import.
+ */
+export { FORBIDDEN_DIGEST, isForbiddenError } from "./forbidden";
+
+/**
+ * Build the 403. Message AND digest are both set: the message keeps server logs
+ * readable, the digest is what survives redaction on the way to the browser.
+ */
+export function forbiddenError(): Error & { digest: string } {
+  const err = new Error("Forbidden") as Error & { digest: string };
+  err.digest = FORBIDDEN_DIGEST_VALUE;
+  return err;
+}
+
+/**
  * Like requireUser but additionally throws 403 if not admin.
  * Throws an Error so Next renders error.tsx.
  */
 export async function requireAdmin(): Promise<Employee> {
   const e = await requireUser();
-  if (!e.isAdmin) throw new Error("Forbidden");
+  if (!e.isAdmin) throw forbiddenError();
   return e;
 }
 
@@ -120,7 +138,7 @@ export async function requireAdmin(): Promise<Employee> {
  */
 export async function requireAttendanceAdmin(): Promise<Employee> {
   const e = await requireUser();
-  if (!isAttendanceAdmin(e.email)) throw new Error("Forbidden");
+  if (!isAttendanceAdmin(e.email)) throw forbiddenError();
   return e;
 }
 
@@ -131,7 +149,7 @@ export async function requireAttendanceAdmin(): Promise<Employee> {
  */
 export async function requireSuperAdmin(): Promise<Employee> {
   const e = await requireUser();
-  if (!isSuperAdmin(e.email)) throw new Error("Forbidden");
+  if (!isSuperAdmin(e.email)) throw forbiddenError();
   return e;
 }
 

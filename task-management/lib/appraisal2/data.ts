@@ -16,6 +16,7 @@ import { loadKpiTargetForEmployee } from "@/lib/performance/kpi-from-assignments
 import { deterministicNarrative, type PerfNarrative } from "@/lib/performance/narrative";
 import type { ScorecardResult } from "@/lib/performance/scoring";
 import type { KpiTarget } from "@/lib/performance/kpi-dictionary";
+import { forbiddenError } from "@/lib/auth/current";
 import {
   type AppraisalScorecard,
   type ConfigRow,
@@ -157,7 +158,7 @@ export async function getScorecardData(
   const isMgr = cfgRow?.managerId === me.id;
   const isMgmt = cfgRow?.managementId === me.id || isSuperAdmin(me.email);
   if (!admin && !isSelf && !isMgr && !isMgmt) {
-    throw new Error("Forbidden");
+    throw forbiddenError();
   }
 
   const [dimRows, cardRow] = await Promise.all([

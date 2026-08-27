@@ -1,7 +1,7 @@
 import { Clock, CheckCircle2, Hourglass, Timer, BarChart3, XCircle } from "lucide-react";
 import { DashboardHeader } from "@/components/layout/header";
 import { EmployeeAvatar } from "@/components/ui/employee-avatar";
-import { requireUser } from "@/lib/auth/current";
+import { requireUser, forbiddenError } from "@/lib/auth/current";
 import { localDateString } from "@/lib/format";
 import { getOvertimeDashboard, overtimeScopeFor } from "@/lib/queries/overtime";
 
@@ -78,7 +78,7 @@ export default async function OvertimeDashboardPage() {
 
   // Reviewers only — admin OR a manager with reports.
   const canReview = scope.all || scope.ids.length > 1;
-  if (!canReview) throw new Error("Forbidden");
+  if (!canReview) throw forbiddenError();
 
   const todayISO = localDateString(TZ);
   const [y, m] = todayISO.split("-");

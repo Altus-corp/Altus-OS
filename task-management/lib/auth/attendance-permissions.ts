@@ -48,17 +48,35 @@ export const CLIENT_LOCATION_EDITOR_EMAILS = [
  * May change an employee's registered devices, their login/device permissions,
  * or attendance settings.
  *
- * Manan, Rutvisha and Ruchita. Narrower than admin ON PURPOSE, and this is the
- * list where that matters most: whoever can register a device against a person
- * can punch as that person, so leaving it at `requireAdmin()` — every admin in
- * the company — could not hold the property the device allowlist exists to
- * guarantee. Same membership as the client-location editors today, kept separate
- * because they answer different questions and will drift.
+ * Manan, Rutvisha, Ruchita and Om. Narrower than admin ON PURPOSE, and this is
+ * the list where that matters most: whoever can register a device against a
+ * person can punch as that person, so leaving it at `requireAdmin()` — every
+ * admin in the company — could not hold the property the device allowlist
+ * exists to guarantee. No longer the same membership as the client-location
+ * editors below; kept separate precisely because they answer different
+ * questions, and they have now drifted.
+ *
+ * This list gates MORE than the Registered Devices page: it also covers the
+ * office-IP allowlist and the rest of attendance settings. Adding someone for
+ * one of those grants all of them.
  */
 export const ATTENDANCE_ADMIN_EMAILS = [
   "manan@unleashed.in",
   "rutvishamehta.altuscorp@gmail.com",
   "ruchitaambre.altuscorp@gmail.com",
+  // Om — added 2026-08-27 at his request, to reach Attendance · Registered
+  // Devices.
+  //
+  // This is his APP LOGIN (`employees.email`), which is what `isAttendanceAdmin`
+  // is handed. It is not the address he is reachable at elsewhere — the first
+  // version of this entry used the latter and granted nothing at all, silently,
+  // because the allowlist compares against the employee row and there is no
+  // employee row for that address. If you add someone here, take the address
+  // from `employees.email`, not from a mail thread.
+  //
+  // Lowercase, because `matches` lowercases the incoming email and compares
+  // literally; a capitalised entry would never match.
+  "omjadhav.altuscorp@gmail.com",
 ] as const;
 
 function matches(list: readonly string[], email: string | null | undefined): boolean {

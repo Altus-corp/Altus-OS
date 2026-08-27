@@ -1,7 +1,7 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import type { Employee } from "@/db/schema";
-import { requireUser } from "@/lib/auth/current";
+import { requireUser, forbiddenError } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { employeeDepartmentNames } from "@/lib/queries/departments";
 import { canAccessWorkspace, type WorkspaceId } from "@/lib/workspaces";
@@ -51,7 +51,7 @@ export async function requireWorkspace(ws: WorkspaceId): Promise<Employee> {
 export async function requireWorkspaceAdmin(ws: WorkspaceId): Promise<Employee> {
   const me = await requireWorkspace(ws);
   if (!me.isAdmin && !isSuperAdmin(me.email)) {
-    throw new Error("Forbidden");
+    throw forbiddenError();
   }
   return me;
 }

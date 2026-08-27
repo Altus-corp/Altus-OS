@@ -5,7 +5,7 @@ import { revalidatePath, updateTag } from "next/cache";
 import { db } from "@/lib/db";
 import { indexSections, indexLinks } from "@/db/schema";
 import { CACHE_TAGS } from "@/lib/cache-tags";
-import { requireAdmin, requireUser } from "@/lib/auth/current";
+import { requireAdmin, requireUser, forbiddenError } from "@/lib/auth/current";
 import { canDeleteIndexHub } from "@/lib/index-hub/access";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import {
@@ -32,7 +32,7 @@ function revalidateIndex() {
  */
 async function requireIndexHubDeleter() {
   const me = await requireUser();
-  if (!canDeleteIndexHub(me.email)) throw new Error("Forbidden");
+  if (!canDeleteIndexHub(me.email)) throw forbiddenError();
   return me;
 }
 

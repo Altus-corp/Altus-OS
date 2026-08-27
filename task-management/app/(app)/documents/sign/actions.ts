@@ -18,7 +18,7 @@ import {
   employees,
 } from "@/db/schema";
 import { getDocType } from "@/lib/hr/letters/registry";
-import { requireUser, requireAdmin } from "@/lib/auth/current";
+import { requireUser, requireAdmin, forbiddenError } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { getSupabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/supabase/admin";
@@ -482,7 +482,7 @@ export async function getSignatureState(input: {
 
   const doc = await resolveDoc(docKind, input.docId);
   if (!doc.ok) throw new Error(doc.error);
-  if (!isAdmin(me) && doc.employeeId !== me.id) throw new Error("Forbidden");
+  if (!isAdmin(me) && doc.employeeId !== me.id) throw forbiddenError();
 
   const row = await latestSignatureRow(docKind, input.docId);
   const configStatus = digiLockerConfigStatus();
