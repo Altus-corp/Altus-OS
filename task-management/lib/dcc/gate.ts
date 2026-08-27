@@ -1,13 +1,13 @@
 import "server-only";
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { dccEntries, dccKpiItems, dccReviews, employees, type Employee } from "@/db/schema";
+import { attendanceLogs, dccEntries, dccKpiItems, dccReviews, employees, type Employee } from "@/db/schema";
 import { listOwnerItems, listItemsForOwners, type DccItemRow, type DccEntryRow } from "@/lib/queries/dcc";
 import { loadDccScope } from "@/lib/dcc/access";
 import { scheduledDueOn } from "@/lib/dcc/util";
 import { localDateString } from "@/lib/format";
 
-const TZ = "Asia/Kolkata"; // org timezone — DCC dates are reckoned in IST
+const TZ = "Asia/Kolkata"; // org timezone — attendance log_date is stored in IST
 
 /** Add `delta` calendar days to a YYYY-MM-DD string (pure, no tz drift). */
 function addDaysYmd(ymd: string, delta: number): string {
@@ -18,12 +18,13 @@ function addDaysYmd(ymd: string, delta: number): string {
 }
 
 /**
- * DCC compliance gate — the morning layout gate: fill the most recent working
- * day's DCC before the app opens.
+ * DCC compliance gate. Two enforcement points share one rule:
+ *   • Morning layout gate  — fill the most recent present working day's DCC.
+ *   • Evening punch-out     — today's DCC must be filled before clocking out.
  *
- * "Working day" = a date on which the employee actually had scheduled items due,
- * so holidays, weekly offs and pre-joining dates fall out on their own. All
- * reads are cheap + day-scoped;
+ * "Present working day" = the employee has an in-punch that date (so absent,
+ * holiday, weekly-off and on-leave days — which carry no in-punch — are skipped
+ * automatically; "fetch from attendance"). All reads are cheap + day-scoped;
  * callers wrap in `.catch()` so a DB hiccup never gates/blocks (fail-open).
  */
 
@@ -68,15 +69,24 @@ export async function dccGateTarget(employeeId: string, now: Date = new Date()):
   const candidates: string[] = []; // most-recent-first
   for (let back = 1; back <= 7; back++) candidates.push(addDaysYmd(today, -back));
 
-  // Most-recent-first: the first day in the window that had due items is the
-  // one we gate on. Days with no schedule (holidays, weekly offs, pre-joining)
-  // yield nothing due and are skipped.
-  for (const target of candidates) {
-    const { due, entries } = await dueForDay(employeeId, target);
-    if (due.length === 0) continue;
-    return unfilledCount(due, entries) > 0 ? { date: target, items: due, entries } : null;
-  }
-  return null;
+  // ONE query for the whole 7-day window (no per-day round-trips).
+  const punches = (await db
+    .select({ logDate: attendanceLogs.logDate })
+    .from(attendanceLogs)
+    .where(and(eq(attendanceLogs.employeeId, employeeId), inArray(attendanceLogs.logDate, candidates), eq(attendanceLogs.kind, "in")))) as Array<{ logDate: string }>;
+  const present = new Set(punches.map((p) => p.logDate));
+  const target = candidates.find((d) => present.has(d)); // most recent present working day
+  if (!target) return null; // absent/holiday/off the whole window → nothing to gate
+
+  const { due, entries } = await dueForDay(employeeId, target);
+  if (due.length === 0) return null;
+  return unfilledCount(due, entries) > 0 ? { date: target, items: due, entries } : null;
+}
+
+/** Is `ymd`'s DCC fully filled for this employee? (Punch-out block.) */
+export async function isDccFilledFor(employeeId: string, ymd: string): Promise<boolean> {
+  const { due, entries } = await dueForDay(employeeId, ymd);
+  return due.length === 0 || unfilledCount(due, entries) === 0;
 }
 
 // ── Manager morning review gate ───────────────────────────────────────────────
@@ -98,8 +108,8 @@ export interface DccManagerReviewState {
 
 /**
  * Managers must review each present report's yesterday DCC before the app
- * opens. Review date = yesterday; reports with nothing due that day are exempt.
- * Satisfied once every remaining report has a dcc_reviews row.
+ * opens. Review date = yesterday; reports absent yesterday (no in-punch) are
+ * exempt. Satisfied once every present report has a dcc_reviews row.
  */
 export async function dccManagerReviewState(me: Employee, now: Date = new Date()): Promise<DccManagerReviewState> {
   // Review sign-off is scoped to DIRECT reports (employees.manager_id === me),
@@ -116,13 +126,16 @@ export async function dccManagerReviewState(me: Employee, now: Date = new Date()
 
   // Five BATCHED queries in parallel — NO per-report loop (was the N+1 that made
   // the gate render take seconds for a super-admin and choke the pool).
-  const [reviewRows, people, items, entryRows] = await Promise.all([
+  const [punchRows, reviewRows, people, items, entryRows] = await Promise.all([
+    db.select({ employeeId: attendanceLogs.employeeId }).from(attendanceLogs).where(and(inArray(attendanceLogs.employeeId, reportIds), eq(attendanceLogs.logDate, date), eq(attendanceLogs.kind, "in"))) as Promise<Array<{ employeeId: string }>>,
     db.select({ owner: dccReviews.ownerEmployeeId }).from(dccReviews).where(and(inArray(dccReviews.ownerEmployeeId, reportIds), eq(dccReviews.reviewDate, date))) as Promise<Array<{ owner: string }>>,
     db.select({ id: employees.id, name: employees.name, avatarUrl: employees.avatarUrl }).from(employees).where(inArray(employees.id, reportIds)) as Promise<Array<{ id: string; name: string; avatarUrl: string | null }>>,
     listItemsForOwners(reportIds),
     db.select({ owner: dccKpiItems.ownerEmployeeId, itemId: dccEntries.itemId, status: dccEntries.status }).from(dccEntries).innerJoin(dccKpiItems, eq(dccEntries.itemId, dccKpiItems.id)).where(and(inArray(dccKpiItems.ownerEmployeeId, reportIds), eq(dccEntries.entryDate, date))) as Promise<Array<{ owner: string; itemId: string; status: string | null }>>,
   ]);
 
+  const presentIds = new Set(punchRows.map((p) => p.employeeId));
+  if (presentIds.size === 0) return { satisfied: true, date, reports: [] };
   const reviewed = new Set(reviewRows.map((r) => r.owner));
 
   const day = ymdToDate(date);
@@ -135,14 +148,13 @@ export async function dccManagerReviewState(me: Employee, now: Date = new Date()
   }
 
   const reports: DccReviewReport[] = people
+    .filter((p) => presentIds.has(p.id))
     .map((p) => {
       const own = itemsByOwner.get(p.id) ?? [];
       const due = own.filter((it) => scheduledDueOn(it, day));
       const doneSet = doneByOwner.get(p.id) ?? new Set<string>();
       return { id: p.id, name: p.name, avatarUrl: p.avatarUrl, date, due: due.length, done: due.filter((it) => doneSet.has(it.id)).length, reviewed: reviewed.has(p.id) };
-    })
-    // Nothing due that day → nothing to review.
-    .filter((r) => r.due > 0);
+    });
   reports.sort((a, b) => a.name.localeCompare(b.name));
   return { satisfied: reports.every((r) => r.reviewed), date, reports };
 }

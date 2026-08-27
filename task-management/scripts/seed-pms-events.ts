@@ -21,6 +21,7 @@ import { and, eq, isNotNull, inArray } from "drizzle-orm";
 import {
   db,
   eventLog,
+  attendanceLogs,
   weeklyGoalActuals,
   weeklyGoals,
   dccEntries,
@@ -30,6 +31,7 @@ import {
   tcFeedback,
 } from "@/lib/db";
 import { emitMany } from "@/lib/events/emit";
+import { attendancePunched } from "@/lib/events/attendance-events";
 import { goalProgressLogged } from "@/lib/events/goal-events";
 import { dccEntryFilled } from "@/lib/events/dcc-events";
 import { trainingTestAttempted, trainingMaterialWatched } from "@/lib/events/training-events";
@@ -72,6 +74,34 @@ async function main() {
   }
 
   const events: EventEnvelope[] = [];
+
+  // ── Attendance (IN punches drive presence/late). ──
+  const punches = await db
+    .select({
+      employeeId: attendanceLogs.employeeId,
+      logDate: attendanceLogs.logDate,
+      kind: attendanceLogs.kind,
+      verifyMethod: attendanceLogs.verifyMethod,
+      source: attendanceLogs.source,
+      loggedAt: attendanceLogs.loggedAt,
+    })
+    .from(attendanceLogs);
+  for (const p of punches) {
+    events.push(
+      attendancePunched(
+        p.employeeId,
+        {
+          employeeId: p.employeeId,
+          logDate: ymd(p.logDate),
+          kind: p.kind,
+          late: null,
+          verifyMethod: p.verifyMethod ?? null,
+          source: p.source ?? "self",
+        },
+        { actorId: p.employeeId, occurredAt: new Date(p.loggedAt) },
+      ),
+    );
+  }
 
   // ── Goal progress (denormalise weight + weekStart from the goal). ──
   const actuals = await db
@@ -202,7 +232,7 @@ async function main() {
 
   console.log(
     `seeding ${events.length} synthetic PMS events ` +
-      `(${actuals.length} goal-actuals, ${entries.length} dcc, ` +
+      `(${punches.length} punches, ${actuals.length} goal-actuals, ${entries.length} dcc, ` +
       `${attempts.length} attempts, ${watched.length} watched, ${feedback.length} feedback)…`,
   );
 

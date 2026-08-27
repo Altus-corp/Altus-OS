@@ -25,6 +25,7 @@ const TABLES = [
   "departments",
   "task_events",
   "weekly_goals",
+  "attendance_log",
 ] as const;
 
 async function main() {

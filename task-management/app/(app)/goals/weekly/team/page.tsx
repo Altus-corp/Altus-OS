@@ -67,6 +67,8 @@ export default async function TeamPerformancePage() {
       plannedToday: p?.plannedToday ?? false,
       dccCompliancePct: p?.dccCompliancePct ?? null,
       trainingHoursMonth: p?.trainingHoursMonth ?? 0,
+      lastInLabel: timeLabel(p?.lastInAt ?? null),
+      lastOutLabel: timeLabel(p?.lastOutAt ?? null),
       status: deriveTeamStatus(p),
     };
   });

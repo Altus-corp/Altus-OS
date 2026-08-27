@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { salaryBreakup } from "@/db/schema";
 import { assembleMonthInputs, computeForRow } from "./generate";
 import { listSalaryProfiles } from "@/lib/queries/salary";
+import { getMonthDashboard } from "@/lib/queries/attendance-status";
+import { getMonthDashboardMerged, getMonthDashboardFromSheet } from "@/lib/queries/attendance-sheet-report";
 import { localDateString } from "@/lib/format";
 
 /**
@@ -22,6 +24,14 @@ import { localDateString } from "@/lib/format";
 export async function syncBreakupFromApp(month: string): Promise<number> {
   const [y, m] = month.split("-").map(Number) as [number, number];
   const today = localDateString("Asia/Kolkata");
+
+  const dash =
+    month >= "2026-08"
+      ? await getMonthDashboard(y, m, today)
+      : month === "2026-07"
+        ? await getMonthDashboardMerged(y, m, today)
+        : await getMonthDashboardFromSheet(y, m);
+  const sumById = new Map(dash.map((r) => [r.employeeId, r.summary]));
 
   const [profiles, inputs] = await Promise.all([listSalaryProfiles(), assembleMonthInputs(month)]);
   const profById = new Map(profiles.map((p) => [p.employeeId, p]));
@@ -48,11 +58,19 @@ export async function syncBreakupFromApp(month: string): Promise<number> {
   for (const row of inputs) {
     if (!row.hasProfile) continue; // no pay config for this basis → nothing to compute
     const b = computeForRow(row); // routes by pay basis (monthly_ctc | hourly | fixed_fee)
+    const s = sumById.get(row.employeeId);
     const p = profById.get(row.employeeId);
     const computed = {
       employeeName: row.name,
       designation: p?.designationName ?? null,
       companyName: p?.payingEntityName ?? null,
+      present: f(s?.present ?? 0),
+      absent: f(s?.absent ?? 0),
+      halfDay: f(s?.halfDay ?? 0),
+      weeklyOff: f(s?.weeklyOff ?? 0),
+      holiday: f(s?.holiday ?? 0),
+      pohFull: f(s?.holidayPresent ?? 0),
+      pohHalf: f(s?.holidayHalfDay ?? 0),
       daysInMonth: f(row.daysInMonth),
       totalDaysWorked: f(b.payableDays),
       finalWorkingDays: f(b.effectiveDays),

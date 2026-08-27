@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { employees, weeklyGoals, tasks, incentiveRequests } from "@/db/schema";
+import { employees, weeklyGoals, tasks, attendanceLogs, incentiveRequests } from "@/db/schema";
 import type { TaskPriority } from "@/db/enums";
 import {
   periodStart,
@@ -191,6 +191,7 @@ export interface GlobalRanking {
   goalsDone: number;
   onTimePct: number; // 0..100, share of dated tasks finished on/before due
   goalsAvgPct: number; // 0..100, avg % done across the period's goals
+  presentDays: number; // distinct days checked in during the period
   incentivesWon: number; // approved incentives in the period
   score: number; // composite, higher is better
 }
@@ -200,8 +201,9 @@ export interface GlobalRanking {
  * Star of the Month KRAs (not just weekly goals). Blends, per person:
  *   • Tasks      → productivity, timeliness & quality (on-time weighted)
  *   • Weekly goals → achievement of individual targets/goals
+ *   • Attendance → attendance & punctuality (days present)
  *   • Incentives → revenue / target wins (approved incentives)
- * Tasks and goals dominate; incentives are a modest boost. Anyone
+ * Tasks and goals dominate; attendance and incentives are modest boosts. Anyone
  * who did nothing in the window is dropped. Best-first.
  */
 export async function globalRankings(
@@ -222,7 +224,7 @@ export async function globalRankings(
         : sql`date_trunc('week', now())::date`;
   const goalStart = periodStart(period, now);
 
-  const [taskRows, goalRows, incRows, emps] = await Promise.all([
+  const [taskRows, goalRows, attRows, incRows, emps] = await Promise.all([
     db
       .select({
         employeeId: tasks.doerId,
@@ -243,6 +245,14 @@ export async function globalRankings(
       .from(weeklyGoals)
       .where(and(gte(weeklyGoals.weekStart, goalStart), eq(weeklyGoals.archived, false)))
       .groupBy(weeklyGoals.employeeId),
+    db
+      .select({
+        employeeId: attendanceLogs.employeeId,
+        days: sql<number>`count(distinct ${attendanceLogs.logDate})::int`,
+      })
+      .from(attendanceLogs)
+      .where(and(eq(attendanceLogs.kind, "in"), sql`${attendanceLogs.logDate} >= ${dateStart}`))
+      .groupBy(attendanceLogs.employeeId),
     db
       .select({
         employeeId: incentiveRequests.employeeId,
@@ -267,6 +277,7 @@ export async function globalRankings(
 
   const taskBy = new Map(taskRows.map((r) => [r.employeeId, r]));
   const goalBy = new Map(goalRows.map((r) => [r.employeeId, r]));
+  const attBy = new Map(attRows.map((r) => [r.employeeId, r]));
   const incBy = new Map(incRows.map((r) => [r.employeeId, r]));
 
   const ranked: GlobalRanking[] = emps.map((e) => {
@@ -278,6 +289,7 @@ export async function globalRankings(
     const onTimeRate = withDue > 0 ? onTime / withDue : 1; // no deadline ⇒ not penalised
     const goalsDone = g?.completed ?? 0;
     const goalsAvgPct = g?.avgPct ?? 0;
+    const presentDays = attBy.get(e.id)?.days ?? 0;
     const incentivesWon = incBy.get(e.id)?.won ?? 0;
 
     // KRA-weighted composite. Tasks (productivity + on-time quality) and goals
@@ -287,6 +299,7 @@ export async function globalRankings(
       tasksDone * (0.6 + 0.4 * onTimeRate) +
       goalsDone * 3 +
       goalsAvgPct / 20 +
+      presentDays * 0.3 +
       incentivesWon * 2;
 
     return {
@@ -296,6 +309,7 @@ export async function globalRankings(
       goalsDone,
       onTimePct: withDue > 0 ? Math.round(onTimeRate * 100) : 100,
       goalsAvgPct,
+      presentDays,
       incentivesWon,
       score: Math.round(score * 10) / 10,
     };

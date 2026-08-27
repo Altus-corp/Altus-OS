@@ -26,6 +26,12 @@ const KIND_LABEL: Record<NotificationKind, string> = {
   weekly_goals_assigned:      "Weekly goals — Monday briefing",
   weekly_goals_fill_reminder: "Weekly goals — fill % done",
   weekly_goals_incomplete:    "Weekly goals — unmarked nudge",
+  // Attendance Phase A — inbox-only kinds.
+  attendance_late:        "Attendance: late check-in",
+  attendance_late_waived: "Attendance: late waived",
+  attendance_half_day:    "Attendance: half day",
+  attendance_device:      "Attendance: new device",
+  attendance_late_deduction: "Attendance: late deduction",
   training_test_failed: "Training: test failed",
   dcc_fill_reminder: "DCC — fill today's KPIs",
   ambassador_reminder: "Ambassadors — follow-up reminder",

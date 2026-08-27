@@ -30,6 +30,12 @@ const TITLES: Record<NotificationKind, (actor: string) => string> = {
   weekly_goals_assigned: () => `Your priorities for the week`,
   weekly_goals_fill_reminder: () => `Update your % done`,
   weekly_goals_incomplete: () => `You have unmarked weekly goals`,
+  // Attendance Phase A — inbox-only kinds.
+  attendance_late: () => `Late check-in recorded`,
+  attendance_late_waived: () => `Late check-in waived`,
+  attendance_half_day: () => `Half day recorded`,
+  attendance_device: () => `New device used for attendance`,
+  attendance_late_deduction: () => `Late deduction applied`,
   training_test_failed: () => `Training test not passed`,
   dcc_fill_reminder: () => `Fill today's DCC KPIs`,
   ambassador_reminder: () => `You have an ambassador to follow up`,

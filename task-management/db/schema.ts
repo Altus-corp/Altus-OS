@@ -151,6 +151,12 @@ export const employees = pgTable("employees", {
   passwordResetByAdminAt: timestamp("password_reset_by_admin_at", {
     withTimezone: true,
   }),
+  // Anti-proxy attendance (migration 0056): biometric punch is mandatory,
+  // enforced in app code. Admins can exempt employees whose device has no
+  // fingerprint/Face-ID sensor — exempt employees fall back to GPS-only.
+  attendanceBiometricExempt: boolean("attendance_biometric_exempt")
+    .notNull()
+    .default(false),
   // M2.3-lite: inbox last-visit marker — drives unread-badge math.
   lastInboxVisitAt: timestamp("last_inbox_visit_at", { withTimezone: true })
     .notNull()
@@ -216,11 +222,24 @@ export const employees = pgTable("employees", {
   googleRefreshToken: text("google_refresh_token"),
   googleEmail: text("google_email"),
   googleConnectedAt: timestamp("google_connected_at", { withTimezone: true }),
-  // Worker types (0177) — the employment archetype. worker_type drives the pay
-  // basis (see lib/salary/worker-type.ts).
+  // Attendance Phase A (0058) — weekly off day (0=Sun..6=Sat; default Sunday)
+  // and per-employee schedule overrides. Null override => use org defaults.
+  weeklyOff: integer("weekly_off").notNull().default(0),
+  attOfficialStart: time("att_official_start"),
+  attLateAfter: time("att_late_after"),
+  attOfficialEnd: time("att_official_end"),
+  attEarlyBefore: time("att_early_before"),
+  // Worker types (0177) — employment archetype + per-employee grading overrides.
+  // worker_type drives pay basis + grading mode (see lib/attendance/worker-type.ts);
+  // full/half-day minutes let a shift (e.g. afternoon 5h) grade per-person instead
+  // of org-wide; weekly_target_minutes is the part-time hours target (default 27h).
   workerType: text("worker_type").notNull().default("full_time").$type<WorkerType>(),
-  // Probation-end anchor (migration 0060). Drives the HR confirmation reminder
-  // and the confirmation letter. Null => no anchor set yet.
+  attFullDayMinutes: integer("att_full_day_minutes"),
+  attHalfDayMinutes: integer("att_half_day_minutes"),
+  weeklyTargetMinutes: integer("weekly_target_minutes"),
+  // Attendance Phase B (0060) — probation-end anchor for the paid-leave cycle.
+  // Pulled forward from Phase C (salary): the leave allowance accrues from this
+  // date and nothing accrues before it. Null => no anchor yet (0 paid leaves).
   probationEnd: date("probation_end"),
   // Monthly Events Master (migration 0130) — drives the personalised holiday
   // list. Nullable text; one of RELIGIONS ('hindu'|'christian'|'muslim'|
@@ -1305,6 +1324,14 @@ export const NOTIFICATION_KINDS = [
   // admin to the doer. In-app + push only (routed inbox-only for email in
   // lib/email/resend.ts); never sent via Slack/WhatsApp templates.
   "nudged",
+  // Attendance Phase A (0058) — text column, no DB change needed.
+  "attendance_late",
+  "attendance_late_waived",
+  "attendance_half_day",
+  "attendance_device",
+  // Attendance Phase B (0059) — late-deduction alert. Inbox-only until B8 wires
+  // its email template; routed to the inbox-only arm in lib/email/resend.ts.
+  "attendance_late_deduction",
   // Weekly Goals reminder cron — text column, no DB change needed. These are
   // sent directly by app/api/cron/weekly-goals (bypassing the matrix), so they
   // never flow through lib/notifications/dispatch.ts.
@@ -1554,6 +1581,22 @@ export const orgSettings = pgTable("org_settings", {
   // the built-in default order. Lives here, not status_settings, because the
   // Archived column isn't a real status.
   boardColumnOrder: jsonb("board_column_order").$type<string[]>(),
+  // 0054 — geofenced attendance. The office anchor point + how far from it
+  // a punch is accepted (metres). Null lat/lng = geofence not configured,
+  // punches are accepted from anywhere (location still recorded if granted).
+  officeLat: doublePrecision("office_lat"),
+  officeLng: doublePrecision("office_lng"),
+  attendanceRadiusM: integer("attendance_radius_m").notNull().default(100),
+  // 0072 — office Wi-Fi public IP allowlist. When set, attendance can only be
+  // marked from one of these IPs/CIDRs (i.e. on the office network), which mock
+  // GPS cannot defeat. NULL/empty = gate OFF (punches accepted from anywhere).
+  officeIpAllowlist: text("office_ip_allowlist").array(),
+  // Attendance Phase A (0058) — org-wide schedule defaults. Per-employee
+  // overrides live on `employees`; null there => fall back to these.
+  attLateAfter: time("att_late_after").default("10:50"),
+  attEarlyBefore: time("att_early_before").default("19:30"),
+  attFullDayHours: numeric("att_full_day_hours").default("9"),
+  attHalfDayHours: numeric("att_half_day_hours").default("5"),
   // 0162 — HR "assignment owner": the employee who receives the auto-created
   // task when an HR assignment is dispatched from a candidate's Management
   // Assessment. NULL => resolve by name ("Rutvisha Mehta") at read time.
@@ -1628,6 +1671,132 @@ export const settingsEvents = pgTable(
     ),
     index("settings_events_actor_created_idx").on(t.actorId, t.createdAt),
     index("settings_events_created_idx").on(t.createdAt),
+  ],
+);
+
+/**
+ * Attendance (migration 0053) — one row per punch. Ported from the Ecosystem
+ * "Employee Attendance Form" (Date + In/Out + Notes). `log_date` is the
+ * calendar day in the employee's own timezone, computed server-side at punch
+ * time; UNIQUE (employee, day, kind) means one check-in + one check-out per
+ * day — a second punch of the same kind is a friendly error, not an update,
+ * so the log stays honest.
+ */
+export const attendanceLogs = pgTable(
+  "attendance_logs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    logDate: date("log_date").notNull(),
+    kind: text("kind").$type<"in" | "out">().notNull(),
+    loggedAt: timestamp("logged_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    note: text("note"),
+    // 0054 — where the punch happened and how the person was verified.
+    lat: doublePrecision("lat"),
+    lng: doublePrecision("lng"),
+    accuracyM: real("accuracy_m"),
+    distanceM: real("distance_m"),
+    verifyMethod: text("verify_method")
+      .$type<"biometric" | "gps_only" | "none">()
+      .notNull()
+      .default("none"),
+    credentialId: text("credential_id"),
+    // Mobile (device-binding, 0063) — the registered phone a native self-punch
+    // came from. NULL for web/WebAuthn or admin punches. FK enforced in SQL.
+    mobileDeviceId: uuid("mobile_device_id"),
+    // Attendance Phase A (0058) — who recorded the punch and why. `admin`
+    // punches carry a `recordedById`; `reason` is one of PUNCH_REASONS.
+    source: text("source").$type<"self" | "admin">().notNull().default("self"),
+    reason: text("reason"),
+    /** WFH/on-site attendance (migration 0127): work mode + photo evidence.
+     *  Office geofenced punches leave these null. */
+    workMode: text("work_mode"), // office | wfh | client_site | field | other
+    evidencePath: text("evidence_path"),
+    recordedById: uuid("recorded_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
+    // Anti-proxy Phase 2 (2026-08) — device-health attestation + spoof signals
+    // captured at the punch. NULL until the app sends them / integrity is
+    // provisioned (report-only by default, so old punches simply carry nulls).
+    integrityVerdict: text("integrity_verdict"), // strong | device | basic | failed | unverified
+    mockLocation: boolean("mock_location"), // the app reported a mocked GPS provider
+    anomalyFlags: jsonb("anomaly_flags").$type<string[]>(), // ["mock_location","integrity_weak",…]
+  },
+  (t) => [
+    uniqueIndex("attendance_logs_employee_day_kind_uq").on(
+      t.employeeId,
+      t.logDate,
+      t.kind,
+    ),
+    index("attendance_logs_date_idx").on(t.logDate),
+    index("attendance_logs_employee_date_idx").on(t.employeeId, t.logDate),
+  ],
+);
+
+/**
+ * Mobile attendance devices (0063) — device-binding anti-proxy for the native
+ * app. Each physical phone generates an opaque `deviceId` (kept in the OS
+ * keystore) and enrolls it to ONE employee; `deviceId` is globally unique so a
+ * phone can't be shared across people. The native app gates each punch with the
+ * device's own fingerprint/Face ID (`expo-local-authentication`) before calling
+ * the punch API, and the punch is stamped with this device (attendance_logs.
+ * mobile_device_id). Admins are alerted whenever a new device enrolls.
+ */
+export const mobileDevices = pgTable(
+  "mobile_devices",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    deviceId: text("device_id").notNull(),
+    label: text("label"),
+    platform: text("platform"),
+    // Device-allowlist lifecycle (Phase 1 anti-proxy, 2026-08). A device must be
+    // 'approved' to punch. New registrations land 'pending' (admin approves, cap
+    // 1-2); EXISTING rows were grandfathered to 'approved' by the migration
+    // default so nobody was locked out on rollout. 'revoked' = a lost/replaced
+    // phone an admin retired.
+    status: text("status").notNull().default("approved"), // approved | pending | revoked
+    approvedById: uuid("approved_by_id").references(() => employees.id, { onDelete: "set null" }),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("mobile_devices_device_id_uq").on(t.deviceId),
+    index("mobile_devices_employee_idx").on(t.employeeId),
+  ],
+);
+
+/**
+ * One-time punch nonces (anti-proxy Phase 2, 2026-08). The server issues a short-
+ * lived random nonce; the app requests a Play Integrity / App Attest token OVER
+ * that nonce and returns it with the punch. Verifying the signed token embeds the
+ * exact nonce — and burning the nonce after use — defeats REPLAY (re-sending a
+ * captured punch) and RELAY (a proxy forwarding a genuine device's request). A
+ * cron sweeps expired rows.
+ */
+export const punchNonces = pgTable(
+  "punch_nonces",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    nonce: text("nonce").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("punch_nonces_nonce_uq").on(t.nonce),
+    index("punch_nonces_employee_idx").on(t.employeeId),
   ],
 );
 
@@ -1796,11 +1965,42 @@ export type PinnedItem = typeof pinnedItems.$inferSelect;
 export type NewPinnedItem = typeof pinnedItems.$inferInsert;
 export type AchievementEarned = typeof achievementsEarned.$inferSelect;
 export type NewAchievementEarned = typeof achievementsEarned.$inferInsert;
+export type AttendanceLog = typeof attendanceLogs.$inferSelect;
+export type NewAttendanceLog = typeof attendanceLogs.$inferInsert;
+
+/**
+ * WebAuthn device passkeys (migration 0054) — one row per registered
+ * platform authenticator (phone fingerprint / Face ID). Punching attendance
+ * requires a fresh user-verified assertion against one of these, which is
+ * what makes the punch "biometric" rather than just "logged in".
+ */
+export const webauthnCredentials = pgTable(
+  "webauthn_credentials",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    credentialId: text("credential_id").notNull().unique(),
+    publicKey: text("public_key").notNull(),
+    counter: bigint("counter", { mode: "number" }).notNull().default(0),
+    transports: text("transports"),
+    deviceLabel: text("device_label"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  },
+  (t) => [index("webauthn_credentials_employee_idx").on(t.employeeId)],
+);
+
+export type WebauthnCredential = typeof webauthnCredentials.$inferSelect;
 export type IncentiveRequest = typeof incentiveRequests.$inferSelect;
 export type NewIncentiveRequest = typeof incentiveRequests.$inferInsert;
 
-// ── Holiday calendar (migration 0059) ──────────────────────────────────────
-// Columns are `text` enums (canonical unions live in db/enums.ts).
+// ── Attendance Phase B (migration 0059) ────────────────────────────────────
+// Holiday calendar, paid/unpaid leave requests, and comp-off credits. All
+// columns are `text` enums (canonical unions live in db/enums.ts).
 
 export const holidays = pgTable(
   "holidays",
@@ -1822,6 +2022,66 @@ export const holidays = pgTable(
 export type Holiday = typeof holidays.$inferSelect;
 export type NewHoliday = typeof holidays.$inferInsert;
 
+export const leaveRequests = pgTable(
+  "leave_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<"paid" | "unpaid">().notNull(),
+    startDate: date("start_date").notNull(),
+    endDate: date("end_date").notNull(),
+    days: numeric("days", { precision: 5, scale: 1 }).notNull(),
+    reason: text("reason"),
+    status: text("status")
+      .$type<"pending" | "approved" | "rejected" | "cancelled">()
+      .notNull()
+      .default("pending"),
+    decidedById: uuid("decided_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    decisionNote: text("decision_note"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("leave_requests_employee_start_idx").on(t.employeeId, t.startDate),
+    index("leave_requests_status_idx").on(t.status),
+  ],
+);
+
+export type LeaveRequest = typeof leaveRequests.$inferSelect;
+export type NewLeaveRequest = typeof leaveRequests.$inferInsert;
+
+export const compOffCredits = pgTable(
+  "comp_off_credits",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    earnedDate: date("earned_date").notNull(),
+    redeemedDate: date("redeemed_date"),
+    status: text("status")
+      .$type<"open" | "redeemed">()
+      .notNull()
+      .default("open"),
+    note: text("note"),
+    createdById: uuid("created_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("comp_off_credits_employee_status_idx").on(t.employeeId, t.status)],
+);
+
+export type CompOffCredit = typeof compOffCredits.$inferSelect;
+export type NewCompOffCredit = typeof compOffCredits.$inferInsert;
 export type OutstandingEntry = typeof outstandingEntries.$inferSelect;
 export type NewOutstandingEntry = typeof outstandingEntries.$inferInsert;
 export type OutstandingFollowup = typeof outstandingFollowups.$inferSelect;
@@ -3267,6 +3527,17 @@ export const dailyPlanDay = pgTable(
 );
 export type DailyPlanDay = typeof dailyPlanDay.$inferSelect;
 
+// Attendance month freeze (migration 0136) — one row per frozen month ("YYYY-MM").
+// After the monthly statement's query window (the 2nd), the month freezes and its
+// attendance becomes immutable (Sir's rule 7). Global per-month, not per-employee.
+export const attendanceMonthFreeze = pgTable("attendance_month_freeze", {
+  month: text("month").primaryKey(), // 'YYYY-MM'
+  frozenAt: timestamp("frozen_at", { withTimezone: true }).notNull().defaultNow(),
+  frozenById: uuid("frozen_by_id").references(() => employees.id, { onDelete: "set null" }),
+  note: text("note"),
+});
+export type AttendanceMonthFreeze = typeof attendanceMonthFreeze.$inferSelect;
+
 // HR confirmation reminders (migration 0138) — dedupe so HR is nudged exactly
 // once that a person's probation / free-training period is ending (Sir #38/#39).
 export const hrConfirmationReminders = pgTable(
@@ -3282,6 +3553,24 @@ export const hrConfirmationReminders = pgTable(
   (t) => [uniqueIndex("hr_confirmation_reminders_uq").on(t.employeeId, t.kind)],
 );
 export type HrConfirmationReminder = typeof hrConfirmationReminders.$inferSelect;
+
+// Attendance discipline notes (migration 0140) — one admin note/reason per
+// employee + month on the read-only analytics page. Never affects pay.
+export const attendanceDisciplineNotes = pgTable(
+  "attendance_discipline_notes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    month: text("month").notNull(), // 'YYYY-MM'
+    note: text("note"),
+    updatedById: uuid("updated_by_id").references(() => employees.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("attendance_discipline_notes_uq").on(t.employeeId, t.month)],
+);
+export type AttendanceDisciplineNote = typeof attendanceDisciplineNotes.$inferSelect;
 
 // Weekly-goal DAILY actuals (migration 0093) — one progress entry per goal per
 // day, logged from the Daily Checklist "Plan Your Day" page. Builds the day-by-
@@ -4652,7 +4941,7 @@ export const salaryBreakup = pgTable(
     adminNoteById: uuid("admin_note_by_id").references(() => employees.id, { onDelete: "set null" }),
     // Salary "Wave-Off" (migration 0133) — super-admin GRANT of condoned days.
     // The view adds these days back at the per-day rate (monthly_ctc / days_in_month)
-    // to reduce the deduction ("your money isn't deducted"). Purely
+    // to reduce the attendance deduction ("your money isn't deducted"). Purely
     // additive to the DISPLAYED net; the imported base amounts are never mutated.
     // NOT touched by the sheet sync, so it survives re-syncs.
     waiveOffDays: numeric("waive_off_days", { precision: 6, scale: 2 }).notNull().default("0"),
@@ -4707,14 +4996,14 @@ export type PmsMonthlyReview = typeof pmsMonthlyReview.$inferSelect;
 export type PmsPersonalGoal = typeof pmsPersonalGoal.$inferSelect;
 
 // Migration 0100 — per-run audit trail for external-data sync jobs (live
-// salary-sheet mirror). Counts + names ONLY,
+// salary-sheet mirror, historic attendance backfill). Counts + names ONLY,
 // never row contents (salary figures are PII).
 export const syncRuns = pgTable(
   "sync_runs",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     job: text("job")
-      .$type<"salary_breakup">()
+      .$type<"salary_breakup" | "attendance_backfill" | "attendance_sheet" | "paid_leave">()
       .notNull(),
     trigger: text("trigger").$type<"cron" | "admin" | "script">().notNull(),
     actorId: uuid("actor_id").references(() => employees.id, { onDelete: "set null" }),
@@ -4731,6 +5020,74 @@ export const syncRuns = pgTable(
   (t) => [index("sync_runs_job_started_idx").on(t.job, t.startedAt)],
 );
 export type SyncRun = typeof syncRuns.$inferSelect;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Migration 0101 — "Attendance log" Google Sheet import (read-side mirror of
+// the HR sheet's two authoritative tabs; see lib/attendance-log/*). Additive
+// and provenance-preserving: never touches attendance_logs / leave tables.
+// Upsert key is always the sheet's employee_name; employee_id is a nullable
+// best-effort match (unmatched names surface in sync_runs.unmatched_names).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** One row per (employee_name, month): the "Attendance Sheet" tab summary. */
+export const attendanceSheetMonth = pgTable(
+  "attendance_sheet_month",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    fy: text("fy"),
+    /** Month bucket, always 'YYYY-MM-01' (parsed from "Mon-YYYY" by name). */
+    month: date("month").notNull(),
+    employeeName: text("employee_name").notNull(),
+    employeeId: uuid("employee_id").references(() => employees.id, { onDelete: "set null" }),
+    designation: text("designation"),
+    companyName: text("company_name"),
+    present: numeric("present", { precision: 6, scale: 2 }).notNull().default("0"),
+    holiday: numeric("holiday", { precision: 6, scale: 2 }).notNull().default("0"),
+    weeklyOff: numeric("weekly_off", { precision: 6, scale: 2 }).notNull().default("0"),
+    pohFull: numeric("poh_full", { precision: 6, scale: 2 }).notNull().default("0"),
+    pohHalf: numeric("poh_half", { precision: 6, scale: 2 }).notNull().default("0"),
+    halfDay: numeric("half_day", { precision: 6, scale: 2 }).notNull().default("0"),
+    absent: numeric("absent", { precision: 6, scale: 2 }).notNull().default("0"),
+    daysInMonth: numeric("days_in_month", { precision: 6, scale: 2 }).notNull().default("0"),
+    totalDaysWorked: numeric("total_days_worked", { precision: 6, scale: 2 }).notNull().default("0"),
+    remark: text("remark"),
+    importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("attsm_emp_month_uidx").on(t.employeeName, t.month),
+    index("attsm_month_idx").on(t.month),
+    index("attsm_employee_idx").on(t.employeeId),
+  ],
+);
+export type AttendanceSheetMonth = typeof attendanceSheetMonth.$inferSelect;
+
+/**
+ * One row per (employee_name, month, day 1..31): the raw day STATUS CODE from
+ * the sheet ("P" | "A" | "W/O" | "H" | "H-P" | "H-H/D" | "H/D" | "-"), stored
+ * verbatim. Per-day truth layer — NO synthetic punch times, independent of
+ * attendance_logs.
+ */
+export const attendanceSheetDay = pgTable(
+  "attendance_sheet_day",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeName: text("employee_name").notNull(),
+    employeeId: uuid("employee_id").references(() => employees.id, { onDelete: "set null" }),
+    month: date("month").notNull(),
+    day: smallint("day").notNull(),
+    statusCode: text("status_code").notNull(),
+    /** Derived month+day; NULL when day > real length of that month. */
+    date: date("date"),
+    source: text("source").notNull().default("attendance_log_sheet"),
+    importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("attsd_emp_month_day_uidx").on(t.employeeName, t.month, t.day),
+    index("attsd_employee_date_idx").on(t.employeeId, t.date),
+    index("attsd_month_idx").on(t.month),
+  ],
+);
+export type AttendanceSheetDay = typeof attendanceSheetDay.$inferSelect;
 
 /**
  * Project-remote WORK SESSIONS (0178, worker types Phase 2). One row per remote
@@ -4901,6 +5258,31 @@ export const broadcastTemplates = pgTable("broadcast_templates", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 export type BroadcastTemplate = typeof broadcastTemplates.$inferSelect;
+
+/**
+ * One row per (employee_name, period) from the employee-blocked
+ * "PAID LEAVE CALCULATION" tab: DOJ + each leave cycle's entitlement.
+ */
+export const paidLeaveCycle = pgTable(
+  "paid_leave_cycle",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeName: text("employee_name").notNull(),
+    employeeId: uuid("employee_id").references(() => employees.id, { onDelete: "set null" }),
+    doj: date("doj"),
+    /** The cycle label exactly as written, e.g. "Mar 2019 – Aug 2019". */
+    period: text("period").notNull(),
+    status: text("status"),
+    leaves: numeric("leaves", { precision: 6, scale: 2 }),
+    remarks: text("remarks"),
+    importedAt: timestamp("imported_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("plc_emp_period_uidx").on(t.employeeName, t.period),
+    index("plc_employee_idx").on(t.employeeId),
+  ],
+);
+export type PaidLeaveCycle = typeof paidLeaveCycle.$inferSelect;
 
 // ── Device push tokens (native-mobile FCM) ──────────────────────────────────
 // One row per FCM registration token. A token is globally unique and belongs to
@@ -5283,7 +5665,7 @@ export type ObligationRow = typeof obligations.$inferSelect;
  *
  *  NOTE: the physical table is `event_holidays` (and the Drizzle export is
  *  `eventHolidays`) — the plain `holidays` name is already taken by the
- *  migration-0059 holiday table, which has a completely different shape.
+ *  Attendance Phase B table (migration 0059) with a completely different shape.
  *  The module's public row type is still exported as `Holiday` from
  *  `lib/monthly-events/types.ts`, so slices reference the contract type, not this
  *  name. Any slice that touches the schema table directly must import
@@ -6309,6 +6691,44 @@ export const taskReminderRules = pgTable(
 );
 export type TaskReminderRule = typeof taskReminderRules.$inferSelect;
 export type NewTaskReminderRule = typeof taskReminderRules.$inferInsert;
+
+// Migration 0189 — the Monday "what last week cost you" acknowledgement.
+//
+// On the first punch of a new week an employee is shown last week's ATTENDANCE
+// LOST + MONEY LOST report and must dismiss it before they can clock IN. A row
+// here is the proof they read it, one per person per reported week.
+//
+// `weekStart` is the MONDAY of the week being REPORTED — the week that had just
+// ended when the dialog was shown, never the current week.
+//
+// `daysLost` / `moneyLost` are FROZEN copies of the figures actually shown, not
+// pointers to be re-derived. Attendance is editable after the fact (punch-edit,
+// backfill, a leave approved late), so re-deriving would silently rewrite what
+// somebody acknowledged — and this row exists precisely to say what was on the
+// screen at the moment they clicked.
+export const attendanceWeekAck = pgTable(
+  "attendance_week_ack",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    weekStart: date("week_start").notNull(),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }).notNull().defaultNow(),
+    daysLost: numeric("days_lost", { precision: 6, scale: 2 }).notNull().default("0"),
+    moneyLost: numeric("money_lost", { precision: 12, scale: 2 }).notNull().default("0"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // One acknowledgement per person per reported week — also what makes the
+    // acknowledge action idempotent under a double-click or two racing tabs.
+    uniqueIndex("attendance_week_ack_emp_week_uq").on(t.employeeId, t.weekStart),
+    index("attendance_week_ack_week_idx").on(t.weekStart),
+  ],
+);
+
+export type AttendanceWeekAck = typeof attendanceWeekAck.$inferSelect;
+export type NewAttendanceWeekAck = typeof attendanceWeekAck.$inferInsert;
 
 // ── People Allocation (rebuilt, migration 0191) ────────────────────────────
 //

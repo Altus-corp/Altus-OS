@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import type { Route } from "next";
-import { Star, Users } from "lucide-react";
+import { Star, BarChart3, Users } from "lucide-react";
 import type { Employee } from "@/db/schema";
 import { EmployeeAvatar } from "@/components/ui/employee-avatar";
 import { DataTable } from "@/components/admin/ui/data-table";
@@ -156,7 +156,16 @@ export function EmployeeList({
       whatsappOptedIn: e.whatsappOptedIn,
       managerId: e.managerId,
       dailyTaskQuota: e.dailyTaskQuota,
+      attendanceBiometricExempt: e.attendanceBiometricExempt,
+      weeklyOff: e.weeklyOff,
+      attOfficialStart: e.attOfficialStart,
+      attLateAfter: e.attLateAfter,
+      attOfficialEnd: e.attOfficialEnd,
+      attEarlyBefore: e.attEarlyBefore,
       workerType: e.workerType,
+      attFullDayMinutes: e.attFullDayMinutes,
+      attHalfDayMinutes: e.attHalfDayMinutes,
+      weeklyTargetMinutes: e.weeklyTargetMinutes,
       monthlyPayAtTarget: salaryProfileByEmployee[e.id]?.monthlyPayAtTarget ?? null,
       weeklyTargetHours: salaryProfileByEmployee[e.id]?.weeklyTargetHours ?? null,
       monthlyFee: salaryProfileByEmployee[e.id]?.monthlyFee ?? null,
@@ -271,6 +280,16 @@ export function EmployeeList({
       ]}
       rowActions={(e) => (
         <div className="flex items-center justify-end gap-1.5">
+          <Link
+            href={`/attendance/insights/employee/${e.id}` as Route}
+            title={`Open ${e.name}'s attendance dashboard`}
+            aria-label={`Attendance dashboard for ${e.name}`}
+            className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12.5px] font-bold text-[#A80400] transition-colors hover:bg-[color-mix(in_srgb,var(--color-altus-red)_10%,transparent)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)]/60 focus-visible:ring-offset-1"
+            style={{ background: "color-mix(in srgb, #E10600 7%, transparent)" }}
+          >
+            <BarChart3 size={14} strokeWidth={2.4} />
+            <span className="max-md:hidden">Attendance</span>
+          </Link>
           <EmployeeRowActions
             employee={{ ...toEditable(e), isActive: e.isActive, joinedAt: e.joinedAt }}
             isSelf={e.id === currentEmployeeId}

@@ -14,7 +14,7 @@ import {
 } from "@/app/(admin)/admin/salary-profiles/actions";
 import type { SalaryAdvanceRow, SalaryProfileRow } from "@/lib/queries/salary";
 import { monthLabel } from "@/lib/salary/period";
-import { payBasisFor, WORKER_TYPE_LABELS } from "@/lib/salary/worker-type";
+import { payBasisFor, WORKER_TYPE_LABELS } from "@/lib/attendance/worker-type";
 import {
   SalaryProfileDialog,
   type RosterOption,

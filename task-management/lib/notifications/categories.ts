@@ -78,6 +78,11 @@ const CATEGORY_OF: Record<NotificationKind, NotificationCategory> = {
   overdue_digest: "wms_tasks",
 
   // ── Attendance ────────────────────────────────────────────────────────
+  attendance_late: "attendance",
+  attendance_late_waived: "attendance",
+  attendance_half_day: "attendance",
+  attendance_device: "attendance",
+  attendance_late_deduction: "attendance",
 
   // ── Planning — "decide your week" prompts ─────────────────────────────
   goals_commit_reminder: "planning",

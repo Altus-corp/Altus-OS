@@ -4,7 +4,7 @@ import {
   isSunday,
   mergeUpcomingHolidays,
   type MergeableHoliday,
-} from "@/lib/holidays/holiday-merge";
+} from "@/lib/attendance/holiday-merge";
 
 // 21 Aug 2026 is a Friday — the day in the screenshot this was reported from.
 const TODAY = "2026-08-21";

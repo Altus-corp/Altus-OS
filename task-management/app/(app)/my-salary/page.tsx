@@ -29,7 +29,7 @@ export default async function MySalaryPage() {
       <main className="w-full px-8 pt-6 pb-8 max-md:px-4 max-md:pt-5 max-md:pb-6">
         <PageCommandBar
           title="My Salary"
-          hint="Your monthly pay and deductions — visible only to you."
+          hint="Your monthly pay, deductions and attendance — visible only to you."
         />
 
         <MySalaryView months={months} />

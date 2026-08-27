@@ -61,6 +61,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "G then W", does: "Weekly Goals" },
       { keys: "G then P", does: "Projects" },
       { keys: "G then I", does: "Inbox" },
+      { keys: "G then A", does: "Attendance" },
     ],
   },
   {

@@ -8,7 +8,7 @@ import {
 import { AdminSection } from "@/components/admin/ui/section-shell";
 import { SalaryProfileList } from "@/components/admin/salary-profile-list";
 import { SalaryProfileImportDialog } from "@/components/admin/salary-profile-import-dialog";
-import { payBasisFor } from "@/lib/salary/worker-type";
+import { payBasisFor } from "@/lib/attendance/worker-type";
 
 export const dynamic = "force-dynamic";
 

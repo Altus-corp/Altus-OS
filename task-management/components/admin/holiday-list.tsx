@@ -107,7 +107,7 @@ export function HolidayList({
             </p>
             <p className="mt-2 max-w-sm mx-auto text-[14px] text-ink-subtle" style={{ lineHeight: 1.5 }}>
               Add the first one with the button above. Active holidays are marked
-              off on the company calendar.
+              off on the attendance calendar.
             </p>
           </>
         }
@@ -285,7 +285,7 @@ function CreateHolidayDialog({
             New Holiday
           </Dialog.Title>
           <Dialog.Description className="text-[15px] text-[#64748B] mb-4" style={{ lineHeight: 1.5 }}>
-            Active holidays are marked off on the company calendar.
+            Active holidays are marked off on the attendance calendar.
           </Dialog.Description>
           <form onSubmit={onSubmit} className="space-y-4">
             <HolidayField label="Date">

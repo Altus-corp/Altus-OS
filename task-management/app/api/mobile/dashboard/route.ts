@@ -4,6 +4,7 @@ import { db, tasks, employees } from "@/lib/db";
 import { PENDING_STATUSES } from "@/db/enums";
 import { effectiveDueAtSql } from "@/lib/tasks/effective-due";
 import { authenticateMobileRequest, MOBILE_CORS } from "@/lib/auth/mobile";
+import { listMyAttendance } from "@/lib/queries/attendance";
 import { countUnfilledWeekGoals } from "@/lib/weekly-goals/gate";
 import { localDateString, formatTimeInTz } from "@/lib/format";
 
@@ -16,7 +17,7 @@ export function OPTIONS() {
 
 /**
  * GET /api/mobile/dashboard — the native "Today" screen's data: a greeting,
- * the signed-in user's task counts (as doer).
+ * today's attendance punches, and the signed-in user's task counts (as doer).
  */
 export async function GET(req: Request) {
   const auth = await authenticateMobileRequest(req);
@@ -27,6 +28,8 @@ export async function GET(req: Request) {
   const tz = me.timezone || "Asia/Kolkata";
   const today = localDateString(tz);
 
+  const days = await listMyAttendance(me.id, today);
+  const todayRow = days.find((d) => d.date === today);
 
   // Weekly-goals fill gate (design §11) — surfaced so the Today screen can show
   // the gate banner / block before the user works.
@@ -83,6 +86,10 @@ export async function GET(req: Request) {
     {
       greetingName: me.name.split(" ")[0],
       isAdmin: me.isAdmin,
+      attendance: {
+        checkedIn: todayRow?.in ? formatTimeInTz(todayRow.in.at, tz) : null,
+        checkedOut: todayRow?.out ? formatTimeInTz(todayRow.out.at, tz) : null,
+      },
       tasks: {
         pending: pending[0]?.n ?? 0,
         overdue: overdue[0]?.n ?? 0,

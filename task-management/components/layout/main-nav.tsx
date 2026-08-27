@@ -256,6 +256,12 @@ const WORKSPACE_NAV: Record<WorkspaceId, WorkspaceNav> = {
       // one door, not two. The route it used to point at, /appraisal, still
       // resolves: it redirects to the new home so old bookmarks and the inbox
       // notifications keep working.
+      {
+        href: "/attendance" as Route,
+        label: "Attendance",
+        Icon: CalendarCheck,
+        not: ["/attendance/dashboard", "/attendance/hr-record"],
+      },
       { href: "/dcc" as Route, label: "DCC", Icon: Gauge },
       { href: "/incentive" as Route, label: "Incentive", Icon: Award },
       { href: "/my-salary" as Route, label: "My Salary", Icon: Wallet },

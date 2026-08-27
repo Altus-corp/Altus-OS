@@ -101,7 +101,7 @@ export default async function SalarySlipPage() {
       <SalarySlipList employeeId={me.id} months={months} />
 
       <p className="mt-6 text-[12.5px] text-ink-subtle">
-        A slip covers salary and incentives for the month — the same
+        A slip covers salary, attendance and incentives for the month — the same
         document that is emailed to you when the month is marked paid.
       </p>
     </main>

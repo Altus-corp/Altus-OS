@@ -38,6 +38,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       // second key for the same destination as G-M.
       { keys: ["G", "C"], description: "Go to Plan My Day" },
       { keys: ["G", "K"], description: "Go to Kanban" },
+      { keys: ["G", "A"], description: "Go to Attendance" },
     ],
   },
   {

@@ -37,7 +37,7 @@ function isTypingTarget(el: EventTarget | null): boolean {
  * App-wide keyboard shortcuts. Mounted once in the (app) layout.
  *   ?            → toggle this help overlay
  *   G then D/T/M/P/I/W/C/K/A → navigate (Dashboard / Tasks / My Day /
- *     Projects / Inbox / Weekly Goals / Daily Checklist / Kanban)
+ *     Projects / Inbox / Weekly Goals / Daily Checklist / Kanban / Attendance)
  * Coexists with the other context-owned shortcuts (⌘K palette, N new task,
  * J/K/Enter/F task-list nav) — those live with their components.
  */

@@ -9,7 +9,7 @@ import { fireToast } from "@/lib/toast";
 import { upsertSalaryProfile } from "@/app/(admin)/admin/salary-profiles/actions";
 import type { SalaryProfileRow } from "@/lib/queries/salary";
 import { WORKER_TYPES } from "@/db/enums";
-import { WORKER_TYPE_LABELS, payBasisFor, asWorkerType } from "@/lib/salary/worker-type";
+import { WORKER_TYPE_LABELS, payBasisFor, asWorkerType } from "@/lib/attendance/worker-type";
 
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 
@@ -142,7 +142,7 @@ export function SalaryProfileDialog({
           </Dialog.Description>
 
           <form onSubmit={onSubmit} className="space-y-4">
-            <Field label="Worker Type" hint="Drives how pay is computed.">
+            <Field label="Worker Type" hint="Drives how pay is computed and attendance is graded.">
               <Select
                 options={workerTypeOptions}
                 value={workerType}
@@ -223,7 +223,7 @@ export function SalaryProfileDialog({
                 {previewRate > 0 && (
                   <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px] text-[#475569]" style={{ lineHeight: 1.5 }}>
                     ≈ <b className="tabular-nums text-[#0F172A]">₹{inr(previewRate)}/hr</b> (30-day month) · pay is capped at{" "}
-                    <b className="tabular-nums text-[#0F172A]">₹{inr(Number(monthlyPayAtTarget) || 0)}/mo</b> at the weekly target.
+                    <b className="tabular-nums text-[#0F172A]">₹{inr(Number(monthlyPayAtTarget) || 0)}/mo</b>. Hours come from attendance.
                   </p>
                 )}
               </>
@@ -232,7 +232,7 @@ export function SalaryProfileDialog({
             {basis === "fixed_fee" && (
               <>
                 <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
-                  <Field label="Monthly fee (₹)" hint="Flat monthly retainer.">
+                  <Field label="Monthly fee (₹)" hint="Flat retainer, unaffected by attendance.">
                     <input
                       type="number"
                       inputMode="decimal"
@@ -258,7 +258,7 @@ export function SalaryProfileDialog({
                   </Field>
                 </div>
                 <p className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-[13px] text-[#475569]" style={{ lineHeight: 1.5 }}>
-                  Project / remote: flat monthly fee — no professional tax.
+                  Project / remote: flat monthly fee — no professional tax, and attendance is measured by work sessions.
                 </p>
               </>
             )}

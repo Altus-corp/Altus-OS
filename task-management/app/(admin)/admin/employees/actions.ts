@@ -18,7 +18,7 @@ import {
   taskEvents,
   tasks,
 } from "@/db/schema";
-import { payBasisFor } from "@/lib/salary/worker-type";
+import { payBasisFor } from "@/lib/attendance/worker-type";
 import { mergeScheduleForBulk } from "@/lib/employees/bulk-schedule-merge";
 import { requireAdmin } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
@@ -31,9 +31,11 @@ import {
   type InviteEmployeeInput,
   type EditEmployeeInput,
   type BulkEditEmployeesInput,
-  UpdateEmployeeWorkProfile,
-  type UpdateEmployeeWorkProfileInput,
 } from "@/lib/validators/employee";
+import {
+  UpdateEmployeeSchedule,
+  type UpdateEmployeeScheduleInput,
+} from "@/lib/validators/attendance";
 import { getFirebaseAdminAuth } from "@/lib/firebase/admin";
 import {
   sendInviteEmail,
@@ -434,6 +436,9 @@ export async function editEmployee(
   if (parsed.data.slackOptIn !== undefined) {
     patch.slackOptIn = parsed.data.slackOptIn;
   }
+  if (parsed.data.attendanceBiometricExempt !== undefined) {
+    patch.attendanceBiometricExempt = parsed.data.attendanceBiometricExempt;
+  }
 
   if (Object.keys(patch).length === 0) {
     return { ok: false, error: "No changes to save." };
@@ -492,16 +497,17 @@ export async function editEmployee(
 }
 
 /**
- * Set an employee's WORK PROFILE: the worker type (which derives the pay basis)
- * plus the basis-specific pay rates on `salary_profiles`. Admin-only. Audited;
- * revalidates the employees surface.
+ * Set an employee's attendance schedule (Task A5): their weekly-off day plus
+ * the four optional time overrides. An empty-string / null override CLEARS the
+ * column back to the company default. Admin-only. Audited; revalidates the
+ * employees + attendance-dashboard surfaces.
  */
-export async function updateEmployeeWorkProfile(
-  input: UpdateEmployeeWorkProfileInput,
+export async function updateEmployeeAttendanceSchedule(
+  input: UpdateEmployeeScheduleInput,
 ): Promise<{ ok: boolean; error?: string }> {
   const me = await requireAdmin();
 
-  const parsed = UpdateEmployeeWorkProfile.safeParse(input);
+  const parsed = UpdateEmployeeSchedule.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   }
@@ -511,16 +517,34 @@ export async function updateEmployeeWorkProfile(
   });
   if (!emp) return { ok: false, error: "Employee not found." };
 
-  // Worker classification (only when the client sent it).
-  const patch: Record<string, unknown> = {};
-  if (parsed.data.workerType !== undefined) patch.workerType = parsed.data.workerType;
+  // Normalise "" → null so a cleared override falls back to the org default.
+  const norm = (v: string | null | undefined): string | null =>
+    v == null || v === "" ? null : v;
 
-  if (Object.keys(patch).length > 0) {
-    try {
-      await db.update(employees).set(patch).where(eq(employees.id, emp.id));
-    } catch (err: any) {
-      return { ok: false, error: `DB: ${err?.message ?? err}` };
-    }
+  const patch: Record<string, unknown> = {
+    weeklyOff: parsed.data.weeklyOff,
+    attOfficialStart: norm(parsed.data.attOfficialStart),
+    attLateAfter: norm(parsed.data.attLateAfter),
+    attOfficialEnd: norm(parsed.data.attOfficialEnd),
+    attEarlyBefore: norm(parsed.data.attEarlyBefore),
+  };
+
+  // Worker classification + minute overrides (only when the client sent them).
+  if (parsed.data.workerType !== undefined) patch.workerType = parsed.data.workerType;
+  if (parsed.data.attFullDayMinutes !== undefined) {
+    patch.attFullDayMinutes = parsed.data.attFullDayMinutes;
+  }
+  if (parsed.data.attHalfDayMinutes !== undefined) {
+    patch.attHalfDayMinutes = parsed.data.attHalfDayMinutes;
+  }
+  if (parsed.data.weeklyTargetMinutes !== undefined) {
+    patch.weeklyTargetMinutes = parsed.data.weeklyTargetMinutes;
+  }
+
+  try {
+    await db.update(employees).set(patch).where(eq(employees.id, emp.id));
+  } catch (err: any) {
+    return { ok: false, error: `DB: ${err?.message ?? err}` };
   }
 
   // Upsert the pay profile when a worker type was chosen. `pay_type` is derived
@@ -580,10 +604,11 @@ export async function updateEmployeeWorkProfile(
       });
     }
   } catch (err) {
-    console.error("[updateEmployeeWorkProfile] audit write failed", err);
+    console.error("[updateEmployeeAttendanceSchedule] audit write failed", err);
   }
 
   revalidatePath("/admin/employees");
+  revalidatePath("/attendance/dashboard");
   updateTag(CACHE_TAGS.employees);
   return { ok: true };
 }
@@ -1150,10 +1175,11 @@ export interface BulkEditFailure {
  *
  * ── THE ONE RULE: ONLY WHAT CHANGED ────────────────────────────────────────
  * Absent key = leave that field exactly as it is, per employee. This matters
- * more than it looks, because `updateEmployeeWorkProfile` is NOT sparse: it
- * re-derives the salary_profiles rates from whatever it was handed. Calling it
- * with only a worker type would therefore wipe the pay rates for every selected
- * person.
+ * more than it looks, because `updateEmployeeAttendanceSchedule` is NOT sparse:
+ * it always writes weeklyOff and all four time columns, and it re-derives the
+ * salary_profiles rates from whatever it was handed. Calling it with only a
+ * worker type would therefore blank every other schedule field and wipe the pay
+ * rates for every selected person.
  *
  * So the merge happens HERE: for each employee we read their CURRENT row (and
  * pay profile), overlay only the keys the admin actually touched, and hand the
@@ -1212,7 +1238,14 @@ export async function bulkEditEmployees(
     "dailyTaskQuota",
     "whatsappOptedIn",
   ] as const;
-  const scheduleKeys = ["workerType"] as const;
+  const scheduleKeys = [
+    "workerType",
+    "weeklyOff",
+    "attOfficialStart",
+    "attLateAfter",
+    "attOfficialEnd",
+    "attEarlyBefore",
+  ] as const;
   const touchesIdentity = identityKeys.some((k) => p[k] !== undefined);
   const touchesSchedule = scheduleKeys.some((k) => p[k] !== undefined);
 
@@ -1272,15 +1305,15 @@ export async function bulkEditEmployees(
     if (touchesSchedule) {
       // The merge that keeps untouched fields untouched lives in
       // lib/employees/bulk-schedule-merge.ts — pure, and unit-tested there.
-      const input: UpdateEmployeeWorkProfileInput = mergeScheduleForBulk(
+      const input: UpdateEmployeeScheduleInput = mergeScheduleForBulk(
         id,
         emp,
         profileById.get(id),
         p,
       );
-      const res = await updateEmployeeWorkProfile(input);
+      const res = await updateEmployeeAttendanceSchedule(input);
       if (!res.ok) {
-        failed.push({ id, name: emp.name, error: res.error ?? "Work profile update failed." });
+        failed.push({ id, name: emp.name, error: res.error ?? "Schedule update failed." });
         continue;
       }
       touched = true;
@@ -1290,6 +1323,7 @@ export async function bulkEditEmployees(
   }
 
   revalidatePath("/admin/employees");
+  revalidatePath("/attendance/dashboard");
   updateTag(CACHE_TAGS.employees);
   return { ok: failed.length === 0, updated, failed };
 }

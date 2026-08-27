@@ -105,6 +105,8 @@ function escapeHtml(s: string): string {
 /** Friendly one-liner describing what a token will do, per kind. */
 function describe(t: ApprovalTokenView): string {
   switch (t.kind) {
+    case "attendance_confirm":
+      return "Confirm your team's outside-office attendance for the week.";
     default:
       return `Approve this ${t.kind.replace(/_/g, " ")} request.`;
   }

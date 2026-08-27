@@ -5,6 +5,7 @@ import {
   employees,
   tasks,
   weeklyGoals,
+  attendanceLogs,
   dailyChecklist,
   dccEntries,
   dccKpiItems,
@@ -68,6 +69,8 @@ export interface TeamMemberPerf {
   plannedToday: boolean; // has any planned work today (assigned or personal)
   dccCompliancePct: number | null; // DCC done/due this month (null = nothing due)
   trainingHoursMonth: number; // training attended this month (hours)
+  lastInAt: Date | null;
+  lastOutAt: Date | null;
 }
 
 /** A member's live working state. */
@@ -75,8 +78,9 @@ export type TeamMemberStatus =
   | "needs_help"
   | "blocked"
   | "working"
+  | "clocked_out"
   | "no_plan"
-  | "no_plan";
+  | "not_in";
 
 /**
  * Derive someone's working state from their performance snapshot, with the
@@ -90,8 +94,10 @@ export type TeamMemberStatus =
 export function deriveTeamStatus(p: TeamMemberPerf | undefined): TeamMemberStatus {
   if ((p?.needHelp ?? 0) > 0) return "needs_help";
   if ((p?.blockedTasks ?? 0) > 0) return "blocked";
-  if (p?.plannedToday) return "working";
-  return "no_plan";
+  if (p?.lastInAt && !p?.lastOutAt) return "working";
+  if (p?.lastOutAt) return "clocked_out";
+  if (!p?.plannedToday) return "no_plan";
+  return "not_in";
 }
 
 /** IST month bounds for a day. */
@@ -130,7 +136,7 @@ export async function teamPerformance(
   const { monthStart, monthEnd, monthStartInstant } = monthBounds(ymd);
   const num = (v: unknown) => Number(v ?? 0);
 
-  const [goalRows, taskRows, planRows, dccRows, trainRows] = await Promise.all([
+  const [goalRows, taskRows, attRows, planRows, dccRows, trainRows] = await Promise.all([
     // Weekly goals THIS week — weight-aware effective %
     withRetry(
       () =>
@@ -164,6 +170,20 @@ export async function teamPerformance(
           .where(and(inArray(tasks.doerId, ids), eq(tasks.archived, false)))
           .groupBy(tasks.doerId),
       { ...RETRY, label: "team-tasks" },
+    ),
+    // Today's attendance — last in / last out
+    withRetry(
+      () =>
+        db
+          .select({
+            id: attendanceLogs.employeeId,
+            lastIn: sql<Date | null>`max(case when ${attendanceLogs.kind} = 'in' then ${attendanceLogs.loggedAt} end)`,
+            lastOut: sql<Date | null>`max(case when ${attendanceLogs.kind} = 'out' then ${attendanceLogs.loggedAt} end)`,
+          })
+          .from(attendanceLogs)
+          .where(and(inArray(attendanceLogs.employeeId, ids), eq(attendanceLogs.logDate, ymd)))
+          .groupBy(attendanceLogs.employeeId),
+      { ...RETRY, label: "team-attendance" },
     ),
     // Personal checklist items today (assigned handled via the task query above)
     withRetry(
@@ -215,6 +235,7 @@ export async function teamPerformance(
 
   const goalById = new Map(goalRows.map((r) => [r.id, r]));
   const taskById = new Map(taskRows.filter((r) => r.id).map((r) => [r.id as string, r]));
+  const attById = new Map(attRows.map((r) => [r.id, r]));
   const planById = new Map(planRows.map((r) => [r.id, num(r.n)]));
   const dccById = new Map(dccRows.filter((r) => r.id).map((r) => [r.id as string, r]));
   const trainById = new Map(trainRows.map((r) => [r.id, num(r.m)]));
@@ -222,6 +243,7 @@ export async function teamPerformance(
   for (const id of ids) {
     const g = goalById.get(id);
     const t = taskById.get(id);
+    const a = attById.get(id);
     const d = dccById.get(id);
     const wSum = num(g?.wSum);
     const assignedToday = num(t?.assignedToday);
@@ -241,6 +263,8 @@ export async function teamPerformance(
       plannedToday: assignedToday > 0 || personal > 0,
       dccCompliancePct: dccDue > 0 ? Math.round((num(d?.done) / dccDue) * 100) : null,
       trainingHoursMonth: Math.round((trainById.get(id) ?? 0) / 6) / 10, // minutes → hours, 1dp
+      lastInAt: a?.lastIn ? new Date(a.lastIn) : null,
+      lastOutAt: a?.lastOut ? new Date(a.lastOut) : null,
     });
   }
   return out;
