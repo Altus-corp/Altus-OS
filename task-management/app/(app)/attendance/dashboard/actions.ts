@@ -3,8 +3,19 @@
 import { revalidatePath } from "next/cache";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { attendanceLogs, attendanceSheetDay, compOffCredits, employeeEvents, employees } from "@/db/schema";
-import { requireAdmin } from "@/lib/auth/current";
+import type { PgTable } from "drizzle-orm/pg-core";
+import {
+  attendanceDisciplineNotes,
+  attendanceLogs,
+  attendanceMonthFreeze,
+  attendanceSheetDay,
+  attendanceSheetMonth,
+  attendanceWeekAck,
+  compOffCredits,
+  employeeEvents,
+  employees,
+} from "@/db/schema";
+import { requireAdmin, requireSuperAdmin } from "@/lib/auth/current";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import {
   getEmployeeMonthStatus,
@@ -325,4 +336,78 @@ export async function deleteCompOff(input: {
 
   revalidatePath(PATH);
   return { ok: true };
+}
+
+/**
+ * AIRSTRIKE — wipe every attendance record, for every employee, for all time.
+ *
+ * The manual equivalent is opening each person's drawer and deleting their
+ * punches one by one; this is that, for the whole company at once, and it is
+ * IRREVERSIBLE. Reserved for super-admins (`requireSuperAdmin`), and the button
+ * that calls it stays hidden until the operator presses `*` on the report.
+ *
+ * What it clears — everything the month report reads as a "record":
+ *   attendance_logs             the punches themselves (app era, Aug 2026 →)
+ *   attendance_sheet_day/_month the imported HR-sheet era (→ Jul 2026), which
+ *                               otherwise keeps rendering full counts
+ *   attendance_week_ack         weekly loss acknowledgements
+ *   attendance_discipline_notes per-month admin notes hung off those records
+ *   attendance_month_freeze     month locks, which would otherwise refuse the
+ *                               re-entry this reset exists to allow
+ *
+ * What it deliberately does NOT touch — separate modules with their own
+ * approval trails, not attendance records: leave requests, remote-work
+ * requests, comp-off credits, and employees themselves.
+ *
+ * One transaction: it all goes, or none of it does.
+ */
+export async function wipeAllAttendance(): Promise<
+  ActionResult<{ deleted: Record<string, number> }>
+> {
+  const me = await requireSuperAdmin();
+  const limited = rateLimitOrError(me.id, "write");
+  if (limited) return limited;
+
+  const deleted: Record<string, number> = {};
+  try {
+    await db.transaction(async (tx) => {
+      // postgres.js hands back a RowList carrying `.count`; keep the pg-style
+      // `rowCount` fallback so the tally survives a driver swap.
+      const wipe = async (label: string, table: PgTable) => {
+        const res = (await tx.delete(table)) as unknown as {
+          count?: number;
+          rowCount?: number;
+        };
+        deleted[label] = res?.count ?? res?.rowCount ?? 0;
+      };
+      await wipe("punches", attendanceLogs);
+      await wipe("sheetDays", attendanceSheetDay);
+      await wipe("sheetMonths", attendanceSheetMonth);
+      await wipe("weekAcks", attendanceWeekAck);
+      await wipe("disciplineNotes", attendanceDisciplineNotes);
+      await wipe("monthFreezes", attendanceMonthFreeze);
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, error: `DB: ${msg}` };
+  }
+
+  // Audit against the actor's own record — the wipe is company-wide, so there
+  // is no single subject. Best-effort: a failed audit never undoes the wipe.
+  try {
+    await db.insert(employeeEvents).values({
+      employeeId: me.id,
+      actorId: me.id,
+      eventType: "attendance_wiped_all",
+      fromValue: deleted,
+      note: `Super-admin wiped ALL attendance records: ${JSON.stringify(deleted)}`,
+    });
+  } catch (err) {
+    console.error("[attendance/dashboard] wipe audit write failed", err);
+  }
+
+  revalidatePath(PATH);
+  revalidatePath("/attendance");
+  revalidatePath("/attendance/insights");
+  return { ok: true, deleted };
 }

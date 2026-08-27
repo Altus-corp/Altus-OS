@@ -16,6 +16,7 @@ import type { DashboardRow, MonthSummary } from "@/lib/queries/attendance-status
 import { EmployeeAvatar } from "@/components/ui/employee-avatar";
 import { EmployeeDetailDialog } from "./employee-detail";
 import { SheetDailyDialog } from "./sheet-daily-dialog";
+import { AirstrikeDelete } from "./airstrike-delete";
 
 /** Shared visible focus ring for keyboard users (brand-red on neutral surfaces). */
 const FOCUS_RING =
@@ -111,10 +112,13 @@ export function AttendanceDashboardTable({
   rows,
   year,
   month,
+  canWipe = false,
 }: {
   rows: DashboardRow[];
   year: number;
   month: number;
+  /** Super-admin only: mounts the hidden `*` company-wide attendance reset. */
+  canWipe?: boolean;
 }) {
   const [query, setQuery] = React.useState("");
   // `source` decides the drill-down: "sheet" rows open the SHEET daily log (sheet
@@ -258,6 +262,7 @@ export function AttendanceDashboardTable({
               <Info size={14} strokeWidth={2.2} />
               Legend
             </button>
+            {canWipe && <AirstrikeDelete />}
           </div>
         </div>
 

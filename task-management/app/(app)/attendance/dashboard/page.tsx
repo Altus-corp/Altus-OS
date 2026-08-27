@@ -205,7 +205,7 @@ export default async function AttendanceDashboardPage({ searchParams }: PageProp
             </p>
           </div>
         ) : (
-          <AttendanceDashboardTable rows={rows} year={year} month={month} />
+          <AttendanceDashboardTable rows={rows} year={year} month={month} canWipe={isSuperAdmin(me.email)} />
         )}
 
         {live ? (
