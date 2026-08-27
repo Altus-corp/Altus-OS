@@ -30,8 +30,17 @@ export function ForgotPasswordForm() {
     }
     setError(null);
     startTransition(async () => {
-      await requestPasswordReset(trimmed);
-      setSent(true);
+      // Honour the result. The old code called this, ignored what it returned,
+      // and showed "Check your inbox" no matter what — so a genuinely broken
+      // send (provider down, mis-config) looked identical to success and the
+      // person waited for a mail that was never sent. An unregistered address
+      // still returns ok:true by design, so that case stays neutral.
+      const res = await requestPasswordReset(trimmed);
+      if (res.ok) {
+        setSent(true);
+      } else {
+        setError(res.error);
+      }
     });
   }
 
