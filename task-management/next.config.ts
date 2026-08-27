@@ -46,7 +46,40 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
-  typedRoutes: true,
+  /**
+   * TYPED ROUTES ARE OFF — the app outgrew them.
+   *
+   * `typedRoutes` makes `Route` a template-literal union of every route in the
+   * app. This codebase now has enough routes that TypeScript gives up computing
+   * it, and the production build died with:
+   *
+   *   app/(app)/productivity/page.tsx:57
+   *   Type error: Expression produces a union type that is too complex to represent.
+   *
+   * That is a CEILING, not a bug at the reported site: the union simply exceeded
+   * what the checker will materialise, and the first expression to force its
+   * resolution is where it surfaces. Fixing that one line moves the failure to
+   * one of the other 572 `as Route` casts in the tree, and the next route anyone
+   * adds re-breaks whichever site is unlucky.
+   *
+   * The safety it bought was already largely notional: 573 explicit `as Route`
+   * casts opt out of the checking, because most hrefs here are built at runtime
+   * from query strings and ids, which a literal union cannot describe anyway. So
+   * this trades a guarantee the code had mostly stopped relying on for a build
+   * that does not fall over on route count.
+   *
+   * `Route` stays exported and every existing cast keeps compiling — it just
+   * resolves to a string type now, so this is a one-line change and not a
+   * 573-file rewrite.
+   *
+   * TO REVISIT: if the route surface shrinks materially, turning this back on is
+   * a one-word change. Verify it with a full `pnpm build` and NOT with
+   * `tsc --noEmit`: the route union lives in generated `.next/types`, and the
+   * dev server (Turbopack) writes a different set from `next build` (webpack).
+   * A local `tsc --noEmit` against dev-generated types passed clean while the
+   * production build failed on exactly this — which is how it reached main.
+   */
+  typedRoutes: false,
   devIndicators: false,
   // Don't advertise the framework/version.
   poweredByHeader: false,
