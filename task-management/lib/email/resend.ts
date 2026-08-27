@@ -31,10 +31,6 @@ import {
 } from "@/emails/notifications/WeeklyGoalsMonday";
 import { WeeklyGoalsFillReminderEmail } from "@/emails/notifications/WeeklyGoalsFillReminder";
 import { WeeklyGoalsIncompleteEmail } from "@/emails/notifications/WeeklyGoalsIncomplete";
-import { AttendanceLateEmail } from "@/emails/notifications/attendance-late";
-import { AttendanceLateWaivedEmail } from "@/emails/notifications/attendance-late-waived";
-import { AttendanceHalfDayEmail } from "@/emails/notifications/attendance-half-day";
-import { AttendanceLateDeductionEmail } from "@/emails/notifications/attendance-late-deduction";
 import { IncentiveDecisionEmail } from "@/emails/notifications/IncentiveDecision";
 import {
   HrTicketNoticeEmail,
@@ -767,62 +763,11 @@ interface RenderContext {
   statusDisplay: Awaited<ReturnType<typeof getStatusDisplayMap>>;
 }
 
-/** Friendly "Sat, Jun 14, 2026" for a YYYY-MM-DD attendance log date. Falls
- *  back to the raw string if it isn't a parseable date. */
-function attendanceDateLabel(ymd: string | undefined): string {
-  if (!ymd) return "—";
-  const d = new Date(`${ymd}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return ymd;
-  const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short" }).format(d);
-  return `${weekday}, ${formatDate(ymd)}`;
-}
-
 function renderNotificationTemplate(ctx: RenderContext): ReactElement | null {
   const meta = parseMeta(ctx.notification.body);
   const actor = ctx.actorName ?? "Someone";
   const subject = ctx.taskSubject ?? "your task";
   const taskId = ctx.notification.taskId ?? "";
-
-  // Attendance Phase A (Task A8) — these kinds carry no taskId; route them
-  // BEFORE the task guard below. The meta JSON is read off `notification.body`
-  // (logDate / inAt / outAt / hoursLabel — see lib/attendance/notify.ts).
-  switch (ctx.notification.kind) {
-    case "attendance_late":
-      return AttendanceLateEmail({
-        recipientName: ctx.recipient.name,
-        dateLabel: attendanceDateLabel(meta.logDate),
-        inAt: meta.inAt ?? null,
-        siteUrl: ctx.siteUrl,
-      });
-    case "attendance_late_waived":
-      return AttendanceLateWaivedEmail({
-        recipientName: ctx.recipient.name,
-        dateLabel: attendanceDateLabel(meta.logDate),
-        inAt: meta.inAt ?? null,
-        outAt: meta.outAt ?? null,
-        hoursLabel: meta.hoursLabel ?? "—",
-        siteUrl: ctx.siteUrl,
-      });
-    case "attendance_half_day":
-      return AttendanceHalfDayEmail({
-        recipientName: ctx.recipient.name,
-        dateLabel: attendanceDateLabel(meta.logDate),
-        inAt: meta.inAt ?? null,
-        outAt: meta.outAt ?? null,
-        hoursLabel: meta.hoursLabel ?? "—",
-        siteUrl: ctx.siteUrl,
-      });
-    case "attendance_late_deduction":
-      return AttendanceLateDeductionEmail({
-        recipientName: ctx.recipient.name,
-        monthLabel: meta.monthLabel ?? "this month",
-        lateCount: meta.lateCount ?? 0,
-        dateLabel: attendanceDateLabel(meta.logDate),
-        siteUrl: ctx.siteUrl,
-      });
-    default:
-      break;
-  }
 
   // HR Support tickets (mig 0145) — these kinds carry no taskId; the ticket id +
   // number ride in the JSON `body` meta the HR actions write. Confidential
@@ -974,15 +919,10 @@ function renderNotificationTemplate(ctx: RenderContext): ReactElement | null {
       });
 
     case "overdue_digest":
-    // Attendance Phase A — `attendance_device` stays inbox-only (no email).
-    // The four other attendance kinds (late / late-waived / half-day /
-    // late-deduction) are routed above the task guard and never reach here.
-    case "attendance_device":
     // Nudge — an on-demand ⚡ ping. Deliberately in-app + push only; we don't
     // want a nudge to also spawn an email.
     case "nudged":
-      // overdue_digest belongs in `sendDigestEmail`; attendance_device is kept
-      // in-app only. Skip the per-row email.
+      // overdue_digest belongs in `sendDigestEmail`. Skip the per-row email.
       return null;
 
     case "weekly_goals_assigned":

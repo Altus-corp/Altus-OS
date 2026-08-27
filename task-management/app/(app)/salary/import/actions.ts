@@ -191,7 +191,6 @@ function computeForRow(m: MatchedRow) {
     daysInMonth: m.row.daysInMonth || daysInMonth(m.row.month),
     ptExempt: m.ptExempt,
     tdsMonthly: m.tdsMonthly,
-    lateMarksInMonth: 0, // not in the summary sheet
     advances: 0, // not in the summary sheet
     pendingBalanceIn: 0, // not in the summary sheet
   });

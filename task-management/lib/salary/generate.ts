@@ -12,17 +12,13 @@ import {
   type PayBasis,
   earnsOvertime,
   payBasisFor,
-} from "@/lib/attendance/worker-type";
+} from "@/lib/salary/worker-type";
 import { daysInMonth, fyForMonth } from "@/lib/salary/period";
 import {
   listSalaryProfiles,
-  getAttendanceSheetPayableMap,
   sumAdvances,
   lastDisbursedRemainder,
 } from "@/lib/queries/salary";
-import { getMonthDashboard } from "@/lib/queries/attendance-status";
-import { getMonthDashboardMerged } from "@/lib/queries/attendance-sheet-report";
-import { localDateString } from "@/lib/format";
 import { isPtExempt } from "@/lib/salary/pt-policy";
 
 /**
@@ -124,14 +120,11 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
   return computeSalary(r.input);
 }
 
-/** Assemble per-employee salary-compute inputs for a YYYY-MM month from the
- *  attendance summary + each employee's profile + advances + carry-forward.
- *  DB reads only — no writes. */
+/** Assemble per-employee salary-compute inputs for a YYYY-MM month from each
+ *  employee's profile + advances + carry-forward. DB reads only — no writes. */
 export async function assembleMonthInputs(month: string): Promise<MonthInputRow[]> {
   const dim = daysInMonth(month);
   const fy = fyForMonth(month);
-  const today = localDateString("Asia/Kolkata");
-  const [y, m] = month.split("-").map(Number) as [number, number];
 
   // Resolve payableDays (+ late marks) per employee from the ACTIVE source, so
   // salary always matches what the attendance report shows for that month:
@@ -150,62 +143,19 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
   //    call: July salary follows the July attendance report's PAYABLE column
   //    (not the old salary sheet), even though it's higher.
   //  • earlier → the frozen HR sheet mirror, never re-derived (paid history stable).
-  // Late-mark payable deductions apply ONLY from the app-native era (Aug 2026+).
-  // July is the transition month: its payable comes from the MERGED report, whose
-  // grader already reflects lateness by grading late arrivals as half-days — so a
-  // second late deduction here would double-count and push FINAL DAYS below the
-  // attendance PAYABLE the user compares against. For July, FINAL DAYS == PAYABLE.
-  // SUPERSEDED by Sir's HOURS RULE (2026-08): payable days are now earned from
-  // WORKED HOURS (9h = 1 day, 54h = a full week — lib/attendance/hours-rule.ts).
-  // A late arrival or an early exit already lands as fewer worked hours and
-  // therefore fewer payable days, so charging the old "every 3 marks = ½ day"
-  // cut on top would deduct twice for the same event. Late marks are still
-  // COUNTED and shown on the attendance surfaces as information.
-  const applyLate = false;
   const profiles = await listSalaryProfiles();
-  // payableDays + late for day-based pay, plus workedMinutes for hourly (part-
-  // time) pay — both come from the same attendance summary.
-  let payableFor: (id: string) => { payableDays: number; late: number; workedMinutes: number };
-  /**
-   * Schedule-derived payroll view, per employee (spec §13). Populated ONLY for
-   * app-graded months — the frozen sheet era keeps its day-based figures so
-   * already-paid history never moves.
-   */
-  let payrollFor: (id: string) => MonthInputRow["payroll"] = () => undefined;
-  if (month >= "2026-08") {
-    const dash = await getMonthDashboard(y, m, today);
-    const byId = new Map(dash.map((r) => [r.employeeId, r.summary]));
-    const payrollById = new Map(dash.map((r) => [r.employeeId, r.payroll]));
-    payableFor = (id) => ({ payableDays: byId.get(id)?.payableDays ?? 0, late: byId.get(id)?.late ?? 0, workedMinutes: byId.get(id)?.totalWorkedMinutes ?? 0 });
-    payrollFor = (id) => {
-      const pr = payrollById.get(id);
-      if (!pr) return undefined;
-      return {
-        monthlyTargetHours: pr.targetHours,
-        // Precise hours in, rounded DOWN inside computeScheduleHourlySalary —
-        // the exact figure stays available for reporting (spec §2).
-        payableHoursRaw: pr.payableMinutesRaw / 60,
-        dailyTargetHours: pr.dailyTargetMinutes / 60,
-        chargeableHalfDays: pr.chargeableHalfDays,
-        // Netted across the WHOLE month by `payableHoursForMonth` — a short week
-        // cancels a long one, so this is genuine extra time rather than a swing.
-        netSurplusHours: pr.netSurplusMinutes / 60,
-      };
-    };
-  } else if (month === "2026-07") {
-    const dash = await getMonthDashboardMerged(y, m, today);
-    const byId = new Map(dash.map((r) => [r.employeeId, r.summary]));
-    payableFor = (id) => ({ payableDays: byId.get(id)?.payableDays ?? 0, late: byId.get(id)?.late ?? 0, workedMinutes: byId.get(id)?.totalWorkedMinutes ?? 0 });
-  } else {
-    const sheet = await getAttendanceSheetPayableMap(month);
-    payableFor = (id) => ({ payableDays: sheet.get(id)?.totalDaysWorked ?? 0, late: 0, workedMinutes: 0 });
-  }
+
+  // Payable days are the full calendar month for everyone: with attendance gone
+  // there is no per-day presence record to reduce them by. Join-date and
+  // free-training proration still apply downstream (lib/salary/proration.ts).
+  const payableDays = dim;
 
   const rows: MonthInputRow[] = [];
   for (const p of profiles) {
-    const { payableDays, late, workedMinutes } = payableFor(p.employeeId);
-    const payroll = payrollFor(p.employeeId);
     const payBasis = payBasisFor(p.workerType);
+    // Hourly (part-time / afternoon) pay bills at the contracted weekly target.
+    const workedMinutes =
+      payBasis === "hourly" ? Math.round(p.weeklyTargetHours * (dim / 7) * 60) : 0;
     // part-timers are hourly and earn below the PT threshold → PT-exempt.
     const ptExempt = payBasis === "hourly" ? true : isPtExempt({
       employeeId: p.employeeId,
@@ -228,14 +178,12 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
       daysInMonth: dim,
       annualCtc: p.annualCtc,
       hasProfile,
-      payroll,
       input: {
         annualCtc: p.annualCtc,
         payableDays,
         daysInMonth: dim,
         ptExempt,
         tdsMonthly: p.tdsMonthly,
-        lateMarksInMonth: applyLate ? late : 0,
         advances,
         pendingBalanceIn,
       },

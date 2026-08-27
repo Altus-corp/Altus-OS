@@ -12,8 +12,6 @@ import {
   ClipboardList,
   ArrowRight,
   Gauge,
-  LogIn,
-  LogOut,
   Users,
 } from "lucide-react";
 import { Select } from "@/components/ui/select";
@@ -49,14 +47,12 @@ import { GRADE_ORDER, GRADE_OUTLINE, gradeColor } from "@/lib/productivity/theme
 /* ------------------------------------------------------------------ */
 
 /** Live working state, derived server-side with the original precedence:
- *  need-help → blocked → working → clocked out → no plan → not in yet. */
+ *  need-help → blocked → working → no plan. */
 export type TeamStatus =
   | "needs_help"
   | "blocked"
   | "working"
-  | "clocked_out"
-  | "no_plan"
-  | "not_in";
+  | "no_plan";
 
 export interface TeamRow {
   id: string;
@@ -78,8 +74,6 @@ export interface TeamRow {
   plannedToday: boolean;
   dccCompliancePct: number | null;
   trainingHoursMonth: number;
-  lastInLabel: string;
-  lastOutLabel: string;
   status: TeamStatus;
 }
 
@@ -87,9 +81,7 @@ const STATUS_META: Record<TeamStatus, { label: string; color: string; bg: string
   needs_help: { label: "Needs help", color: "#b45309", bg: "color-mix(in srgb, var(--color-amber) 16%, transparent)" },
   blocked: { label: "Blocked", color: "#b45309", bg: "color-mix(in srgb, var(--color-amber) 14%, transparent)" },
   working: { label: "Working", color: "#15803d", bg: "color-mix(in srgb, var(--color-green) 15%, transparent)" },
-  clocked_out: { label: "Clocked out", color: "#475569", bg: "var(--color-surface-soft)" },
   no_plan: { label: "No plan", color: "#dc2626", bg: "color-mix(in srgb, var(--color-altus-red) 10%, transparent)" },
-  not_in: { label: "Not in yet", color: "#64748b", bg: "var(--color-surface-soft)" },
 };
 
 /* ------------------------------------------------------------------ */
@@ -757,12 +749,6 @@ function EmployeeDetail({ row, variant }: { row: TeamRow; variant: TeamBoardVari
           {row.department || "No department"}
         </span>
         {row.managerName && <span>Reports to {row.managerName}</span>}
-        <span className="inline-flex items-center gap-1.5">
-          <LogIn size={13} strokeWidth={2.4} className="text-green-700" /> In {row.lastInLabel}
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <LogOut size={13} strokeWidth={2.4} /> Out {row.lastOutLabel}
-        </span>
       </div>
 
       <div className="grid grid-cols-5 gap-x-5 gap-y-3 max-lg:grid-cols-3 max-sm:grid-cols-2">

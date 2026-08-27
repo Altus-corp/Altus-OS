@@ -4,7 +4,7 @@
  * PURE + CLIENT-SAFE (no DB, no I/O, no `new Date()` of its own): the query
  * layer in lib/queries/upcoming-holidays.ts does the two reads and hands the
  * rows here, so the rules that decide what actually reaches the panel are
- * testable without a database. Same split as lib/attendance/hours-rule.ts.
+ * testable without a database. Pure rules, so they unit-test without a database.
  *
  * THREE RULES LIVE HERE:
  *   1. MERGE — the Admin Panel's holiday list and the Monthly Events Master are

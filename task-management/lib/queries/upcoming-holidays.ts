@@ -8,7 +8,7 @@ import {
   mergeUpcomingHolidays,
   type MergeableHoliday,
   type UpcomingHoliday,
-} from "@/lib/attendance/holiday-merge";
+} from "@/lib/holidays/holiday-merge";
 
 export type { UpcomingHoliday };
 
@@ -113,6 +113,6 @@ export async function listUpcomingHolidays(opts: {
   const admin: MergeableHoliday[] = adminRows.map((r) => ({ date: r.date, label: r.label }));
 
   // Sunday-dropping, de-duplication, sorting and the cut all live in the pure
-  // core so they are unit-tested — see lib/attendance/holiday-merge.ts.
+  // core so they are unit-tested — see lib/holidays/holiday-merge.ts.
   return mergeUpcomingHolidays(master, admin, today, limit);
 }

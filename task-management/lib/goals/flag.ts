@@ -6,7 +6,7 @@
  * from clocking in/out (logging attendance). Most remain force-off below.
  *
  * TWO have since been restored, deliberately, as the attendance daily loop
- * (Sir): `punchPlanGateOn` (Start My Day + 5 items ⇒ may clock IN) and
+ * (Sir): the Start-My-Day planning rule and
  * `checkoutCloseoutGateOn` (Finish Day ⇒ may clock OUT). Both read a real env
  * kill-switch and have NO role exemptions, so those switches are the only way
  * to unblock attendance if it jams again — keep them settable in prod without
@@ -72,22 +72,6 @@ export function loginDccGateOn(): boolean {
 /** WhatsApp goals-report delivery (media/text send). OFF. NOT a login/attendance gate. */
 export function goalsWhatsappOn(): boolean {
   return process.env.GOALS_WHATSAPP_ON === "true";
-}
-
-/**
- * Checkout close-out gate (Sir): at clock-OUT you must first hit "Finish Day" on
- * WMS › Plan My Day to close out today's commitments.
- *
- * The clock-OUT half of the daily loop, mirroring punchPlanGateOn below: Start
- * My Day opens the day and lets you punch in, Finish Day closes it and lets you
- * punch out. ON by default, killable with CHECKOUT_CLOSEOUT_GATE_OFF=true.
- *
- * It was force-disabled (`return false`) on 2026-07-27 along with every other
- * daily gate; it is back on, with NO role exemptions. The env var is the only
- * recovery path — it must stay settable in production without a deploy.
- */
-export function checkoutCloseoutGateOn(): boolean {
-  return process.env.CHECKOUT_CLOSEOUT_GATE_OFF !== "true";
 }
 
 /** Auto-spillover at month rollover. OFF. NOT a login/attendance gate. */

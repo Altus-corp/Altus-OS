@@ -103,9 +103,6 @@ export const EditEmployeeSchema = z
     whatsappOptedIn: z.boolean().optional(),
     emailOptIn:      z.boolean().optional(),
     slackOptIn:      z.boolean().optional(),
-    // Anti-proxy attendance: exempt employees whose device has no biometric
-    // sensor from the mandatory-fingerprint punch rule (they fall back to GPS).
-    attendanceBiometricExempt: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -141,14 +138,9 @@ export const BulkEditEmployeesSchema = z
     managerId: z.string().uuid().nullable().optional(),
     dailyTaskQuota: z.coerce.number().int().min(0).max(50).optional(),
     whatsappOptedIn: z.boolean().optional(),
-    // Schedule. `weeklyOff` 0..6 (0=Sun); the four times accept "" / null to
+    // Work profile.
     // CLEAR the override back to the company default.
     workerType: z.enum(WORKER_TYPES).optional(),
-    weeklyOff: z.number().int().min(0).max(6).optional(),
-    attOfficialStart: z.union([TIME_HHMM, z.literal(""), z.null()]).optional(),
-    attLateAfter: z.union([TIME_HHMM, z.literal(""), z.null()]).optional(),
-    attOfficialEnd: z.union([TIME_HHMM, z.literal(""), z.null()]).optional(),
-    attEarlyBefore: z.union([TIME_HHMM, z.literal(""), z.null()]).optional(),
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, {
@@ -156,3 +148,21 @@ export const BulkEditEmployeesSchema = z
   });
 
 export type BulkEditEmployeesInput = z.infer<typeof BulkEditEmployeesSchema>;
+
+/**
+ * Admin sets an employee's WORK PROFILE: the worker type (which derives the pay
+ * basis) plus the basis-specific pay rates stored on salary_profiles. Every
+ * field but the id is optional so a caller can send only what changed.
+ */
+const workProfileMoney = z.union([z.number().nonnegative(), z.null()]).optional();
+
+export const UpdateEmployeeWorkProfile = z
+  .object({
+    employeeId: z.string().uuid(),
+    workerType: z.enum(WORKER_TYPES).optional(),
+    monthlyPayAtTarget: workProfileMoney,
+    weeklyTargetHours: workProfileMoney,
+    monthlyFee: workProfileMoney,
+  })
+  .strict();
+export type UpdateEmployeeWorkProfileInput = z.infer<typeof UpdateEmployeeWorkProfile>;

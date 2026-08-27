@@ -53,7 +53,7 @@ export const WORKSPACE_LANDING: Record<WorkspaceId, string> = {
   // red-pill Admin control-room (/admin) is reachable only from the user-menu
   // "Admin panel" link — it's no longer the Admin card's landing.
   admin: "/accounts",
-  employees: "/attendance",
+  employees: "/dcc",
   hr: "/hr",
   sales: "/outstanding",
   training: "/training",
@@ -195,20 +195,13 @@ export function workspaceForPath(pathname: string): WorkspaceId | null {
     return "wms";
   }
 
-  // HR Record (attendance log) was re-parented to the HR room (2026-07). It
-  // lives under /attendance/hr-record, so match it BEFORE the /attendance →
-  // employees rule below so the HR rail (not the Employees rail) shows there.
-  if (p.startsWith("/attendance/hr-record")) return "hr";
-
   // Employees — people & pay. NOTE: the admin Salary module (/salary) and
   // Overtime (/overtime) moved to the Accounts room; only the employee's OWN
   // self-service pay view (/my-salary) stays here.
   if (
-    p.startsWith("/attendance") ||
     p.startsWith("/my-salary") ||
     p.startsWith("/incentive") ||
     p.startsWith("/reimbursements") ||
-    p.startsWith("/leave") ||
     p.startsWith("/dcc") ||
     p.startsWith("/pms") ||
     // `/appraisal` is NOT here any more — Appraisal is part of Team Productivity

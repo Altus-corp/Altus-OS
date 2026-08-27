@@ -54,10 +54,10 @@ export async function GET(req: Request) {
       plannedToday: p?.plannedToday ?? false,
       dccCompliancePct: p?.dccCompliancePct ?? null,
       trainingHoursMonth: p?.trainingHoursMonth ?? 0,
-      lastInLabel: timeLabel(p?.lastInAt ?? null),
-      lastOutLabel: timeLabel(p?.lastOutAt ?? null),
+      lastInLabel: "—",
+      lastOutLabel: "—",
       /** True once in without an out today — drives the "Working" status (mirrors web `statusOf`). */
-      working: Boolean(p?.lastInAt && !p?.lastOutAt),
+      working: Boolean(p?.plannedToday),
     };
   });
 

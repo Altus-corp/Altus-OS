@@ -1,10 +1,6 @@
 import "server-only";
 import { Resend } from "resend";
 import {
-  AttendanceConfirmRequestEmail,
-  type AttendanceConfirmRow,
-} from "@/emails/notifications/AttendanceConfirmRequest";
-import {
   PmsQuarterlyReportEmail,
   type PmsPillarLine,
 } from "@/emails/notifications/PmsQuarterlyReport";
@@ -70,44 +66,6 @@ function clampSubject(s: string): string {
   return t.length <= SUBJECT_MAX ? t : `${t.slice(0, SUBJECT_MAX - 1)}…`;
 }
 
-/* ------------------------------------------------------------------ */
-/* Monday attendance-confirmation request (WS-5)                        */
-/* ------------------------------------------------------------------ */
-
-export async function sendAttendanceConfirmRequestEmail(args: {
-  recipient: { email: string; name: string };
-  scopeLabel: string;
-  weekLabel: string;
-  rows: AttendanceConfirmRow[];
-  approveUrl: string;
-  siteUrl: string;
-}): Promise<DispatchEmailResult> {
-  const gate = preflight();
-  if (gate) return gate;
-  try {
-    const resend = getResend()!;
-    const { data, error } = await resend.emails.send({
-      from: FROM,
-      to: args.recipient.email,
-      subject: clampSubject(
-        `Confirm ${args.scopeLabel}'s attendance — ${args.weekLabel} — Altus Corp`,
-      ),
-      react: AttendanceConfirmRequestEmail({
-        recipientName: args.recipient.name,
-        scopeLabel: args.scopeLabel,
-        weekLabel: args.weekLabel,
-        rows: args.rows,
-        approveUrl: args.approveUrl,
-        siteUrl: args.siteUrl,
-      }),
-      ...companyBcc(),
-    });
-    if (error) return { sent: false, error: error.message };
-    return { sent: true, id: data?.id ?? null };
-  } catch (err) {
-    return { sent: false, error: errorMessage(err) };
-  }
-}
 
 /* ------------------------------------------------------------------ */
 /* Quarterly PMS report (WS-7)                                          */

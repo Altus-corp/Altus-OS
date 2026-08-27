@@ -1,5 +1,4 @@
 import {
-  ClipboardList,
   FileSignature,
   FolderLock,
   ScrollText,
@@ -34,14 +33,6 @@ export default async function HrOverviewPage() {
   }));
 
   const surfaceCards: HrCardDef[] = [
-    ...(isAdmin
-      ? [{
-          slug: "/attendance/hr-record",
-          title: "HR Record",
-          blurb: "The master attendance & paid-leave log.",
-          Icon: ClipboardList,
-        } as HrCardDef]
-      : []),
     { slug: "/dossier", title: "Dossier", blurb: "Every person's complete document file.", Icon: FolderLock },
     { slug: "/agreements", title: "Agreements", blurb: "Issue, sign and archive employee agreements digitally.", Icon: FileSignature },
     { slug: "/hr/letters", title: "Letters", blurb: "Every letter on the Altus letterhead — editable red fields, export or issue.", Icon: Mail },

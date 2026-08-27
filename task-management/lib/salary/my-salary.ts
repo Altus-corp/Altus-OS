@@ -2,7 +2,7 @@ import "server-only";
 import { assembleMonthInputs, computeForRow } from "./generate";
 import { myRuns } from "@/lib/queries/salary";
 import { mySalaryBreakup } from "@/lib/queries/salary-breakup";
-import { isHourlyShift, asWorkerType, type WorkerType } from "@/lib/attendance/worker-type";
+import { isHourlyShift, asWorkerType, type WorkerType } from "@/lib/salary/worker-type";
 import { localDateString } from "@/lib/format";
 
 /**

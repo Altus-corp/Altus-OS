@@ -7,7 +7,7 @@ import { fireToast } from "@/lib/toast";
 import {
   bulkEditEmployees,
   editEmployee,
-  updateEmployeeAttendanceSchedule,
+  updateEmployeeWorkProfile,
 } from "@/app/(admin)/admin/employees/actions";
 import type { BulkEditFailure } from "@/app/(admin)/admin/employees/actions";
 import type { BulkEditEmployeesInput } from "@/lib/validators/employee";
@@ -16,7 +16,7 @@ import {
   DepartmentMultiSelect,
   type DepartmentOption,
 } from "@/components/admin/department-multi-select";
-import { asWorkerType, isHourlyShift, type WorkerType } from "@/lib/attendance/worker-type";
+import { asWorkerType, isHourlyShift, type WorkerType } from "@/lib/salary/worker-type";
 import { Alert, Card, Field, NO_CHANGE, Note, NumberInput, inputClass } from "./primitives";
 import { ScheduleFields, type ScheduleDraft } from "./schedule-fields";
 
@@ -34,7 +34,7 @@ import { ScheduleFields, type ScheduleDraft } from "./schedule-fields";
  *
  * ── WHAT IT SAVES ─────────────────────────────────────────────────────────
  * Nothing new. Single mode calls the existing `editEmployee` and
- * `updateEmployeeAttendanceSchedule`; bulk calls `bulkEditEmployees`, which
+ * `updateEmployeeWorkProfile`; bulk calls `bulkEditEmployees`, which
  * loops those same two actions. There is no second write path, no duplicated
  * employee state, and no schedule value cached anywhere else — the Admin Panel
  * stays the authoritative configuration Attendance reads.
@@ -66,16 +66,7 @@ export interface EditableEmployee {
   whatsappOptedIn: boolean;
   managerId?: string | null;
   dailyTaskQuota?: number;
-  attendanceBiometricExempt: boolean;
-  weeklyOff: number;
-  attOfficialStart: string | null;
-  attLateAfter: string | null;
-  attOfficialEnd: string | null;
-  attEarlyBefore: string | null;
   workerType: string;
-  attFullDayMinutes: number | null;
-  attHalfDayMinutes: number | null;
-  weeklyTargetMinutes: number | null;
   monthlyPayAtTarget: string | null;
   weeklyTargetHours: string | null;
   monthlyFee: string | null;
@@ -177,32 +168,11 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
     bulk ? null : (one?.whatsappOptedIn ?? false),
   );
 
-  /* ── Schedule ─────────────────────────────────────────────────────────── */
+  /* ── Work profile ─────────────────────────────────────────────────────── */
   const [sched, setSched] = useState<ScheduleDraft>(() =>
-    bulk
-      ? {
-          workerType: null,
-          weeklyOff: null,
-          offStart: null,
-          lateAfter: null,
-          offEnd: null,
-          earlyBefore: null,
-        }
-      : {
-          workerType: asWorkerType(one!.workerType),
-          weeklyOff: one!.weeklyOff,
-          offStart: toHHmm(one!.attOfficialStart),
-          lateAfter: toHHmm(one!.attLateAfter),
-          offEnd: toHHmm(one!.attOfficialEnd),
-          earlyBefore: toHHmm(one!.attEarlyBefore),
-        },
+    bulk ? { workerType: null } : { workerType: asWorkerType(one!.workerType) },
   );
-  const [fullDayHours, setFullDayHours] = useState(minutesToHours(one?.attFullDayMinutes ?? null));
-  const [halfDayHours, setHalfDayHours] = useState(minutesToHours(one?.attHalfDayMinutes ?? null));
-  const [weeklyHours, setWeeklyHours] = useState(
-    numToInput(one?.weeklyTargetHours ?? null) ||
-      minutesToHours(one?.weeklyTargetMinutes ?? null),
-  );
+  const [weeklyHours, setWeeklyHours] = useState(numToInput(one?.weeklyTargetHours ?? null));
   const [payAtTarget, setPayAtTarget] = useState(numToInput(one?.monthlyPayAtTarget ?? null));
   const [monthlyFee, setMonthlyFee] = useState(numToInput(one?.monthlyFee ?? null));
 
@@ -227,7 +197,6 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
   function onWorkerType(next: WorkerType | null) {
     setSched((s) => ({ ...s, workerType: next }));
     if (next === "afternoon_shift") {
-      setSched((s) => ({ ...s, lateAfter: s.lateAfter || "15:30" }));
       // Same 27h week as part-time — the shift starts later, it is not longer.
       setWeeklyHours((v) => v || "27");
     } else if (next === "part_time") {
@@ -248,11 +217,6 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
       p.primaryDepartmentId = primaryId;
     }
     if (sched.workerType !== null) p.workerType = sched.workerType;
-    if (sched.weeklyOff !== null) p.weeklyOff = sched.weeklyOff;
-    if (sched.offStart !== null) p.attOfficialStart = sched.offStart;
-    if (sched.lateAfter !== null) p.attLateAfter = sched.lateAfter;
-    if (sched.offEnd !== null) p.attOfficialEnd = sched.offEnd;
-    if (sched.earlyBefore !== null) p.attEarlyBefore = sched.earlyBefore;
     return p;
   }, [role, managerId, quota, waOptIn, changeDepts, deptIds, primaryId, sched]);
 
@@ -260,7 +224,6 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
   const bulkChanges = useMemo(() => {
     const out: { label: string; value: string }[] = [];
     const p = bulkPatch;
-    const blank = "(company default)";
     if (p.role) out.push({ label: "Task Role", value: ROLE_OPTIONS.find((r) => r.value === p.role)!.label });
     if (p.managerId !== undefined) {
       out.push({
@@ -286,11 +249,6 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
         value: p.workerType.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
       });
     }
-    if (p.weeklyOff !== undefined) out.push({ label: "Weekly Off", value: WEEKDAY_NAMES[p.weeklyOff] ?? "—" });
-    if (p.attOfficialStart !== undefined) out.push({ label: "Official Start", value: p.attOfficialStart || blank });
-    if (p.attLateAfter !== undefined) out.push({ label: "Late After", value: p.attLateAfter || blank });
-    if (p.attOfficialEnd !== undefined) out.push({ label: "Official End", value: p.attOfficialEnd || blank });
-    if (p.attEarlyBefore !== undefined) out.push({ label: "Early Before", value: p.attEarlyBefore || blank });
     return out;
   }, [bulkPatch, managerOptions, departmentOptions]);
 
@@ -322,18 +280,11 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
     }
     if (waOptIn !== null && waOptIn !== e.whatsappOptedIn) patch.whatsappOptedIn = waOptIn;
 
-    // The schedule half is compared the same way, so an untouched schedule does
-    // not burn a write (and does not stamp a no-op audit event).
+    // The work-profile half is compared the same way, so an untouched profile
+    // does not burn a write (and does not stamp a no-op audit event).
     const wt = sched.workerType ?? asWorkerType(e.workerType);
     const scheduleChanged =
       wt !== asWorkerType(e.workerType) ||
-      (sched.weeklyOff ?? e.weeklyOff) !== e.weeklyOff ||
-      (sched.offStart ?? "") !== toHHmm(e.attOfficialStart) ||
-      (sched.lateAfter ?? "") !== toHHmm(e.attLateAfter) ||
-      (sched.offEnd ?? "") !== toHHmm(e.attOfficialEnd) ||
-      (sched.earlyBefore ?? "") !== toHHmm(e.attEarlyBefore) ||
-      hoursToMinutes(fullDayHours) !== e.attFullDayMinutes ||
-      hoursToMinutes(halfDayHours) !== e.attHalfDayMinutes ||
       toMoney(payAtTarget) !== (e.monthlyPayAtTarget ? Number(e.monthlyPayAtTarget) : null) ||
       toMoney(weeklyHours) !== (e.weeklyTargetHours ? Number(e.weeklyTargetHours) : null) ||
       toMoney(monthlyFee) !== (e.monthlyFee ? Number(e.monthlyFee) : null);
@@ -352,27 +303,19 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
         }
       }
       if (scheduleChanged) {
-        const res = await updateEmployeeAttendanceSchedule({
+        const res = await updateEmployeeWorkProfile({
           employeeId: e.id,
-          weeklyOff: sched.weeklyOff ?? e.weeklyOff,
-          attOfficialStart: sched.offStart || null,
-          attLateAfter: sched.lateAfter || null,
-          attOfficialEnd: sched.offEnd || null,
-          attEarlyBefore: sched.earlyBefore || null,
           workerType: wt,
-          attFullDayMinutes: wt === "afternoon_shift" ? hoursToMinutes(fullDayHours) : null,
-          attHalfDayMinutes: wt === "afternoon_shift" ? hoursToMinutes(halfDayHours) : null,
           // Both hourly shifts carry an admin-set weekly target. `monthly_pay_at_
           // target` stays part-time-only: an afternoon-shift employee is on a CTC,
           // so writing a second monthly figure for them would be a second source
           // of truth for the same salary.
-          weeklyTargetMinutes: isHourlyShift(wt) ? hoursToMinutes(weeklyHours) : null,
           monthlyPayAtTarget: wt === "part_time" ? toMoney(payAtTarget) : null,
           weeklyTargetHours: isHourlyShift(wt) ? toMoney(weeklyHours) : null,
           monthlyFee: wt === "project_remote" ? toMoney(monthlyFee) : null,
         });
         if (!res.ok) {
-          setError(res.error ?? "Could not save the schedule.");
+          setError(res.error ?? "Could not save the work profile.");
           return;
         }
       }
@@ -669,10 +612,6 @@ export function EmployeeEditor(props: EmployeeEditorProps) {
                       bulk ? null : (
                         <SingleModeExtras
                           workerType={sched.workerType ?? "full_time"}
-                          fullDayHours={fullDayHours}
-                          setFullDayHours={setFullDayHours}
-                          halfDayHours={halfDayHours}
-                          setHalfDayHours={setHalfDayHours}
                           weeklyHours={weeklyHours}
                           setWeeklyHours={setWeeklyHours}
                           payAtTarget={payAtTarget}
@@ -837,10 +776,6 @@ function BulkNumber({
  */
 function SingleModeExtras(p: {
   workerType: WorkerType;
-  fullDayHours: string;
-  setFullDayHours: (v: string) => void;
-  halfDayHours: string;
-  setHalfDayHours: (v: string) => void;
   weeklyHours: string;
   setWeeklyHours: (v: string) => void;
   payAtTarget: string;
@@ -850,20 +785,11 @@ function SingleModeExtras(p: {
 }) {
   if (p.workerType === "afternoon_shift") {
     return (
-      <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
+      <Field label="Weekly target hours">
         {/* Same weekly target as part-time — this shift starts later, it is not
-            longer. Editable here because it is what Attendance grades against
-            and what overtime is measured from. */}
-        <Field label="Weekly target hours">
-          <NumberInput value={p.weeklyHours} onChange={p.setWeeklyHours} placeholder="27" step="0.5" />
-        </Field>
-        <Field label="Full-day hours">
-          <NumberInput value={p.fullDayHours} onChange={p.setFullDayHours} placeholder="5" step="0.5" />
-        </Field>
-        <Field label="Half-day hours">
-          <NumberInput value={p.halfDayHours} onChange={p.setHalfDayHours} placeholder="off" step="0.5" />
-        </Field>
-      </div>
+            longer. It is what overtime is measured from. */}
+        <NumberInput value={p.weeklyHours} onChange={p.setWeeklyHours} placeholder="27" step="0.5" />
+      </Field>
     );
   }
   if (p.workerType === "part_time") {

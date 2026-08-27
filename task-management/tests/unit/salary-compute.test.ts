@@ -7,7 +7,6 @@ const base = {
   daysInMonth: 30,
   ptExempt: false,
   tdsMonthly: 0,
-  lateMarksInMonth: 0,
   advances: 0,
   pendingBalanceIn: 0,
 };
@@ -32,14 +31,7 @@ describe("computeSalary", () => {
     expect(r.gross).toBe(50000);
     expect(r.net).toBe(49800);
   });
-  it("late deduction: floor(lates/3) * 0.5 days", () => {
-    expect(computeSalary({ ...base, lateMarksInMonth: 2 }).lateDeductionDays).toBe(0);
-    expect(computeSalary({ ...base, lateMarksInMonth: 3 }).lateDeductionDays).toBe(0.5);
-    expect(computeSalary({ ...base, lateMarksInMonth: 6 }).lateDeductionDays).toBe(1.0);
-    const r = computeSalary({ ...base, lateMarksInMonth: 3 });
-    expect(r.gross).toBeCloseTo((100000 / 30) * (30 - 0.5), 2);
-  });
-  it("HP days (>1.0 dayValue) can push payable days above daysInMonth", () => {
+  it("payable days above daysInMonth scale gross past the monthly CTC", () => {
     const r = computeSalary({ ...base, payableDays: 32 });
     expect(r.gross).toBeCloseTo((100000 / 30) * 32, 2);
   });

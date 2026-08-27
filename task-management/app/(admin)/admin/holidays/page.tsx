@@ -40,9 +40,9 @@ export default async function HolidaysPage({
 
   return (
     <AdminSection
-      eyebrow="Admin · Attendance"
+      eyebrow="Admin · Calendar"
       title="Holidays"
-      subtitle={`${items.length} in ${year} · ${activeCount} active · Marked off on the attendance calendar`}
+      subtitle={`${items.length} in ${year} · ${activeCount} active · The official company holiday calendar`}
       icon={CalendarDays}
       stats={[
         { label: `In ${year}`, value: items.length },

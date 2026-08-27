@@ -9,7 +9,7 @@ import { rateLimitOrError } from "@/lib/rate-limit";
 import { fyForMonth } from "@/lib/salary/period";
 import { listAdvances, type SalaryAdvanceRow } from "@/lib/queries/salary";
 import { SalaryProfileSchema, SalaryAdvanceSchema } from "@/lib/validators/salary";
-import { payBasisFor } from "@/lib/attendance/worker-type";
+import { payBasisFor } from "@/lib/salary/worker-type";
 
 export type ActionResult<T = unknown> =
   | ({ ok: true } & T)
