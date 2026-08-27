@@ -1,9 +1,20 @@
 import "server-only";
-import { assembleMonthInputs, computeForRow } from "./generate";
+import { refreshOpenMonthRun } from "./refresh-open-month";
 import { myRuns } from "@/lib/queries/salary";
 import { mySalaryBreakup } from "@/lib/queries/salary-breakup";
 import { isHourlyShift, asWorkerType, type WorkerType } from "@/lib/attendance/worker-type";
 import { localDateString } from "@/lib/format";
+import {
+  NOT_JOINED_CODE,
+  employeeEffectiveConfig,
+  getEmployeeMonthStatus,
+} from "@/lib/queries/attendance-status";
+import { OFF_CODES } from "@/lib/queries/attendance-summary";
+import { getOrgSettings } from "@/lib/queries/org-settings";
+import { db } from "@/lib/db";
+import { employees } from "@/db/schema";
+import { eq } from "drizzle-orm";
+import type { MonthCell } from "@/components/attendance/month-calendar";
 
 /**
  * MY SALARY — what one employee sees about their OWN pay.
@@ -60,6 +71,18 @@ export interface MySalaryMonth {
   overtimeHours: number;
   hourlyRate: number | null;
 
+  /**
+   * The graded calendar for this month, ready for `<MonthCalendar>`.
+   *
+   * Carried on the month rather than fetched when a history row is opened: the
+   * grading pass that produces the day counts produces these cells too, so
+   * building them here costs nothing extra and clicking a month stays instant.
+   */
+  cells: MonthCell[];
+  /** This employee's OWN weekly target. Never let the calendar fall back to its
+   *  54h default for someone on a 27h week. */
+  weekTargetMinutes: number | null;
+
   // Days — the classic view, for worker types whose pay does not track hours.
   present: number;
   absent: number;
@@ -87,67 +110,6 @@ export function currentMonthKey(now: Date = new Date()): string {
 }
 
 /**
- * Compute the OPEN month live for one employee.
- *
- * `assembleMonthInputs` builds the whole org's inputs in a handful of batched
- * queries and we keep one row — the same cost the admin salary screen already
- * pays. Returns null when the employee has no row (no salary profile yet), which
- * the caller treats as "no live month", never as zero pay.
- *
- * Fail-soft: a live computation that throws must not take down a page whose
- * remaining months are perfectly readable.
- */
-async function liveMonth(
-  employeeId: string,
-  month: string,
-  hourly: boolean,
-): Promise<MySalaryMonth | null> {
-  let rows;
-  try {
-    rows = await assembleMonthInputs(month);
-  } catch (err) {
-    console.error("[my-salary] live compute failed for", month, err);
-    return null;
-  }
-  const row = rows.find((r) => r.employeeId === employeeId);
-  if (!row) return null;
-
-  const b = computeForRow(row);
-  const overtimeAmount = b.overtimeAmount ?? 0;
-
-  return {
-    month,
-    label: monthLabel(month),
-    designation: null,
-    companyName: null,
-    source: "live",
-    monthlyCtc: b.monthlyCtc || row.annualCtc / 12,
-    // The base is the gross MINUS overtime, so the two lines on screen always
-    // add back up to the gross rather than double-counting it.
-    baseAmount: b.gross - overtimeAmount,
-    overtimeAmount,
-    gross: b.gross,
-    pt: b.pt,
-    advance: b.advances,
-    previousPending: b.pendingBalanceIn,
-    finalPayment: b.net,
-    salaryGiven: null,
-    paid: false,
-    hourly,
-    workedHours: b.workedHours ?? null,
-    targetHours: b.targetHours ?? null,
-    overtimeHours: b.overtimeHours ?? 0,
-    hourlyRate: b.hourlyRate ?? null,
-    present: b.payableDays,
-    absent: 0,
-    halfDay: 0,
-    finalWorkingDays: b.effectiveDays,
-    daysInMonth: row.daysInMonth,
-    remarks: null,
-  };
-}
-
-/**
  * Every month of this employee's pay, newest first.
  *
  * `workerType` decides only how the month is PRESENTED (hours vs days) — never
@@ -162,7 +124,33 @@ export async function loadMySalaryMonths(
   const hourly = isHourlyShift(wt);
   const open = currentMonthKey(now);
 
-  const [runs, legacy] = await Promise.all([myRuns(employeeId), mySalaryBreakup(employeeId)]);
+  // ── ONE NUMBER, EVERYWHERE ───────────────────────────────────────────
+  // This page used to COMPUTE the open month and show a figure that existed
+  // nowhere else — the payslip and the Accounts salary module read the stored
+  // run, which was only as current as the last Generate Salary. Same arithmetic,
+  // different moment, two different answers, and only one of them visible to the
+  // employee.
+  //
+  // Now the computation WRITES what it derives, so reading this page refreshes
+  // the row those other surfaces already read. Everything below is a plain read
+  // of stored rows. Fail-soft and throttled — see refreshOpenMonthRun; a refusal
+  // (paid out, recomputed moments ago) simply leaves the stored run in place.
+  await refreshOpenMonthRun(employeeId, open, now);
+
+  // The two stored tiers load independently. If one fails — a column the DB has
+  // not been migrated for yet, a stale pooled connection — it costs only its own
+  // months and the remaining tiers still render. The merge below already treats
+  // an empty tier as "nothing to overwrite", so [] is a complete answer here.
+  const [runs, legacy] = await Promise.all([
+    myRuns(employeeId).catch((err) => {
+      console.error("[my-salary] runs tier failed for", employeeId, err);
+      return [];
+    }),
+    mySalaryBreakup(employeeId).catch((err) => {
+      console.error("[my-salary] legacy tier failed for", employeeId, err);
+      return [];
+    }),
+  ]);
 
   const byMonth = new Map<string, MySalaryMonth>();
 
@@ -191,6 +179,8 @@ export async function loadMySalaryMonths(
       targetHours: null,
       overtimeHours: 0,
       hourlyRate: null,
+      cells: [],
+      weekTargetMinutes: null,
       present: num(r.present),
       absent: num(r.absent),
       halfDay: num(r.halfDay),
@@ -226,6 +216,8 @@ export async function loadMySalaryMonths(
       targetHours: null,
       overtimeHours: r.overtimeHours ?? 0,
       hourlyRate: null,
+      cells: [],
+      weekTargetMinutes: null,
       present: r.payableDays,
       absent: 0,
       halfDay: 0,
@@ -236,19 +228,122 @@ export async function loadMySalaryMonths(
   }
 
   // Tier 1 — the open month always wins.
-  const live = await liveMonth(employeeId, open, hourly);
-  if (live) {
-    const prior = byMonth.get(open);
-    byMonth.set(open, {
-      ...live,
-      // Keep the identity + disbursement facts a stored run knows and a live
-      // computation cannot: whether this month has already been paid out.
-      designation: prior?.designation ?? live.designation,
-      companyName: prior?.companyName ?? live.companyName,
-      salaryGiven: prior?.salaryGiven ?? null,
-      paid: prior?.paid ?? false,
-    });
-  }
-
-  return [...byMonth.values()].sort((a, b) => b.month.localeCompare(a.month));
+  const months = [...byMonth.values()].sort((a, b) => b.month.localeCompare(a.month));
+  return withRealAttendance(employeeId, months, now);
 }
+
+/**
+ * Replace the attendance figures with what the ATTENDANCE engine actually
+ * graded.
+ *
+ * ── WHY THE SALARY BREAKDOWN CANNOT SUPPLY THESE ───────────────────────────
+ * `computeForRow` returns a PAY breakdown, and pay is not attendance. It carries
+ * `payableDays` and `effectiveDays` but has no notion of "absent" or "half day"
+ * at all — which is why those two were hard-coded to 0 here, and why every
+ * employee saw a zero for them however much they had actually missed.
+ *
+ * Worse for the hourly shifts: on the hourly and schedule-based bases the
+ * breakdown sets `payableDays` to 0 by construction, because those months are
+ * priced in hours. The days grid then read 0 / 0 / 0 / 0 for exactly the people
+ * whose month was fullest. That is the screen this function exists to fix.
+ *
+ * ── FAIL-SOFT, PER MONTH ───────────────────────────────────────────────────
+ * `allSettled`, and a month whose grading fails keeps the figures it already
+ * had. A salary page that cannot render because the attendance engine hiccuped
+ * would be a worse outcome than a stale day count, and the MONEY on this page
+ * never comes from here.
+ *
+ * COST: one grading pass per month shown, run in parallel. The list is a handful
+ * of months for one person, not a roster.
+ */
+async function withRealAttendance(
+  employeeId: string,
+  months: MySalaryMonth[],
+  now: Date,
+): Promise<MySalaryMonth[]> {
+  if (months.length === 0) return months;
+  const refTodayISO = localDateString("Asia/Kolkata", now);
+
+  // The viewer's OWN weekly target, resolved through the same config resolver
+  // the grader uses. Read once for all months — it is a property of the person,
+  // not the month, and the calendar must never show a 27h week against 54h.
+  const [org, empRow] = await Promise.all([
+    getOrgSettings().catch(() => null),
+    db.query.employees.findFirst({ where: eq(employees.id, employeeId) }).catch(() => null),
+  ]);
+  const weekTargetMinutes = empRow ? employeeEffectiveConfig(empRow, org).weeklyTargetMinutes : null;
+
+  const graded = await Promise.allSettled(
+    months.map((m) => {
+      const [y, mo] = m.month.split("-").map(Number);
+      return getEmployeeMonthStatus(employeeId, y ?? 0, mo ?? 0, refTodayISO);
+    }),
+  );
+
+  return months.map((m, i) => {
+    const g = graded[i];
+    if (!g || g.status !== "fulfilled") {
+      console.error("[my-salary] attendance grading failed for", m.month);
+      return m;
+    }
+    const s = g.value.summary;
+    const workedHours = s.totalWorkedMinutes / 60;
+
+    // ── ELAPSED DAYS ONLY ───────────────────────────────────────────────
+    // `MonthSummary` counts the WHOLE month, and the grader marks every future
+    // working day "A" because it has no punches yet. Read straight, it reports
+    // someone as absent for days that have not happened: on 26 August this page
+    // called Om absent for the 27th, 29th and 31st.
+    //
+    // The KPI strip on the Attendance page escapes this because `summarize`
+    // skips `!d.elapsed`. Doing the same here is what makes the two screens
+    // agree — and `OFF_CODES` is imported rather than restated so "what is a
+    // working day" has one definition.
+    const elapsed = g.value.days.filter(
+      (d) => d.logDate <= refTodayISO && d.code !== NOT_JOINED_CODE,
+    );
+    const workingDays = elapsed.filter((d) => !d.isWeeklyOff && !OFF_CODES.has(d.code));
+    // These three PARTITION `workingDays`, so the KPI row always adds up. A day
+    // is worked (full or holiday-worked), half, or absent — nothing else is an
+    // expected working day by the time the off codes are gone.
+    const presentDays = workingDays.filter((d) => d.dayValue >= 1).length;
+    const halfDays = workingDays.filter((d) => d.dayValue === 0.5).length;
+    const absentDays = workingDays.filter((d) => d.dayValue === 0).length;
+    return {
+      ...m,
+      // Same mapping the Attendance page uses, so the two calendars can never
+      // disagree about what a day looked like.
+      cells: g.value.days.map((d) => ({
+        date: d.logDate,
+        day: Number(d.logDate.slice(8, 10)),
+        weekday: d.weekday,
+        code: d.code,
+        late: d.late,
+        leftEarly: d.leftEarly,
+        isWeeklyOff: d.isWeeklyOff,
+        inAt: d.inAt,
+        outAt: d.outAt,
+        workedMinutes: d.workedMinutes,
+        future: d.logDate > refTodayISO,
+      })),
+      weekTargetMinutes,
+      // A worked holiday counts as a day present (dayValue >= 1), so it is
+      // already inside `presentDays` — counted from the day rows rather than
+      // added on afterwards, which is how it can never be double-counted.
+      present: presentDays,
+      absent: absentDays,
+      halfDay: halfDays,
+      // A COUNT of expected working days, not `payableDays` — that is a Σ of day
+      // VALUES across the whole month (30 for Om, including holidays and weekly
+      // offs), which made "worked X of Y" compare a count against a weighted sum.
+      finalWorkingDays: workingDays.length,
+      // Keep the engine's own figure when it produced one (the hourly bases
+      // compute PAYABLE hours, which is not the same as hours at a desk); fall
+      // back to what was actually worked, which is what the half-day shifts on a
+      // monthly CTC have no other source for.
+      workedHours: m.workedHours ?? (workedHours > 0 ? round1(workedHours) : null),
+    };
+  });
+}
+
+const round1 = (n: number): number => Math.round(n * 10) / 10;

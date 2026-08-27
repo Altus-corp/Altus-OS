@@ -21,12 +21,17 @@ import { isHrStaff } from "@/lib/hr/access";
  * API routes return a status code.
  */
 export async function canViewHrSubmission(
-  submissionEmployeeId: string,
+  submissionEmployeeId: string | null,
 ): Promise<{ allowed: boolean; isHrStaff: boolean; meId: string }> {
   const me = await requireUser();
   const hrStaff = await isHrStaff(me);
+  // NULL means the subject is a CANDIDATE (migration 0203), who by definition has
+  // no login here — so "is it mine?" has no true answer and HR staff is the only
+  // way in. Comparing `me.id === null` would be false anyway, but stating it
+  // makes the rule deliberate rather than an accident of the comparison.
+  const mine = submissionEmployeeId !== null && me.id === submissionEmployeeId;
   return {
-    allowed: hrStaff || me.id === submissionEmployeeId,
+    allowed: hrStaff || mine,
     isHrStaff: hrStaff,
     meId: me.id,
   };

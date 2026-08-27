@@ -42,20 +42,37 @@ export function prettyDate(iso: string): string {
   return formatDate(iso);
 }
 
-/** "05 Aug → 07 Aug 2026", collapsing a single day to just that day. */
-export function dateRangeLabel(start: string, end: string): string {
-  if (start === end) return prettyDate(start);
-  return `${prettyDate(start)} → ${prettyDate(end)}`;
-}
-
 /** Human archetype label for the review panel's "Employee Type" line. */
 export function workerTypeLabel(w: WorkerType): string {
   return WORKER_TYPE_LABELS[w];
 }
 
-/** `n day` / `n days`. */
+/** `n day` / `n days`. Halves survive: 0.5 reads "0.5 days", not "1 day". */
 export function dayCountLabel(days: number): string {
   return `${days} day${days === 1 ? "" : "s"}`;
+}
+
+/**
+ * The date range, with each half-day boundary named on the date it belongs to.
+ *
+ * "24 Aug (2nd half) → 30 Aug (1st half)". The two flags mean OPPOSITE halves —
+ * you leave at lunch on the first date and return after lunch on the last — so a
+ * single shared "half day" marker could not say which, and the reader would have
+ * to guess at the very thing the flags exist to pin down.
+ */
+export function leaveRangeLabel(row: {
+  startDate: string;
+  endDate: string;
+  startHalfDay?: boolean;
+  endHalfDay?: boolean;
+}): string {
+  if (row.startDate === row.endDate) {
+    const half = row.startHalfDay || row.endHalfDay;
+    return half ? `${prettyDate(row.startDate)} (half day)` : prettyDate(row.startDate);
+  }
+  const from = `${prettyDate(row.startDate)}${row.startHalfDay ? " (2nd half)" : ""}`;
+  const to = `${prettyDate(row.endDate)}${row.endHalfDay ? " (1st half)" : ""}`;
+  return `${from} → ${to}`;
 }
 
 /** The one shared field-input look, so the dialog and the panel match. */

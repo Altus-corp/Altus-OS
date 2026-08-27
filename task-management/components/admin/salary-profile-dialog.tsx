@@ -142,12 +142,12 @@ export function SalaryProfileDialog({
           </Dialog.Description>
 
           <form onSubmit={onSubmit} className="space-y-4">
-            <Field label="Worker Type" hint="Drives how pay is computed and attendance is graded.">
+            <Field label="Employee Type" hint="Drives how pay is computed and attendance is graded.">
               <Select
                 options={workerTypeOptions}
                 value={workerType}
                 onValueChange={setWorkerType}
-                ariaLabel="Worker type"
+                ariaLabel="Employee type"
               />
             </Field>
 

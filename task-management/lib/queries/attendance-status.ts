@@ -19,6 +19,7 @@ import {
 } from "@/lib/attendance/effective-config";
 import { listHolidayDateSet } from "@/lib/queries/holidays";
 import { listEmployeeLeaveForRange, type LeaveRow } from "@/lib/queries/leave";
+import { isHalfLeaveDay } from "@/lib/attendance/leave-cycle";
 import {
   getCompOffMapForRange,
   type CompOffRangeMaps,
@@ -218,26 +219,59 @@ export function employeeSchedule(
 interface FoldedDay {
   inAt: string | null;
   outAt: string | null;
+  /**
+   * The out-punch was written by the compulsory-punch-out cron, not the person.
+   *
+   * The cron stamps its out at the CLOCK-IN time, so the pair reads as zero
+   * minutes worked. Without this the ordinary three-tier rule grades the day
+   * ABSENT — the opposite of the half-day the policy promises. See
+   * DayContext.autoClosed in lib/attendance/status.ts.
+   */
+  autoClosed: boolean;
+}
+
+/** A punch row, as much of it as the grader needs. */
+type PunchRow = {
+  kind: "in" | "out";
+  loggedAt: Date;
+  source?: string | null;
+  reason?: string | null;
+  recordedById?: string | null;
+};
+
+/**
+ * Is this the system's auto punch-out?
+ *
+ * All THREE conditions matter. `source='admin'` alone is any admin correction,
+ * and `reason='forgot'` is what a human admin picks too when fixing exactly this
+ * situation — but a human correction carries `recordedById`. Only the cron
+ * leaves it null (see app/api/cron/attendance-autoout/route.ts), so this is what
+ * separates "the system closed your day" from "someone fixed your day", which
+ * should NOT be floored at half.
+ */
+function isAutoPunchOut(r: PunchRow): boolean {
+  return r.source === "admin" && r.reason === "forgot" && !r.recordedById;
 }
 
 /** Fold an employee's raw punch rows into per-day in/out "HH:mm" times (in the
  *  employee's timezone). The day key is recomputed from `loggedAt` in `tz` so
  *  it stays consistent with the per-day calendar walk. */
-function foldPunches(
-  rows: { kind: "in" | "out"; loggedAt: Date }[],
-  tz: string,
-): Map<string, FoldedDay> {
+function foldPunches(rows: PunchRow[], tz: string): Map<string, FoldedDay> {
   const byDay = new Map<string, FoldedDay>();
   for (const r of rows) {
     const day = dateInTz(r.loggedAt, tz);
     let slot = byDay.get(day);
     if (!slot) {
-      slot = { inAt: null, outAt: null };
+      slot = { inAt: null, outAt: null, autoClosed: false };
       byDay.set(day, slot);
     }
     const t = timeInTz(r.loggedAt, tz);
-    if (r.kind === "in") slot.inAt = t;
-    else slot.outAt = t;
+    if (r.kind === "in") {
+      slot.inAt = t;
+    } else {
+      slot.outAt = t;
+      slot.autoClosed = isAutoPunchOut(r);
+    }
   }
   return byDay;
 }
@@ -327,15 +361,27 @@ interface DayContextInputs {
   redeemed: Set<string>;
 }
 
-/** Which leave kind ("paid"|"unpaid") covers `ymd`, or null. A date is covered
- *  when it falls within an approved leave's inclusive [startDate,endDate].
- *  Paid wins if (unusually) both overlap. */
-function leaveKindOn(ymd: string, leaves: LeaveRow[]): "paid" | "unpaid" | null {
-  let unpaid: "unpaid" | null = null;
+/** What an approved leave says about one date: the kind, and whether it covers
+ *  only HALF the day (0208). */
+interface LeaveOnDay {
+  kind: "paid" | "unpaid";
+  half: boolean;
+}
+
+/** Which leave covers `ymd`, or null. A date is covered when it falls within an
+ *  approved leave's inclusive [startDate,endDate]. Paid wins if (unusually) both
+ *  overlap.
+ *
+ *  `half` is carried through because a half-day boundary must NOT grade as a
+ *  full PL — that would credit a whole day while charging the balance half of
+ *  one. See lib/attendance/status.halfLeaveDay. */
+function leaveOn(ymd: string, leaves: LeaveRow[]): LeaveOnDay | null {
+  let unpaid: LeaveOnDay | null = null;
   for (const lv of leaves) {
     if (ymd >= lv.startDate && ymd <= lv.endDate) {
-      if (lv.kind === "paid") return "paid";
-      unpaid = "unpaid";
+      const half = isHalfLeaveDay(lv, ymd);
+      if (lv.kind === "paid") return { kind: "paid", half };
+      unpaid = { kind: "unpaid", half };
     }
   }
   return unpaid;
@@ -392,7 +438,7 @@ function gradeMonth(
 
   for (const ymd of eachDay(first, last)) {
     const wd = weekdayOfDate(ymd);
-    const folded = byDay.get(ymd) ?? { inAt: null, outAt: null };
+    const folded = byDay.get(ymd) ?? { inAt: null, outAt: null, autoClosed: false };
 
     // Before the employee joined — not a gradeable day.
     if (ymd < joinDay) {
@@ -424,7 +470,9 @@ function gradeMonth(
     // NOT consume the leave (you don't burn a paid leave on a day off). So if
     // it's a holiday, we pass leave:null and let the holiday/W-O credit stand.
     // Otherwise the engine's PL/LWP precedence applies.
-    const leave = isHoliday ? null : leaveKindOn(ymd, dayCtx.leaves);
+    const onLeave = isHoliday ? null : leaveOn(ymd, dayCtx.leaves);
+    const leave = onLeave?.kind ?? null;
+    const leaveHalf = onLeave?.half ?? false;
 
     let graded: DayCodeResult;
     if (isConverted) {
@@ -436,14 +484,21 @@ function gradeMonth(
       graded = computeDayCode(
         { inAt: null, outAt: null },
         sched,
-        { isWeeklyOff, isHoliday, leave, compOffRedeemed: isRedeemed },
+        { isWeeklyOff, isHoliday, leave, leaveHalf, compOffRedeemed: isRedeemed },
         refNow,
       );
     } else {
       graded = computeDayCode(
         { inAt: folded.inAt, outAt: folded.outAt },
         sched,
-        { isWeeklyOff, isHoliday, leave, compOffRedeemed: isRedeemed },
+        {
+          isWeeklyOff,
+          isHoliday,
+          leave,
+          leaveHalf,
+          compOffRedeemed: isRedeemed,
+          autoClosed: folded.autoClosed,
+        },
         refNow,
       );
     }
@@ -538,6 +593,9 @@ export async function getEmployeeMonthStatus(
     .select({
       kind: attendanceLogs.kind,
       loggedAt: attendanceLogs.loggedAt,
+      source: attendanceLogs.source,
+      reason: attendanceLogs.reason,
+      recordedById: attendanceLogs.recordedById,
     })
     .from(attendanceLogs)
     .where(
@@ -652,6 +710,9 @@ export async function getMonthDashboard(
         employeeId: attendanceLogs.employeeId,
         kind: attendanceLogs.kind,
         loggedAt: attendanceLogs.loggedAt,
+        source: attendanceLogs.source,
+        reason: attendanceLogs.reason,
+        recordedById: attendanceLogs.recordedById,
       })
       .from(attendanceLogs)
       .where(between(attendanceLogs.logDate, first, last)),
@@ -681,14 +742,20 @@ export async function getMonthDashboard(
   const defaults = companyDefaults(org);
 
   // Group raw punches by employee once.
-  const rowsByEmp = new Map<string, { kind: "in" | "out"; loggedAt: Date }[]>();
+  const rowsByEmp = new Map<string, PunchRow[]>();
   for (const r of allRows) {
     let arr = rowsByEmp.get(r.employeeId);
     if (!arr) {
       arr = [];
       rowsByEmp.set(r.employeeId, arr);
     }
-    arr.push({ kind: r.kind, loggedAt: r.loggedAt });
+    arr.push({
+      kind: r.kind,
+      loggedAt: r.loggedAt,
+      source: r.source,
+      reason: r.reason,
+      recordedById: r.recordedById,
+    });
   }
 
   const out: DashboardRow[] = [];

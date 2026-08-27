@@ -85,6 +85,14 @@ export const EditEmployeeSchema = z
     managerId:  z.string().uuid().nullable().optional(),
     dailyTaskQuota: z.coerce.number().int().min(0).max(50).optional(),
     isAdmin:    z.boolean().optional(),
+    // The number you CALL (0204). Deliberately LOOSER than `whatsappPhone`:
+    // that one is fed to the WhatsApp API and must be E.164, whereas this is
+    // only ever read by a human or handed to a `tel:` link. Rejecting a locally
+    // formatted number here would stop HR recording the number they actually
+    // have, which is worse than storing it unnormalised.
+    phone: z
+      .union([z.string().trim().max(32), z.literal(""), z.null()])
+      .optional(),
     // M4 — multi-channel admin controls.  `whatsappPhone` must be valid
     // E.164 (or empty/null to clear); the other three are simple booleans.
     whatsappPhone: z

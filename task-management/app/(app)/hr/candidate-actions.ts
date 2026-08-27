@@ -14,6 +14,8 @@ import { ALL_CRITERION_IDS } from "@/lib/hr/candidate/evaluation-checklist";
 import { intakeProgress } from "@/lib/hr/candidate/intake-schema";
 import { sendRecruiterIntakeEmail } from "@/lib/email/hr-recruiter-email";
 import { disableCandidateAccountByIntakeId } from "@/lib/hr/candidate/account-lifecycle";
+import { recordHrFormSubmission } from "@/lib/hr/forms/record";
+import { intakeResponses } from "@/lib/hr/candidate/intake-responses";
 
 type Result<T> = ({ ok: true } & T) | { ok: false; error: string };
 
@@ -55,20 +57,61 @@ export async function saveCandidateDraft(input: z.input<typeof DraftSchema>): Pr
   };
 
   try {
-    if (v.id) {
-      await db.update(candidateIntake).set(payload).where(eq(candidateIntake.id, v.id));
-      revalidatePath("/hr/candidates");
-      return { ok: true, id: v.id };
+    let id = v.id;
+    if (id) {
+      await db.update(candidateIntake).set(payload).where(eq(candidateIntake.id, id));
+    } else {
+      const [row] = await db
+        .insert(candidateIntake)
+        .values({ ...payload, createdById: me.id })
+        .returning({ id: candidateIntake.id });
+      if (!row) return { ok: false, error: "Could not save the candidate." };
+      id = row.id;
     }
-    const [row] = await db
-      .insert(candidateIntake)
-      .values({ ...payload, createdById: me.id })
-      .returning({ id: candidateIntake.id });
-    if (!row) return { ok: false, error: "Could not save the candidate." };
+
+    await indexIntake(id, values, v.instances, me.id, "draft");
     revalidatePath("/hr/candidates");
-    return { ok: true, id: row.id };
+    return { ok: true, id };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Save failed." };
+  }
+}
+
+/**
+ * Mirror a candidate intake into the HR forms index.
+ *
+ * ORDER MATTERS and is the caller's job: `candidate_intake` is written FIRST and
+ * stays the source of truth, so an index write that fails leaves the form saved
+ * but unindexed — which the next autosave repairs. The reverse order would let
+ * the index advertise a form that was never stored.
+ *
+ * NON-FATAL BY DESIGN. This runs on every autosave tick; an index hiccup must
+ * never turn a successful save into an error the user sees, because the visible
+ * consequence of that is someone re-typing a form that is already saved.
+ *
+ * The subject is the CANDIDATE, not `me` — HR staff fill these on someone else's
+ * behalf, and keying the row to the filler is precisely the bug that makes a
+ * form show up under the wrong person.
+ */
+async function indexIntake(
+  candidateIntakeId: string,
+  values: Record<string, string>,
+  instances: Record<string, string[]>,
+  submittedById: string,
+  status: "draft" | "submitted",
+): Promise<void> {
+  try {
+    await recordHrFormSubmission({
+      formKey: "candidate-intake",
+      candidateIntakeId,
+      submittedById,
+      status,
+      responses: intakeResponses(values, instances),
+      // The intake row IS its own source row — the form has no separate record.
+      sourceId: candidateIntakeId,
+    });
+  } catch {
+    /* index-only; the intake itself is already committed by the caller */
   }
 }
 
@@ -82,6 +125,26 @@ export async function submitCandidateDraft(id: string): Promise<{ ok: true } | {
     .update(candidateIntake)
     .set({ submittedAt: new Date(), updatedAt: new Date() })
     .where(eq(candidateIntake.id, id));
+
+  // Flip the index row to "submitted" so the form leaves Drafts and appears in
+  // All Filled Forms. Read the row back rather than trusting the caller: submit
+  // takes only an id, and the answers must come from what is actually stored.
+  try {
+    const [stored] = await db
+      .select({ data: candidateIntake.data, instances: candidateIntake.instances })
+      .from(candidateIntake)
+      .where(eq(candidateIntake.id, id))
+      .limit(1);
+    await indexIntake(
+      id,
+      (stored?.data ?? {}) as Record<string, string>,
+      (stored?.instances ?? {}) as Record<string, string[]>,
+      me.id,
+      "submitted",
+    );
+  } catch {
+    /* index-only; the submission itself already succeeded */
+  }
 
   // Notify the referring recruiter (if a Recruiter Email was captured). Fail-soft:
   // a lookup or email failure must never block the submit.

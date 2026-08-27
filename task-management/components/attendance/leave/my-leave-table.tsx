@@ -6,7 +6,7 @@ import { LEAVE_KIND_LABELS } from "@/db/enums";
 import type { LeaveRow } from "@/lib/queries/leave";
 import { cancelLeave } from "@/app/(app)/attendance/leave/actions";
 import { fireToast } from "@/lib/toast";
-import { LeaveStatusChip, dateRangeLabel } from "./leave-ui";
+import { LeaveStatusChip, leaveRangeLabel } from "./leave-ui";
 
 /**
  * My Leave Requests (spec §2) — Date · Leave Type · Days · Reason · Status.
@@ -76,10 +76,13 @@ function Row({ row }: { row: LeaveRow }) {
   return (
     <tr style={{ borderTop: "1px solid var(--color-hairline)" }}>
       <Td className="whitespace-nowrap tabular-nums font-medium text-ink-strong">
-        {dateRangeLabel(row.startDate, row.endDate)}
+        {leaveRangeLabel(row)}
       </Td>
       <Td className="whitespace-nowrap text-ink-soft">
         {LEAVE_KIND_LABELS[row.kind]}
+        {row.categoryName && (
+          <span className="mt-0.5 block text-[12px] text-ink-subtle">{row.categoryName}</span>
+        )}
       </Td>
       <Td align="right" className="tabular-nums text-ink-soft">
         {row.days}

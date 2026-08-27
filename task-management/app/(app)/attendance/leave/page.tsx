@@ -14,6 +14,7 @@ import {
 import { localDateString } from "@/lib/format";
 import { asWorkerType } from "@/lib/attendance/worker-type";
 import { allowedLeaveKinds } from "@/lib/attendance/leave-eligibility";
+import { listLeaveCategories } from "@/lib/attendance/leave-categories";
 import { LeaveSummaryCards } from "@/components/attendance/leave/leave-summary-cards";
 import { ApplyLeaveDialog } from "@/components/attendance/leave/apply-leave-dialog";
 import { MyLeaveTable } from "@/components/attendance/leave/my-leave-table";
@@ -32,10 +33,11 @@ export default async function LeavePage() {
   const today = localDateString(me.timezone || "Asia/Kolkata");
   const workerType = asWorkerType(me.workerType);
 
-  const [balance, mine, scope] = await Promise.all([
+  const [balance, mine, scope, categories] = await Promise.all([
     getLeaveBalance(me.id, today),
     listMyLeave(me.id),
     leaveReviewScopeFor(me),
+    listLeaveCategories(),
   ]);
 
   // A reviewer landing on their own leave page still needs the door to the
@@ -72,6 +74,10 @@ export default async function LeavePage() {
                 allowedKinds={allowedLeaveKinds(workerType)}
                 paidRemaining={balance.remaining}
                 paidEligible={balance.paidEligible}
+                allowance={balance.allowance}
+                cycleLabel={balance.cycleLabel}
+                beforeProbation={balance.beforeProbation}
+                categories={categories}
               />
             </div>
           }

@@ -94,7 +94,7 @@ export function ScheduleSummary({
       </div>
 
       <div className="grid grid-cols-5 gap-4 max-md:grid-cols-2">
-        <Stat label="Worker Type" value={WORKER_TYPE_LABELS[workerType]} />
+        <Stat label="Employee Type" value={WORKER_TYPE_LABELS[workerType]} />
         <Stat label="Daily Target" value={hours(dailyTargetMinutes)} />
         <Stat label="Weekly Target" value={hours(weeklyTargetMinutes)} />
         <Stat

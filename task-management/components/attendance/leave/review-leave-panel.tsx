@@ -4,7 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Info, X } from "lucide-react";
 import { fireToast } from "@/lib/toast";
-import { LEAVE_KIND_LABELS } from "@/db/enums";
+import { LEAVE_KIND_LABELS, OFFICE_PHONE_AVAILABILITY_LABELS } from "@/db/enums";
 import type { LeaveRow } from "@/lib/queries/leave";
 import { decideLeave } from "@/app/(app)/attendance/leave/actions";
 import { EmployeeAvatar } from "@/components/ui/employee-avatar";
@@ -76,6 +76,29 @@ export function ReviewLeavePanel({
   if (!row) return null;
 
   const decided = row.status !== "pending";
+  const singleDay = row.startDate === row.endDate;
+  // Rendered only when at least one question was ANSWERED. A block of three
+  // dashes says "we asked and got nothing", which is not what a null means on a
+  // request filed before the questions existed.
+  const availability: { label: string; value: string }[] = [];
+  if (row.availPersonalPhone != null) {
+    availability.push({
+      label: "Personal phone",
+      value: row.availPersonalPhone ? "Yes" : "No",
+    });
+  }
+  if (row.availOfficePhone) {
+    availability.push({
+      label: "Office phone",
+      value: OFFICE_PHONE_AVAILABILITY_LABELS[row.availOfficePhone],
+    });
+  }
+  if (row.availComputer != null) {
+    availability.push({
+      label: "Computer & internet",
+      value: row.availComputer ? "Yes" : "No",
+    });
+  }
 
   function decide(verdict: "approved" | "rejected") {
     if (!row) return;
@@ -156,8 +179,20 @@ export function ReviewLeavePanel({
           </h3>
           <dl className="space-y-0">
             <DetailRow label="Leave Type" value={LEAVE_KIND_LABELS[row.kind]} />
-            <DetailRow label="From Date" value={prettyDate(row.startDate)} />
-            <DetailRow label="To Date" value={prettyDate(row.endDate)} />
+            {row.categoryName && (
+              <DetailRow label="Category" value={row.categoryName} />
+            )}
+            {/* The half is named on the DATE it belongs to, not as a separate
+                "half day: yes" row — "2nd half" and "1st half" mean opposite
+                things and a shared flag cannot say which. */}
+            <DetailRow
+              label="From Date"
+              value={`${prettyDate(row.startDate)}${row.startHalfDay ? (singleDay ? " · half day" : " · from 2nd half") : ""}`}
+            />
+            <DetailRow
+              label="To Date"
+              value={`${prettyDate(row.endDate)}${row.endHalfDay ? " · until 1st half" : ""}`}
+            />
             <DetailRow label="Total Days" value={dayCountLabel(row.days)} />
             <DetailRow
               label="Status"
@@ -180,6 +215,25 @@ export function ReviewLeavePanel({
               {row.reason || "No reason given."}
             </p>
           </div>
+
+          {availability.length > 0 && (
+            <div className="mt-4">
+              <h3 className="mb-1.5 text-[12px] font-semibold uppercase tracking-[0.08em] text-ink-subtle">
+                Reachable While Away
+              </h3>
+              <dl
+                className="rounded-lg px-3 py-1.5"
+                style={{
+                  background: "var(--color-surface-soft)",
+                  border: "1px solid var(--color-hairline)",
+                }}
+              >
+                {availability.map((a) => (
+                  <DetailRow key={a.label} label={a.label} value={a.value} />
+                ))}
+              </dl>
+            </div>
+          )}
 
           {/* Balance is shown only where it MEANS something: a paid request from
               someone who accrues paid leave. On an unpaid request it is not the

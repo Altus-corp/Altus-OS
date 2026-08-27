@@ -61,6 +61,7 @@ import {
   type BroadcastAuthorIdentity,
   type BroadcastRecurrence,
 } from "@/db/enums";
+import { WORKER_TYPE_LABELS } from "@/lib/attendance/worker-type";
 import type { AudienceRule } from "@/lib/ecos/audience";
 import type { BroadcastPoll } from "@/db/schema";
 import type {
@@ -133,12 +134,9 @@ const IDENTITY_LABELS: Record<BroadcastAuthorIdentity, string> = {
   founder: "Founder",
 };
 
-const WORKER_TYPE_LABELS: Record<(typeof WORKER_TYPES)[number], string> = {
-  full_time: "Full-time",
-  afternoon_shift: "Afternoon shift",
-  part_time: "Part-time",
-  project_remote: "Project / Remote",
-};
+// Deliberately NOT redefined here — a second copy of these labels is exactly how
+// this file came to still say "Afternoon shift" after 0204 renamed the values.
+// Imported from lib/attendance/worker-type, which owns the taxonomy.
 
 const ROLE_LABELS: Record<(typeof EMPLOYEE_ROLES)[number], string> = {
   doer: "Doer",
@@ -1393,7 +1391,7 @@ export function BroadcastComposer({
                   onToggle={(id) => toggle(designationIds, setDesignationIds, id)}
                 />
                 <ChipGroup
-                  title="Worker types"
+                  title="Employee types"
                   options={WORKER_TYPES.map((w) => ({ id: w, name: WORKER_TYPE_LABELS[w] }))}
                   selected={workerTypes}
                   onToggle={(id) => toggle(workerTypes, setWorkerTypes, id)}

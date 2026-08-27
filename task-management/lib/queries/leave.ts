@@ -2,8 +2,13 @@ import "server-only";
 import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
-import { employees, leaveRequests } from "@/db/schema";
-import type { LeaveKind, LeaveStatus, WorkerType } from "@/db/enums";
+import { employees, leaveCategories, leaveRequests } from "@/db/schema";
+import type {
+  LeaveKind,
+  LeaveStatus,
+  OfficePhoneAvailability,
+  WorkerType,
+} from "@/db/enums";
 import { asWorkerType } from "@/lib/attendance/worker-type";
 import { isPaidLeaveEligible } from "@/lib/attendance/leave-eligibility";
 import {
@@ -11,7 +16,7 @@ import {
   leaveCycleLabel,
   previousCycleEnd,
   balanceWindow,
-  overlapDays,
+  leaveDaysInWindow,
 } from "@/lib/attendance/leave-cycle";
 import { getDownlineIds } from "@/lib/weekly-goals/hierarchy";
 
@@ -42,10 +47,24 @@ export interface LeaveRow {
   workerType: WorkerType;
   departmentId: string | null;
   kind: LeaveKind;
+  /** The admin-editable human reason (0208). Null on rows that predate it, and
+   *  on one whose category has since been retired and unlinked. */
+  categoryId: string | null;
+  categoryName: string | null;
   startDate: string;
   endDate: string;
+  /** Half-day boundaries — see lib/attendance/leave-cycle.LeaveSpan for why the
+   *  two flags are not symmetric. */
+  startHalfDay: boolean;
+  endHalfDay: boolean;
+  /** Halves included, so this can read 2.5. */
   days: number;
   reason: string | null;
+  /** Reachability while away (0208). Null means the question was never asked —
+   *  every row filed before the fields existed. */
+  availPersonalPhone: boolean | null;
+  availOfficePhone: OfficePhoneAvailability | null;
+  availComputer: boolean | null;
   status: LeaveStatus;
   decidedByName: string | null;
   decidedAt: Date | null;
@@ -69,6 +88,8 @@ async function usedDays(
     .select({
       startDate: leaveRequests.startDate,
       endDate: leaveRequests.endDate,
+      startHalfDay: leaveRequests.startHalfDay,
+      endHalfDay: leaveRequests.endHalfDay,
     })
     .from(leaveRequests)
     .where(
@@ -82,9 +103,11 @@ async function usedDays(
       ),
     );
 
+  // Half-aware: a boundary day whose other half was worked costs 0.5, not 1.
+  // Counting it whole would charge the allowance for time the employee was here.
   let used = 0;
   for (const r of rows) {
-    used += overlapDays(r.startDate, r.endDate, from, to);
+    used += leaveDaysInWindow(r, from, to);
   }
   return used;
 }
@@ -115,7 +138,13 @@ export async function getLeaveBalance(
 
   // The period never depends on probation-end, so it can always be named — even
   // for someone with no anchor, or no paid entitlement at all.
-  const cycle = leaveCycleFor(probationEnd ?? refTodayISO, refTodayISO);
+  //
+  // Pass the NULL through rather than substituting today. probation-end is now
+  // also the confirmation date that drives pro-rata, and "today" as a stand-in
+  // would read as "confirmed this month" — pro-rating almost the whole roster
+  // down to a fraction of their leave, since only 3 of 24 employees have the
+  // column set. Null means "confirmed long ago" and yields the full allowance.
+  const cycle = leaveCycleFor(probationEnd, refTodayISO);
   const cycleLabel = leaveCycleLabel(cycle);
   const unpaidUsed = await usedDays(
     employeeId,
@@ -164,7 +193,9 @@ export async function getLeaveBalance(
   // allowance: nothing crosses the Jun/Dec boundary.
   let carryForward = 0;
   const priorRef = previousCycleEnd(cycle.cycleStart);
-  if (priorRef >= probationEnd) {
+  // No probation-end recorded ⇒ nothing to be "before", so the prior period is
+  // always in scope. The old string comparison against a null read as false.
+  if (!probationEnd || priorRef >= probationEnd) {
     const prior = leaveCycleFor(probationEnd, priorRef);
     const priorWin = prior.beforeProbation
       ? null
@@ -197,10 +228,17 @@ function leaveRowSelection() {
       workerType: employees.workerType,
       departmentId: employees.departmentId,
       kind: leaveRequests.kind,
+      categoryId: leaveRequests.categoryId,
+      categoryName: leaveCategories.name,
       startDate: leaveRequests.startDate,
       endDate: leaveRequests.endDate,
+      startHalfDay: leaveRequests.startHalfDay,
+      endHalfDay: leaveRequests.endHalfDay,
       days: leaveRequests.days,
       reason: leaveRequests.reason,
+      availPersonalPhone: leaveRequests.availPersonalPhone,
+      availOfficePhone: leaveRequests.availOfficePhone,
+      availComputer: leaveRequests.availComputer,
       status: leaveRequests.status,
       decidedByName: decider.name,
       decidedAt: leaveRequests.decidedAt,
@@ -214,7 +252,8 @@ type RawLeaveRow = {
   workerType: string | null;
   days: string;
   decidedByName: string | null;
-} & Omit<LeaveRow, "workerType" | "days" | "decidedByName">;
+  categoryName: string | null;
+} & Omit<LeaveRow, "workerType" | "days" | "decidedByName" | "categoryName">;
 
 function toLeaveRows(rows: RawLeaveRow[]): LeaveRow[] {
   return rows.map((r) => ({
@@ -222,6 +261,7 @@ function toLeaveRows(rows: RawLeaveRow[]): LeaveRow[] {
     workerType: asWorkerType(r.workerType),
     days: Number(r.days),
     decidedByName: r.decidedByName ?? null,
+    categoryName: r.categoryName ?? null,
   }));
 }
 
@@ -237,6 +277,9 @@ async function selectLeaveRows(
     .from(leaveRequests)
     .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
     .leftJoin(decider, eq(leaveRequests.decidedById, decider.id))
+    // LEFT, not inner: a retired category unlinks (ON DELETE SET NULL) and the
+    // leave itself must keep listing regardless.
+    .leftJoin(leaveCategories, eq(leaveRequests.categoryId, leaveCategories.id))
     .where(where)
     .orderBy(
       order === "newest"
@@ -366,6 +409,7 @@ export async function listLeaveRequestsForReview(
     .from(leaveRequests)
     .innerJoin(employees, eq(leaveRequests.employeeId, employees.id))
     .leftJoin(decider, eq(leaveRequests.decidedById, decider.id))
+    .leftJoin(leaveCategories, eq(leaveRequests.categoryId, leaveCategories.id))
     .where(clauses.length > 0 ? and(...clauses) : undefined)
     .orderBy(
       sql`case when ${leaveRequests.status} = 'pending' then 0 else 1 end`,

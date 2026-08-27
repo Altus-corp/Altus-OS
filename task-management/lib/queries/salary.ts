@@ -11,6 +11,10 @@ import {
   salaryRuns,
 } from "@/db/schema";
 import { type WorkerType, asWorkerType } from "@/lib/attendance/worker-type";
+import { withRetry } from "@/lib/db/with-timeout";
+
+/** Same budgets the breakup readers use — one pooler, one class of stall. */
+const RETRY = { attempts: 3, timeoutMs: [6000, 10000, 14000] as number[] };
 
 /** Drizzle `date` columns come back as strings (YYYY-MM-DD), but guard for Date. */
 function toISODate(v: string | Date | null): string | null {
@@ -322,14 +326,18 @@ export async function listRunsForMonth(month: string): Promise<SalaryRunRow[]> {
  * sees are the identical row the payslip renders, overtime included.
  */
 export async function myRuns(employeeId: string): Promise<SalaryRunRow[]> {
-  const rows = await db
-    .select(RUN_SELECT)
-    .from(salaryRuns)
-    .innerJoin(employees, eq(salaryRuns.employeeId, employees.id))
-    .leftJoin(designations, eq(employees.designationId, designations.id))
-    .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
-    .where(eq(salaryRuns.employeeId, employeeId))
-    .orderBy(desc(salaryRuns.month));
+  const rows = await withRetry(
+    () =>
+      db
+        .select(RUN_SELECT)
+        .from(salaryRuns)
+        .innerJoin(employees, eq(salaryRuns.employeeId, employees.id))
+        .leftJoin(designations, eq(employees.designationId, designations.id))
+        .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
+        .where(eq(salaryRuns.employeeId, employeeId))
+        .orderBy(desc(salaryRuns.month)),
+    { ...RETRY, label: "salary-runs-mine" },
+  );
 
   return rows.map(mapRun);
 }

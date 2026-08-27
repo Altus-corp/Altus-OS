@@ -1,3 +1,6 @@
+"use client";
+
+import * as React from "react";
 import { CalendarHeart, ArrowRight, PartyPopper } from "lucide-react";
 
 /**
@@ -51,6 +54,16 @@ function whenLabel(inDays: number): string {
   return `In ${years === Math.trunc(years) ? years : years.toFixed(1)} years`;
 }
 
+/**
+ * COLLAPSIBLE, using the same interaction as Pull Work on the plan board: the
+ * whole header is the switch, `aria-expanded` carries the state for assistive
+ * tech, and the pressed state is SHOWN rather than implied so you can see which
+ * way the switch is thrown.
+ *
+ * Opens EXPANDED. A panel that remembers itself shut is a panel people forget
+ * exists, and the holiday list is the thing most likely to be glanced at once
+ * and then wanted again next week. The state is deliberately not persisted.
+ */
 export function UpcomingHolidaysPanel({ holidays }: { holidays: UpcomingHoliday[] }) {
   // "This year" is derived from the data, not from a clock: the soonest holiday
   // minus its own distance IS today, which keeps this component pure (no
@@ -71,14 +84,14 @@ export function UpcomingHolidaysPanel({ holidays }: { holidays: UpcomingHoliday[
         animationDelay: "180ms",
       }}
     >
-      <div className="mb-4 flex items-center gap-2.5">
+      <div className="mb-4 flex w-full items-center gap-2.5">
         <span
           className="inline-grid size-9 place-items-center rounded-xl"
           style={{ background: "color-mix(in srgb, #E10600 10%, transparent)", color: "#A80400" }}
         >
           <CalendarHeart size={17} strokeWidth={2.4} />
         </span>
-        <div>
+        <div className="min-w-0 flex-1">
           <h2
             className="text-ink-strong"
             style={{

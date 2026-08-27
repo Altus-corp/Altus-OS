@@ -421,6 +421,13 @@ export async function editEmployee(
     patch.dailyTaskQuota = parsed.data.dailyTaskQuota;
   }
 
+  // Both numbers normalise an empty string to NULL so "cleared" and "never set"
+  // are one state in the database rather than two that render differently.
+  if (parsed.data.phone !== undefined) {
+    const v = parsed.data.phone;
+    patch.phone = v === null || v === "" ? null : v;
+  }
+
   // M4 — multi-channel fields.  WhatsApp phone is normalised to null
   // when empty/null; other flags are passed through verbatim.
   if (parsed.data.whatsappPhone !== undefined) {

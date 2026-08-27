@@ -69,7 +69,7 @@ export function ScheduleFields({
   return (
     <>
       <Card title="Attendance & Work Schedule">
-        <Field label="Worker Type">
+        <Field label="Employee Type">
           <Select
             value={draft.workerType ?? (bulk ? NO_CHANGE : wt)}
             onValueChange={(v) =>
@@ -117,7 +117,7 @@ export function ScheduleFields({
               bulk={bulk}
               value={draft.lateAfter}
               onChange={(v) => onChange({ lateAfter: v })}
-              placeholder={wt === "afternoon_shift" ? "15:30" : "10:50"}
+              placeholder={wt === "second_half" ? "15:30" : "10:50"}
             />
           </Field>
           <Field label="Official End">

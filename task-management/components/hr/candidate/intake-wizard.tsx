@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { useAutosave } from "@/components/hr/forms/use-autosave";
+import { SaveIndicator } from "@/components/hr/forms/save-indicator";
 import { ArrowLeft, ArrowRight, Loader2, Send } from "lucide-react";
 import { sectionsForMode, hasAnyContent, intakeProgress, sectionRequiredKeys, type IntakeSection, type IntakeMode } from "@/lib/hr/candidate/intake-schema";
 import { saveCandidateDraft, submitCandidateDraft } from "@/app/(app)/hr/candidate-actions";
@@ -214,34 +216,36 @@ export function IntakeWizard({
   // ── Instant DB autosave (replaces the old global localStorage draft) ──
   const [recordId, setRecordId] = React.useState<string | null>(initial?.draftId ?? null);
   const recordIdRef = React.useRef<string | null>(initial?.draftId ?? null);
-  const savingRef = React.useRef(false);
-  const dirtyRef = React.useRef(false);
   const stateRef = React.useRef({ values, instances });
   stateRef.current = { values, instances };
 
-  const flush = React.useCallback(async () => {
-    if (!dirtyRef.current || savingRef.current) return;
-    const s = stateRef.current;
-    if (!hasAnyContent(s.values)) return;
-    dirtyRef.current = false;
-    savingRef.current = true;
-    try {
+  /**
+   * ONE autosave, shared with every other HR form. Replaces a bespoke 1200ms
+   * interval that polled a hand-maintained dirty flag and, on a failed write,
+   * merely set that flag back and hoped the next tick did better — with nothing
+   * on screen to say a save had failed.
+   */
+  const autosave = useAutosave({
+    data: { values, instances },
+    // Nothing typed yet is not a draft. Without this every visit to /hr/intake
+    // would file an empty candidate.
+    skip: (d) => !hasAnyContent(d.values),
+    save: async (d) => {
       const res = await actions.save({
         id: recordIdRef.current ?? undefined,
-        values: s.values,
-        instances: s.instances,
+        values: d.values,
+        instances: d.instances,
       });
-      if (res.ok) {
-        if (!recordIdRef.current) { recordIdRef.current = res.id; setRecordId(res.id); pinDraftToUrl(res.id); }
-      } else {
-        dirtyRef.current = true;
+      if (!res.ok) return { ok: false, error: res.error };
+      if (!recordIdRef.current) {
+        recordIdRef.current = res.id;
+        setRecordId(res.id);
+        pinDraftToUrl(res.id);
       }
-    } catch {
-      dirtyRef.current = true;
-    } finally {
-      savingRef.current = false;
-    }
-  }, []);
+      return { ok: true };
+    },
+  });
+  const flush = autosave.flush;
 
   // A resumed draft already has an id — keep the localStorage backup pointer in
   // sync so a later refresh still resolves even if the URL is stripped.
@@ -250,16 +254,10 @@ export function IntakeWizard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Mark dirty on any change; flush on a ~1.2s tick and once more on unmount.
-  React.useEffect(() => { if (hasAnyContent(values)) dirtyRef.current = true; }, [values, instances]);
-  React.useEffect(() => {
-    const iv = setInterval(() => { void flush(); }, 1200);
-    return () => { clearInterval(iv); void flush(); };
-  }, [flush]);
+
 
   const set = React.useCallback((key: string, v: string) => {
     setValues((p) => ({ ...p, [key]: v }));
-    dirtyRef.current = true;
   }, []);
 
   // ── completion / progress ──
@@ -347,22 +345,22 @@ export function IntakeWizard({
   async function submit() {
     setSaving(true);
     try {
-      const s = stateRef.current;
-      const saved = await actions.save({
-        id: recordIdRef.current ?? undefined,
-        values: s.values,
-        instances: s.instances,
-      });
-      if (!saved.ok) { fireToast({ message: saved.error, type: "error" }); return; }
-      recordIdRef.current = saved.id;
-      setRecordId(saved.id);
-      const done = await actions.submit(saved.id);
+      // Land the latest answers through the SAME writer the autosave uses, then
+      // submit that row. Saving separately here would make Submit a second,
+      // competing writer of the same record — the class of race that produced
+      // duplicate rows before the index gained its unique arbiter.
+      const landed = await autosave.flush();
+      const id = recordIdRef.current;
+      if (!landed || !id) {
+        fireToast({ message: "Could not save the candidate — try again.", type: "error" });
+        return;
+      }
+      const done = await actions.submit(id);
       if (!done.ok) { fireToast({ message: done.error, type: "error" }); return; }
-      dirtyRef.current = false;
       // Form is complete — drop the backup pointer so a later "start new" is clean.
       try { window.localStorage.removeItem(DRAFT_LS_KEY); } catch { /* non-fatal */ }
       fireToast({ message: "Candidate saved." });
-      onSaved?.(saved.id);
+      onSaved?.(id);
     } finally {
       setSaving(false);
     }
@@ -455,7 +453,10 @@ export function IntakeWizard({
         <button onClick={() => go(step - 1)} disabled={step === 0} className="inline-flex items-center gap-1.5 rounded-lg border border-hairline-strong bg-white px-4 py-2.5 text-[13.5px] font-semibold text-ink-strong transition-colors hover:border-ink-soft disabled:opacity-40">
           <ArrowLeft size={15} /> Back
         </button>
-        <span className="text-[12.5px] font-medium text-ink-subtle max-md:hidden">Step {Math.min(step + 1, reviewStep + 1)} of {reviewStep + 1}</span>
+        <div className="flex items-center gap-3 max-md:hidden">
+          <span className="text-[12.5px] font-medium text-ink-subtle">Step {Math.min(step + 1, reviewStep + 1)} of {reviewStep + 1}</span>
+          <SaveIndicator state={autosave.state} savedAt={autosave.savedAt} error={autosave.error} />
+        </div>
         {step < reviewStep ? (
           <button onClick={handleNext} className="inline-flex items-center gap-1.5 rounded-lg bg-[#18181b] px-6 py-2.5 text-[13.5px] font-bold text-white transition-colors hover:bg-black">
             Continue <ArrowRight size={15} />

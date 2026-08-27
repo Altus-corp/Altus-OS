@@ -152,6 +152,7 @@ export function EmployeeList({
       role: e.role,
       departments: membershipsByEmployee[e.id] ?? [],
       isAdmin: e.isAdmin,
+      phone: e.phone,
       whatsappPhone: e.whatsappPhone,
       whatsappOptedIn: e.whatsappOptedIn,
       managerId: e.managerId,

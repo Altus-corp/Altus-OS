@@ -232,12 +232,26 @@ export function LeaveRequestsClient({
                   </Td>
                   <Td className="whitespace-nowrap text-ink-soft">
                     {LEAVE_KIND_LABELS[r.kind]}
+                    {r.categoryName && (
+                      <span className="mt-0.5 block text-[12px] text-ink-subtle">
+                        {r.categoryName}
+                      </span>
+                    )}
                   </Td>
+                  {/* The half is marked on the date it belongs to: leaving at
+                      lunch and returning after lunch are opposite halves, and a
+                      shared marker could not tell the reviewer which. */}
                   <Td className="whitespace-nowrap tabular-nums text-ink-soft">
                     {prettyDate(r.startDate)}
+                    {r.startHalfDay && (
+                      <span className="ml-1 text-[12px] text-ink-subtle">2nd half</span>
+                    )}
                   </Td>
                   <Td className="whitespace-nowrap tabular-nums text-ink-soft">
                     {prettyDate(r.endDate)}
+                    {r.endHalfDay && (
+                      <span className="ml-1 text-[12px] text-ink-subtle">1st half</span>
+                    )}
                   </Td>
                   <Td align="right" className="tabular-nums text-ink-soft">
                     {r.days}

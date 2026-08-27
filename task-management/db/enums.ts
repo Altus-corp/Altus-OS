@@ -199,7 +199,18 @@ export type AccountType = (typeof ACCOUNT_TYPES)[number];
 // Worker type — the employment archetype that drives BOTH attendance grading
 // and pay. Source of truth for `employees.worker_type`. `full_time` is the
 // back-compat default (every existing employee = full-time, no behaviour change).
-export const WORKER_TYPES = ["full_time", "afternoon_shift", "part_time", "project_remote"] as const;
+// Employee Type (0204). `second_half` and `hybrid` are renames of the former
+// `afternoon_shift` / `part_time` and carry their pay and grading rules
+// unchanged; `first_half` is the new morning mirror of `second_half`.
+// `project_remote` has no employees but is NOT offered in the picker and NOT
+// removed — the Work Sessions feature still grades by it.
+export const WORKER_TYPES = [
+  "full_time",
+  "first_half",
+  "second_half",
+  "hybrid",
+  "project_remote",
+] as const;
 export type WorkerType = (typeof WORKER_TYPES)[number];
 // Pay basis — how salary is computed for a worker type.
 export const PAY_BASES = ["monthly_ctc", "hourly", "fixed_fee"] as const;
@@ -330,6 +341,93 @@ export type CompOffStatus = (typeof COMP_OFF_STATUS)[number];
 export const PUNCH_SOURCES = ["self","admin"] as const;
 export type PunchSource = (typeof PUNCH_SOURCES)[number];
 export const PUNCH_REASONS = ["client_visit","wfh","forgot","correction"] as const;
+
+/**
+ * Remote work modes that REQUIRE an approved request (0205).
+ *
+ * A strict subset of `attendance_logs.work_mode`, which also carries 'office'
+ * and 'other'. Those two are not requestable: 'office' is the default and needs
+ * no permission, and 'other' predates this and would let any punch opt out of
+ * the gate simply by naming itself something else.
+ */
+export const REMOTE_WORK_MODES = ["wfh", "client_site", "field"] as const;
+export type RemoteWorkMode = (typeof REMOTE_WORK_MODES)[number];
+
+/**
+ * Human labels for the picker and the review queue.
+ *
+ * "Client SITE", not "Client Side" — the old label read as a side of something
+ * rather than a place you travel to. The stored value `client_site` was always
+ * right; only the display string was wrong, so this is a label fix and not a
+ * data change.
+ */
+export const REMOTE_WORK_MODE_LABELS: Record<RemoteWorkMode, string> = {
+  wfh: "WFH",
+  client_site: "Client Site",
+  field: "On Field",
+};
+
+/** WFH Requested → Pending → Approved / Rejected. */
+export const REMOTE_WORK_STATUSES = ["pending", "approved", "rejected"] as const;
+export type RemoteWorkStatus = (typeof REMOTE_WORK_STATUSES)[number];
+
+/**
+ * WHY a day away from the office was agreed (0209).
+ *
+ * A free-text reason is what someone types; a bucket is what the org can COUNT.
+ * "Manan Sir approved" and "Client requested" are different facts about who
+ * initiated the day, and that difference matters when reviewing a month of
+ * remote work — but it is invisible once both are prose. The free-text reason
+ * survives alongside this and carries the detail; the bucket carries the class.
+ */
+export const REMOTE_REASON_BUCKETS = [
+  "manan_approved",
+  "client_requested",
+  "manager_approved",
+] as const;
+export type RemoteReasonBucket = (typeof REMOTE_REASON_BUCKETS)[number];
+export const REMOTE_REASON_BUCKET_LABELS: Record<RemoteReasonBucket, string> = {
+  manan_approved: "Manan Sir Approved",
+  client_requested: "Client Requested",
+  manager_approved: "Manager Approved",
+};
+
+/**
+ * Repeat patterns for a remote-work request (0209), mirroring the set a Google
+ * Calendar event offers.
+ *
+ * These describe how the form EXPANDS, not what gets stored: every pattern
+ * produces one ordinary row per date, all sharing a series id. One row per day
+ * is what the approval model and the `attendance_logs` trigger already
+ * understand — storing the rule instead would make every reader re-derive which
+ * days it covers, and they would not all agree.
+ */
+export const RECURRENCE_MODES = ["none", "daily", "weekdays", "weekly", "custom"] as const;
+export type RecurrenceMode = (typeof RECURRENCE_MODES)[number];
+export const RECURRENCE_MODE_LABELS: Record<RecurrenceMode, string> = {
+  none: "Does not repeat",
+  daily: "Daily",
+  weekdays: "Every weekday (Mon–Fri)",
+  weekly: "Weekly on this day",
+  custom: "Custom…",
+};
+
+/**
+ * Reachability during leave (0208) — the three questions HR asks before
+ * approving one.
+ *
+ * The office phone is a THREE-way answer, not a checkbox: someone who has no
+ * office line is not the same as someone who has one and will not be answering
+ * it, and a boolean forces those two to share a value.
+ */
+export const OFFICE_PHONE_AVAILABILITY = ["yes", "no", "na"] as const;
+export type OfficePhoneAvailability = (typeof OFFICE_PHONE_AVAILABILITY)[number];
+export const OFFICE_PHONE_AVAILABILITY_LABELS: Record<OfficePhoneAvailability, string> = {
+  yes: "Yes",
+  no: "No",
+  na: "Not applicable",
+};
+
 export type PunchReason = (typeof PUNCH_REASONS)[number];
 
 export const INCENTIVE_TYPES = [
@@ -1159,3 +1257,18 @@ export const hhAccessSectionLabel = (code: string) =>
 
 export const hhAccessModule = (code: string) => HH_ACCESS_MODULES.find((m) => m.code === code);
 export const hhAccessSections = (moduleCode: string) => hhAccessModule(moduleCode)?.sections ?? [];
+
+/**
+ * A registered attendance device is a LAPTOP or a PHONE (migration 0206).
+ *
+ * Each employee designates one of each and may punch from EITHER — the rule is
+ * "at most one approved device per kind", never "both are required", so a
+ * machine away for repair never blocks attendance.
+ */
+export const DEVICE_KINDS = ["laptop", "phone"] as const;
+export type DeviceKind = (typeof DEVICE_KINDS)[number];
+
+export const DEVICE_KIND_LABELS: Record<DeviceKind, string> = {
+  laptop: "Laptop",
+  phone: "Phone",
+};

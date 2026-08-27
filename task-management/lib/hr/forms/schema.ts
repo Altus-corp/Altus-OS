@@ -1,6 +1,6 @@
 import { pgTable, uuid, text, jsonb, timestamp, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import { employees } from "@/db/schema";
+import { candidateIntake, employees } from "@/db/schema";
 
 /**
  * HR form submissions — a uniform INDEX over the HR lifecycle forms, which each
@@ -28,10 +28,21 @@ export const hrFormSubmissions = pgTable(
     /** Snapshot of the HR lifecycle stage key ("exit", "pre-joining", …). */
     section: text("section").notNull(),
 
-    /** WHOSE form this is. Drives the employee's list and the permission gate. */
-    employeeId: uuid("employee_id")
-      .notNull()
-      .references(() => employees.id, { onDelete: "cascade" }),
+    /**
+     * WHOSE form this is, when the subject is an employee. Drives the employee's
+     * list and the permission gate.
+     *
+     * NULLABLE since 0203, and exactly one of this / `candidateIntakeId` is set —
+     * enforced in the database by `hr_form_submissions_subject_chk`, not by
+     * convention. Four HR forms are filled before the person is an employee at
+     * all; see the migration for why the subject had to become a choice.
+     */
+    employeeId: uuid("employee_id").references(() => employees.id, { onDelete: "cascade" }),
+
+    /** WHOSE form this is, when the subject is still a candidate (0203). */
+    candidateIntakeId: uuid("candidate_intake_id").references(() => candidateIntake.id, {
+      onDelete: "cascade",
+    }),
     /** WHO filled it — often HR on the employee's behalf. Never gates visibility. */
     submittedById: uuid("submitted_by_id").references(() => employees.id, {
       onDelete: "set null",
@@ -71,9 +82,28 @@ export const hrFormSubmissions = pgTable(
     uniqueIndex("hr_form_submissions_source_uniq")
       .on(t.formKey, t.employeeId, t.sourceId)
       .where(sql`${t.sourceId} is not null`),
+    // 0203. The candidate-side arbiter. NOT a duplicate of the index above: once
+    // employee_id became nullable that one stopped constraining candidate rows,
+    // because Postgres treats NULLs in a unique index as distinct — so every
+    // autosave tick would insert a fresh row.
+    uniqueIndex("hr_form_submissions_candidate_source_uniq")
+      .on(t.formKey, t.candidateIntakeId, t.sourceId)
+      .where(sql`${t.candidateIntakeId} is not null and ${t.sourceId} is not null`),
+    index("hr_form_submissions_candidate_idx").on(
+      t.candidateIntakeId,
+      t.submittedAt.desc().nullsLast(),
+    ),
     // 0182. The `.$type<HrFormStatus>()` above is a compile-time cast; this is
     // what actually stops a bad value reaching the client renderer.
     check("hr_form_submissions_status_chk", sql`${t.status} in ('draft', 'submitted')`),
+    // 0203. A row always has exactly one subject. Without this, relaxing the
+    // employee_id NOT NULL would permit a submission belonging to nobody — which
+    // renders in the lists with an empty name and no way to trace it back.
+    check(
+      "hr_form_submissions_subject_chk",
+      sql`(${t.employeeId} is not null and ${t.candidateIntakeId} is null)
+           or (${t.employeeId} is null and ${t.candidateIntakeId} is not null)`,
+    ),
   ],
 );
 

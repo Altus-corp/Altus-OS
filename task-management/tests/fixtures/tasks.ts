@@ -39,7 +39,8 @@ function profileV2Defaults() {
     // Attendance Phase B (migration 0060).
     probationEnd: null as string | null,
     // Worker types (migration 0177).
-    workerType: "full_time" as "full_time" | "afternoon_shift" | "part_time" | "project_remote",
+    // Mirrors WORKER_TYPES in db/enums.ts (see migration 0204).
+    workerType: "full_time" as "full_time" | "first_half" | "second_half" | "hybrid" | "project_remote",
     attFullDayMinutes: null as number | null,
     attHalfDayMinutes: null as number | null,
     weeklyTargetMinutes: null as number | null,
@@ -80,6 +81,7 @@ export const fixtureEmployees: Employee[] = [
     slackUserId: null,
     emailOptIn: true,
     slackOptIn: true,
+    phone: null,
     whatsappPhone: null,
     whatsappOptedIn: false,
     whatsappTemplateLocale: "en",
@@ -108,6 +110,7 @@ export const fixtureEmployees: Employee[] = [
     slackUserId: null,
     emailOptIn: true,
     slackOptIn: true,
+    phone: null,
     whatsappPhone: null,
     whatsappOptedIn: false,
     whatsappTemplateLocale: "en",
@@ -136,6 +139,7 @@ export const fixtureEmployees: Employee[] = [
     slackUserId: null,
     emailOptIn: true,
     slackOptIn: true,
+    phone: null,
     whatsappPhone: null,
     whatsappOptedIn: false,
     whatsappTemplateLocale: "en",

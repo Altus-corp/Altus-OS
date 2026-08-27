@@ -62,7 +62,12 @@ function codeStyle(c: MonthCell): CellStyle {
       // PRESENT — deliberately unchanged (spec §7 keeps the existing green).
       return { bg: "color-mix(in srgb, #15803d 12%, #fff)", fg: "#15803d", label: "Present" };
     case "HP":
-      return { bg: "color-mix(in srgb, #0d9488 14%, #fff)", fg: "#0f766e", label: "Worked a holiday/off" };
+      // WORKED A SUNDAY / WEEKLY OFF / HOLIDAY — GREEN. The day itself is dark
+      // grey; turning up on it is the exception worth seeing, and green is the
+      // colour this calendar already uses for "you were here". It was teal,
+      // which at tile size read as another shade of off-day rather than as
+      // attendance.
+      return { bg: "color-mix(in srgb, #15803d 24%, #fff)", fg: "#14532d", label: "Worked a holiday/off" };
     case "H/D":
     case "H-H/D":
       // HALF DAY — amber/orange, "partial attendance". Stronger mix than before
@@ -72,12 +77,19 @@ function codeStyle(c: MonthCell): CellStyle {
     case "LWP":
       // ABSENT — red, "no qualifying attendance".
       return { bg: "color-mix(in srgb, #dc2626 20%, #fff)", fg: "#991b1b", label: c.code === "A" ? "Absent" : "Leave (unpaid)" };
+    // A DECLARED DAY OFF — SUNDAY / WEEKLY OFF / HOLIDAY — is DARK GREY.
+    //
+    // Both were pale before: the weekly off borrowed the page's own surface
+    // tint and the holiday a 16% grey, which left a month of Sundays looking
+    // like days with no record rather than days nobody was expected. Dark grey
+    // reads as "closed" at tile size and, crucially, never as a warning — a
+    // declared holiday is not a deviation and must not carry a warning colour.
+    // Same treatment for both, because they mean the same thing to the person
+    // reading the calendar; only the label distinguishes them.
     case "W/O":
-      return { bg: "var(--color-surface-soft)", fg: "var(--color-ink-subtle)", label: "Weekly off" };
+      return { bg: "#475569", fg: "#f8fafc", label: "Weekly off" };
     case "H":
-      // HOLIDAY — NEUTRAL GRAY, never red/orange (spec §7). A declared holiday
-      // is not a deviation, so it must not carry a warning colour.
-      return { bg: "color-mix(in srgb, #64748b 16%, #fff)", fg: "#475569", label: "Holiday" };
+      return { bg: "#475569", fg: "#f8fafc", label: "Holiday" };
     case "PL":
     case "CO":
       return { bg: "color-mix(in srgb, #7c3aed 12%, #fff)", fg: "#6d28d9", label: c.code === "PL" ? "Paid leave" : "Comp-off" };
@@ -168,7 +180,10 @@ export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId,
         <LegendDot c="#15803d" label="Present" />
         <LegendDot c="#d97706" label="Half day" />
         <LegendDot c="#dc2626" label="Absent" />
-        <LegendDot c="#64748b" label="Holiday" />
+        {/* One swatch for both — the calendar paints holidays and weekly offs
+            identically, so two dots would imply a distinction that is not there. */}
+        <LegendDot c="#475569" label="Holiday / weekly off" />
+        <LegendDot c="#15803d" label="Worked an off day" />
         <LegendDot c="#7c3aed" label="Leave" />
         <LegendDot c="#cbd5e1" label="W-off" />
       </div>
