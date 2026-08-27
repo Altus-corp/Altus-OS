@@ -15,6 +15,16 @@ export interface DayContext {
   isWeeklyOff: boolean;
   isHoliday?: boolean;
   leave?: "paid" | "unpaid" | null;
+  /**
+   * This day is a HALF-day of the approved leave — the boundary day whose other
+   * half is worked (0208). Only meaningful alongside `leave`.
+   *
+   * WHY THE ENGINE HAS TO KNOW: without it, a half-day leave grades PL and hands
+   * out a FULL day's credit while only half a day is deducted from the balance.
+   * That is a silent over-credit with a rupee value, produced by the request
+   * form and invisible to everyone reading the sheet.
+   */
+  leaveHalf?: boolean;
   compOffRedeemed?: boolean;
   /**
    * The out-punch was written by the compulsory-punch-out cron, not by the
@@ -54,6 +64,11 @@ export function computeDayCode(
 
   // ── Phase-B precedence (runs before the Phase-A work logic) ──────────────
   // 1. Approved leave wins outright — paid grants a full day, unpaid is unpaid.
+  //    Unless it is only HALF the day, in which case the other half is work and
+  //    has to be graded as such (0208).
+  if (ctx.leave && ctx.leaveHalf) {
+    return halfLeaveDay(punch, sched, ctx.leave, refNow);
+  }
   if (ctx.leave === "paid") {
     return { code: "PL", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
@@ -143,6 +158,46 @@ export function computeDayCode(
   // Under the half-day floor. The person punched in, so the marks stay visible
   // and auditable (spec §5) even though the day itself credits nothing.
   return { code: "A", dayValue: 0, late, leftEarly, lateWaived: false, workedMinutes: worked };
+}
+
+/**
+ * A day that is HALF leave and half work (0208).
+ *
+ * The employee owes half a day, so `halfDayMinutes` — the threshold that earns
+ * a half day on an ordinary day — is a COMPLETE performance here, not a partial
+ * one. That is why the three-tier rule is not reused: measuring a half day
+ * against `fullDayMinutes` would grade every honoured half-leave as a shortfall.
+ *
+ *   PAID   + worked the half → P    (1.0)  leave covers the other half
+ *   PAID   + didn't          → H/D  (0.5)  the paid half still stands
+ *   UNPAID + worked the half → H/D  (0.5)  half earned, half unpaid
+ *   UNPAID + didn't          → A    (0.0)  nothing earned, nothing granted
+ *
+ * LATE AND EARLY MARKS ARE SUPPRESSED, deliberately. The schedule's `lateAfter`
+ * and `earlyBefore` describe a full day: someone returning from a morning's
+ * leave arrives around midday and would be marked late for keeping exactly the
+ * arrangement that was approved, and late marks carry a payroll deduction. The
+ * flags do not record which half was taken, so there is no honest way to shift
+ * the cutoffs — and marking nobody is the direction that cannot overcharge.
+ */
+function halfLeaveDay(
+  punch: { inAt: string | null; outAt: string | null },
+  sched: AttendanceSchedule,
+  leave: "paid" | "unpaid",
+  refNow: string,
+): DayCodeResult {
+  const { inAt, outAt } = punch;
+  const worked = inAt ? Math.max(0, (outAt ? toMin(outAt) : toMin(refNow)) - toMin(inAt)) : 0;
+  const workedTheHalf = worked >= sched.halfDayMinutes;
+
+  if (leave === "paid") {
+    return workedTheHalf
+      ? { code: "P", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked }
+      : { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked };
+  }
+  return workedTheHalf
+    ? { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked }
+    : { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked };
 }
 
 /**

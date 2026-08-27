@@ -237,3 +237,78 @@ export function overlapDays(
   if (lo > hi) return 0;
   return daysInDateRange(lo, hi);
 }
+
+/**
+ * Half-day boundaries on a leave request (0208).
+ *
+ * THE TWO FLAGS ARE NOT SYMMETRIC, and that asymmetry is the whole feature:
+ *
+ *   · `startHalfDay` — the leave BEGINS at midday on `startDate`. You work the
+ *     morning and leave at lunch.
+ *   · `endHalfDay`   — the leave ENDS at midday on `endDate`. You are back
+ *     after lunch.
+ *
+ * So "from the second half of 24 Sep, back on the second half of 30 Sep" is
+ * `{ 24 Sep, startHalfDay: true, 30 Sep, endHalfDay: true }` → **6 days**, not
+ * the 7 an inclusive count gives. Each flag shaves exactly the half that is
+ * actually worked.
+ */
+export interface LeaveSpan {
+  startDate: string;
+  endDate: string;
+  startHalfDay?: boolean | null;
+  endHalfDay?: boolean | null;
+}
+
+/**
+ * The chargeable length of a leave request, in days, halves included.
+ *
+ * A SINGLE-DAY leave with either flag is 0.5 — both flags name the same day, so
+ * only one half can come off it. Subtracting both would cancel the day to zero
+ * and let someone book a leave that costs nothing. The DB CHECK
+ * `leave_requests_half_day_chk` refuses that combination outright; this clamp
+ * keeps the arithmetic right regardless of what is already stored.
+ */
+export function leaveDays(span: LeaveSpan): number {
+  const total = daysInDateRange(span.startDate, span.endDate);
+  if (total <= 0) return 0;
+  if (total === 1) return span.startHalfDay || span.endHalfDay ? 0.5 : 1;
+  return total - (span.startHalfDay ? 0.5 : 0) - (span.endHalfDay ? 0.5 : 0);
+}
+
+/**
+ * `leaveDays`, clipped to a balance window — what a leave actually costs against
+ * one cycle's allowance.
+ *
+ * A half comes off only when the day carrying it FALLS INSIDE the window. A
+ * leave that starts in September and runs into October charges its half-day
+ * start to Apr–Sep and nothing to Oct–Mar, because the morning that was worked
+ * happened in September. A clipped edge is a full day of leave that simply
+ * continues past the boundary, so it is never treated as a half.
+ */
+export function leaveDaysInWindow(span: LeaveSpan, from: string, to: string): number {
+  const lo = span.startDate > from ? span.startDate : from;
+  const hi = span.endDate < to ? span.endDate : to;
+  if (lo > hi) return 0;
+
+  const total = daysInDateRange(lo, hi);
+  const startsHere = lo === span.startDate && !!span.startHalfDay;
+  const endsHere = hi === span.endDate && !!span.endHalfDay;
+
+  if (total === 1) return startsHere || endsHere ? 0.5 : 1;
+  return total - (startsHere ? 0.5 : 0) - (endsHere ? 0.5 : 0);
+}
+
+/**
+ * Is `ymd` a HALF-day of this leave — the boundary day whose other half is
+ * worked? Used by the grader, which must not hand out a full day's credit for
+ * a half-day leave.
+ */
+export function isHalfLeaveDay(span: LeaveSpan, ymd: string): boolean {
+  if (span.startDate === span.endDate) {
+    return ymd === span.startDate && !!(span.startHalfDay || span.endHalfDay);
+  }
+  if (ymd === span.startDate) return !!span.startHalfDay;
+  if (ymd === span.endDate) return !!span.endHalfDay;
+  return false;
+}

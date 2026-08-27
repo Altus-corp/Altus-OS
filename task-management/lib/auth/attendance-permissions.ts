@@ -20,7 +20,7 @@
  */
 
 /**
- * May approve or reject a remote-work request (WFH, Client Side, On Field).
+ * May approve or reject a remote-work request (WFH, Client Site, On Field).
  *
  * Rutvisha and Manan only. Note this is NOT the same list as the client-location
  * editors below — Ruchita maintains where clients are without deciding who works
@@ -35,7 +35,7 @@ export const REMOTE_WORK_APPROVER_EMAILS = [
  * May add or edit a client location.
  *
  * Manan, Rutvisha and Ruchita. Everyone else keeps read/use access — they can
- * pick a saved client when requesting Client Side work, but cannot change where
+ * pick a saved client when requesting Client Site work, but cannot change where
  * that client is, which is what makes the pin trustworthy as a check.
  */
 export const CLIENT_LOCATION_EDITOR_EMAILS = [

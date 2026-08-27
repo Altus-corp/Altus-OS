@@ -6,7 +6,7 @@ import { canEditClientLocations } from "@/lib/auth/attendance-permissions";
 import { parseMapsLink } from "./maps-link";
 
 /**
- * CLIENT SITES — the places a "Client Side" attendance day can point at.
+ * CLIENT SITES — the places a "Client Site" attendance day can point at.
  *
  * ── WHO MAY WRITE ──────────────────────────────────────────────────────────
  * Manan, Rutvisha and Ruchita only. Everyone else reads and uses them, which is

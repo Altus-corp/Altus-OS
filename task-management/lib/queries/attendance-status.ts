@@ -19,6 +19,7 @@ import {
 } from "@/lib/attendance/effective-config";
 import { listHolidayDateSet } from "@/lib/queries/holidays";
 import { listEmployeeLeaveForRange, type LeaveRow } from "@/lib/queries/leave";
+import { isHalfLeaveDay } from "@/lib/attendance/leave-cycle";
 import {
   getCompOffMapForRange,
   type CompOffRangeMaps,
@@ -360,15 +361,27 @@ interface DayContextInputs {
   redeemed: Set<string>;
 }
 
-/** Which leave kind ("paid"|"unpaid") covers `ymd`, or null. A date is covered
- *  when it falls within an approved leave's inclusive [startDate,endDate].
- *  Paid wins if (unusually) both overlap. */
-function leaveKindOn(ymd: string, leaves: LeaveRow[]): "paid" | "unpaid" | null {
-  let unpaid: "unpaid" | null = null;
+/** What an approved leave says about one date: the kind, and whether it covers
+ *  only HALF the day (0208). */
+interface LeaveOnDay {
+  kind: "paid" | "unpaid";
+  half: boolean;
+}
+
+/** Which leave covers `ymd`, or null. A date is covered when it falls within an
+ *  approved leave's inclusive [startDate,endDate]. Paid wins if (unusually) both
+ *  overlap.
+ *
+ *  `half` is carried through because a half-day boundary must NOT grade as a
+ *  full PL — that would credit a whole day while charging the balance half of
+ *  one. See lib/attendance/status.halfLeaveDay. */
+function leaveOn(ymd: string, leaves: LeaveRow[]): LeaveOnDay | null {
+  let unpaid: LeaveOnDay | null = null;
   for (const lv of leaves) {
     if (ymd >= lv.startDate && ymd <= lv.endDate) {
-      if (lv.kind === "paid") return "paid";
-      unpaid = "unpaid";
+      const half = isHalfLeaveDay(lv, ymd);
+      if (lv.kind === "paid") return { kind: "paid", half };
+      unpaid = { kind: "unpaid", half };
     }
   }
   return unpaid;
@@ -457,7 +470,9 @@ function gradeMonth(
     // NOT consume the leave (you don't burn a paid leave on a day off). So if
     // it's a holiday, we pass leave:null and let the holiday/W-O credit stand.
     // Otherwise the engine's PL/LWP precedence applies.
-    const leave = isHoliday ? null : leaveKindOn(ymd, dayCtx.leaves);
+    const onLeave = isHoliday ? null : leaveOn(ymd, dayCtx.leaves);
+    const leave = onLeave?.kind ?? null;
+    const leaveHalf = onLeave?.half ?? false;
 
     let graded: DayCodeResult;
     if (isConverted) {
@@ -469,7 +484,7 @@ function gradeMonth(
       graded = computeDayCode(
         { inAt: null, outAt: null },
         sched,
-        { isWeeklyOff, isHoliday, leave, compOffRedeemed: isRedeemed },
+        { isWeeklyOff, isHoliday, leave, leaveHalf, compOffRedeemed: isRedeemed },
         refNow,
       );
     } else {
@@ -480,6 +495,7 @@ function gradeMonth(
           isWeeklyOff,
           isHoliday,
           leave,
+          leaveHalf,
           compOffRedeemed: isRedeemed,
           autoClosed: folded.autoClosed,
         },

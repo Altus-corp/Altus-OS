@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CalendarHeart, ArrowRight, PartyPopper, ChevronDown } from "lucide-react";
+import { CalendarHeart, ArrowRight, PartyPopper } from "lucide-react";
 
 /**
  * Right-rail "what's next off" list on the attendance home. Rows are
@@ -65,7 +65,6 @@ function whenLabel(inDays: number): string {
  * and then wanted again next week. The state is deliberately not persisted.
  */
 export function UpcomingHolidaysPanel({ holidays }: { holidays: UpcomingHoliday[] }) {
-  const [open, setOpen] = React.useState(true);
   // "This year" is derived from the data, not from a clock: the soonest holiday
   // minus its own distance IS today, which keeps this component pure (no
   // `new Date()` during render) and keeps server and client agreeing.
@@ -85,16 +84,7 @@ export function UpcomingHolidaysPanel({ holidays }: { holidays: UpcomingHoliday[
         animationDelay: "180ms",
       }}
     >
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        title={open ? "Hide upcoming holidays" : "Show upcoming holidays"}
-        className={
-          "flex w-full items-center gap-2.5 rounded-xl text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)]/40 " +
-          (open ? "mb-4" : "")
-        }
-      >
+      <div className="mb-4 flex w-full items-center gap-2.5">
         <span
           className="inline-grid size-9 place-items-center rounded-xl"
           style={{ background: "color-mix(in srgb, #E10600 10%, transparent)", color: "#A80400" }}
@@ -114,26 +104,11 @@ export function UpcomingHolidaysPanel({ holidays }: { holidays: UpcomingHoliday[
           >
             Upcoming Holidays
           </h2>
-          <p className="text-[12px] font-medium text-ink-subtle">
-            {open
-              ? "Company calendar"
-              : holidays.length === 0
-                ? "Nothing coming up"
-                : `${holidays.length} coming up`}
-          </p>
+          <p className="text-[12px] font-medium text-ink-subtle">Company calendar</p>
         </div>
-        {/* Collapsed, the count above is the only thing left saying there IS
-            something in here, so the caret must not be the only affordance. */}
-        <ChevronDown
-          size={17}
-          strokeWidth={2.6}
-          className="shrink-0 text-ink-soft transition-transform"
-          style={{ transform: open ? "rotate(180deg)" : undefined }}
-          aria-hidden
-        />
-      </button>
+      </div>
 
-      {!open ? null : holidays.length === 0 ? (
+      {holidays.length === 0 ? (
         <div className="flex min-h-[96px] flex-col items-center justify-center gap-2 rounded-2xl border border-solid border-hairline-strong bg-surface-soft px-4 py-6 text-center">
           <PartyPopper size={20} strokeWidth={2} className="text-ink-soft" aria-hidden />
           <p className="text-[13px] font-medium text-ink-muted">No holidays coming up.</p>
@@ -186,14 +161,12 @@ export function UpcomingHolidaysPanel({ holidays }: { holidays: UpcomingHoliday[
         </ul>
       )}
 
-      {open ? (
       <a
         href="/holidays"
         className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-pill py-2 text-[13px] font-bold text-ink-muted transition-colors hover:text-[var(--color-altus-red-deep)] hover:bg-surface-soft outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-altus-red)]/40"
       >
         View All <ArrowRight size={14} strokeWidth={2.6} />
       </a>
-      ) : null}
     </section>
   );
 }

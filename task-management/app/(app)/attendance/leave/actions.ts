@@ -9,7 +9,8 @@ import { LEAVE_KIND_LABELS } from "@/db/enums";
 import { requireAdmin, requireUser } from "@/lib/auth/current";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { notify } from "@/lib/notifications/dispatch";
-import { daysInDateRange } from "@/lib/attendance/leave-cycle";
+import { leaveDays } from "@/lib/attendance/leave-cycle";
+import { isSelectableLeaveCategory } from "@/lib/attendance/leave-categories";
 import { asWorkerType } from "@/lib/attendance/worker-type";
 import {
   leaveKindAllowedFor,
@@ -64,6 +65,45 @@ async function workerTypeOf(employeeId: string) {
 }
 
 /**
+ * The 0208 form fields, mapped from validated input to columns.
+ *
+ * ONE function for both the self-request and the admin mark-leave path, because
+ * the two used to differ only by accident and every field added to one had to be
+ * remembered in the other.
+ */
+type LeaveExtrasInput = {
+  categoryId?: string | null;
+  startHalfDay?: boolean;
+  endHalfDay?: boolean;
+  availPersonalPhone?: boolean | null;
+  availOfficePhone?: "yes" | "no" | "na" | null;
+  availComputer?: boolean | null;
+};
+
+function extraColumns(input: LeaveExtrasInput) {
+  return {
+    categoryId: input.categoryId ?? null,
+    startHalfDay: input.startHalfDay ?? false,
+    endHalfDay: input.endHalfDay ?? false,
+    availPersonalPhone: input.availPersonalPhone ?? null,
+    availOfficePhone: input.availOfficePhone ?? null,
+    availComputer: input.availComputer ?? null,
+  };
+}
+
+/**
+ * A category id off a form is untrusted: a RETIRED category is absent from the
+ * picker but its id is still perfectly postable, and nothing in the schema stops
+ * a request pointing at one. Checked for both paths.
+ */
+async function categoryRefusal(categoryId: string | null | undefined): Promise<string | null> {
+  if (!categoryId) return null;
+  return (await isSelectableLeaveCategory(categoryId))
+    ? null
+    : "That leave category is no longer available — pick another.";
+}
+
+/**
  * File a leave request for yourself.
  *
  * TWO gates, in this order:
@@ -80,12 +120,14 @@ async function workerTypeOf(employeeId: string) {
  * GRADER does skip them: a holiday falling inside an approved leave keeps its
  * holiday credit and never burns a paid day (see attendance-status.ts).
  */
-export async function requestLeave(input: {
-  kind: "paid" | "unpaid";
-  startDate: string;
-  endDate: string;
-  reason?: string;
-}): Promise<ActionResult<{ id: string }>> {
+export async function requestLeave(
+  input: {
+    kind: "paid" | "unpaid";
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  } & LeaveExtrasInput,
+): Promise<ActionResult<{ id: string }>> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
@@ -100,7 +142,11 @@ export async function requestLeave(input: {
     return { ok: false, error: paidLeaveRefusalFor(workerType) };
   }
 
-  const days = daysInDateRange(parsed.data.startDate, parsed.data.endDate);
+  const refusal = await categoryRefusal(parsed.data.categoryId);
+  if (refusal) return { ok: false, error: refusal };
+
+  // Halves included — a leave that starts after lunch costs 0.5, not 1.
+  const days = leaveDays(parsed.data);
 
   if (parsed.data.kind === "paid") {
     const bal = await getLeaveBalance(me.id, todayISO());
@@ -123,6 +169,7 @@ export async function requestLeave(input: {
         endDate: parsed.data.endDate,
         days: String(days),
         reason: parsed.data.reason ? parsed.data.reason : null,
+        ...extraColumns(parsed.data),
       })
       .returning({ id: leaveRequests.id });
   } catch (err: unknown) {
@@ -242,13 +289,15 @@ export async function decideLeave(input: {
  * part-timer would put a day the payroll can't fund onto their sheet — and paid
  * leaves still validate against the employee's remaining balance.
  */
-export async function adminMarkLeave(input: {
-  employeeId: string;
-  kind: "paid" | "unpaid";
-  startDate: string;
-  endDate: string;
-  reason?: string;
-}): Promise<ActionResult<{ id: string }>> {
+export async function adminMarkLeave(
+  input: {
+    employeeId: string;
+    kind: "paid" | "unpaid";
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  } & LeaveExtrasInput,
+): Promise<ActionResult<{ id: string }>> {
   const me = await requireAdmin();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
@@ -263,7 +312,10 @@ export async function adminMarkLeave(input: {
     return { ok: false, error: paidLeaveRefusalFor(workerType) };
   }
 
-  const days = daysInDateRange(parsed.data.startDate, parsed.data.endDate);
+  const refusal = await categoryRefusal(parsed.data.categoryId);
+  if (refusal) return { ok: false, error: refusal };
+
+  const days = leaveDays(parsed.data);
 
   if (parsed.data.kind === "paid") {
     const bal = await getLeaveBalance(parsed.data.employeeId, todayISO());
@@ -286,6 +338,7 @@ export async function adminMarkLeave(input: {
         endDate: parsed.data.endDate,
         days: String(days),
         reason: parsed.data.reason ? parsed.data.reason : null,
+        ...extraColumns(parsed.data),
         status: "approved",
         decidedById: me.id,
         decidedAt: new Date(),

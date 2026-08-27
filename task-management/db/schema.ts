@@ -26,6 +26,9 @@ import {
   type DeviceKind,
   type RemoteWorkMode,
   type RemoteWorkStatus,
+  type RemoteReasonBucket,
+  type RecurrenceMode,
+  type OfficePhoneAvailability,
   TASK_STATUSES,
   EMPLOYEE_ROLES,
   TASK_PRIORITIES,
@@ -1810,11 +1813,30 @@ export const remoteWorkRequests = pgTable(
       .notNull()
       .references(() => employees.id, { onDelete: "cascade" }),
     workDate: date("work_date").notNull(),
+    /**
+     * The agreed hours (0209). Stored even for an all-day request rather than
+     * derived from a constant: a constant that later changes would silently
+     * restate what every past request meant.
+     */
+    allDay: boolean("all_day").notNull().default(true),
+    startTime: time("start_time").notNull().default("10:30"),
+    endTime: time("end_time").notNull().default("19:30"),
     workMode: text("work_mode").$type<RemoteWorkMode>().notNull(),
     clientLocationId: uuid("client_location_id").references(() => clientLocations.id, {
       onDelete: "set null",
     }),
     reason: text("reason"),
+    /** WHO initiated the day — countable, unlike the free-text reason (0209). */
+    reasonBucket: text("reason_bucket").$type<RemoteReasonBucket>(),
+    /**
+     * The pattern this row was GENERATED from, kept for display only (0209).
+     * Recurrence expands to one row per date at submit time, so nothing reads
+     * this to work out which days are covered — the rows are the answer.
+     */
+    recurrence: text("recurrence").$type<RecurrenceMode>().notNull().default("none"),
+    /** Groups the rows one repeating request produced, so it can be shown — and
+     *  removed — as one thing. */
+    seriesId: uuid("series_id"),
     status: text("status").$type<RemoteWorkStatus>().notNull().default("pending"),
     requestedAt: timestamp("requested_at", { withTimezone: true }).notNull().defaultNow(),
     decidedById: uuid("decided_by_id").references(() => employees.id, { onDelete: "set null" }),
@@ -1843,6 +1865,18 @@ export const remoteWorkRequests = pgTable(
     check(
       "remote_work_requests_decided_chk",
       sql`${t.status} = 'pending' or (${t.decidedById} is not null and ${t.decidedAt} is not null)`,
+    ),
+    index("remote_work_requests_series_idx")
+      .on(t.seriesId)
+      .where(sql`${t.seriesId} is not null`),
+    check("remote_work_requests_time_chk", sql`${t.endTime} > ${t.startTime}`),
+    check(
+      "remote_work_requests_bucket_chk",
+      sql`${t.reasonBucket} is null or ${t.reasonBucket} in ('manan_approved', 'client_requested', 'manager_approved')`,
+    ),
+    check(
+      "remote_work_requests_recurrence_chk",
+      sql`${t.recurrence} in ('none', 'daily', 'weekdays', 'weekly', 'custom')`,
     ),
   ],
 );
@@ -2149,6 +2183,46 @@ export const holidays = pgTable(
 export type Holiday = typeof holidays.$inferSelect;
 export type NewHoliday = typeof holidays.$inferInsert;
 
+/**
+ * The admin-editable leave dropdown (0208) — Casual, Sick, Exam, Vacation…
+ *
+ * SEPARATE FROM `leave_requests.kind`, deliberately. `kind` is 'paid' | 'unpaid'
+ * and the salary engine branches on it, so it has to stay a closed union that
+ * nobody can extend from a form. The category is the human reason, it is meant
+ * to grow, and it must never sit in the path of payroll.
+ *
+ * Rows RETIRE rather than delete: a leave taken under "Family Duties" must keep
+ * saying so after someone tidies the dropdown.
+ */
+export const leaveCategories = pgTable(
+  "leave_categories",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** Explicit, so the dropdown reads in the order the org thinks in. */
+    sortOrder: integer("sort_order").notNull().default(100),
+    isActive: boolean("is_active").notNull().default(true),
+    createdById: uuid("created_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  // MIRROR migration 0208 exactly — drizzle never created this table, so
+  // anything declared loosely here reads as drift to `drizzle-kit generate`.
+  (t) => [
+    uniqueIndex("leave_categories_name_uq")
+      .on(sql`lower(${t.name})`)
+      .where(sql`${t.isActive}`),
+    index("leave_categories_order_idx")
+      .on(t.sortOrder, t.name)
+      .where(sql`${t.isActive}`),
+  ],
+);
+
+export type LeaveCategory = typeof leaveCategories.$inferSelect;
+export type NewLeaveCategory = typeof leaveCategories.$inferInsert;
+
 export const leaveRequests = pgTable(
   "leave_requests",
   {
@@ -2157,10 +2231,31 @@ export const leaveRequests = pgTable(
       .notNull()
       .references(() => employees.id, { onDelete: "cascade" }),
     kind: text("kind").$type<"paid" | "unpaid">().notNull(),
+    /** The human reason, from the admin-editable list (0208). Null on every row
+     *  that predates it, and on one whose category was since retired. */
+    categoryId: uuid("category_id").references(() => leaveCategories.id, {
+      onDelete: "set null",
+    }),
     startDate: date("start_date").notNull(),
     endDate: date("end_date").notNull(),
+    /**
+     * Half-day boundaries (0208). NOT symmetric, and the asymmetry is the point:
+     * `startHalfDay` means the leave begins at MIDDAY on `startDate` (you work
+     * the morning), `endHalfDay` means it ends at MIDDAY on `endDate` (you are
+     * back after lunch). See lib/attendance/leave-cycle.leaveDays.
+     */
+    startHalfDay: boolean("start_half_day").notNull().default(false),
+    endHalfDay: boolean("end_half_day").notNull().default(false),
     days: numeric("days", { precision: 5, scale: 1 }).notNull(),
     reason: text("reason"),
+    /**
+     * Reachability while away (0208). Nullable, NOT defaulted: every row that
+     * predates the questions was never asked them, and a default would answer
+     * on the employee's behalf.
+     */
+    availPersonalPhone: boolean("avail_personal_phone"),
+    availOfficePhone: text("avail_office_phone").$type<OfficePhoneAvailability>(),
+    availComputer: boolean("avail_computer"),
     status: text("status")
       .$type<"pending" | "approved" | "rejected" | "cancelled">()
       .notNull()
@@ -2177,6 +2272,19 @@ export const leaveRequests = pgTable(
   (t) => [
     index("leave_requests_employee_start_idx").on(t.employeeId, t.startDate),
     index("leave_requests_status_idx").on(t.status),
+    index("leave_requests_category_idx")
+      .on(t.categoryId)
+      .where(sql`${t.categoryId} is not null`),
+    // A one-day leave cannot be half at BOTH ends — that names the same half
+    // twice and would arithmetically cancel to zero days.
+    check(
+      "leave_requests_half_day_chk",
+      sql`${t.startDate} <> ${t.endDate} or not (${t.startHalfDay} and ${t.endHalfDay})`,
+    ),
+    check(
+      "leave_requests_office_phone_chk",
+      sql`${t.availOfficePhone} is null or ${t.availOfficePhone} in ('yes', 'no', 'na')`,
+    ),
   ],
 );
 

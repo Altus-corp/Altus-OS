@@ -32,7 +32,11 @@ import { mondayOf, currentWeekStart, istYmd } from "@/lib/weekly-goals/week";
 /** Codes that are NOT working days — they don't count toward the expected
  *  working-day denominator, don't earn marks, and are skipped by `summarize`
  *  (weekly-off, holiday, paid/unpaid leave, comp-off). */
-const OFF_CODES = new Set(["W/O", "H", "PL", "CO", "LWP"]);
+/** Codes that are NOT an expected working day: weekly off, holiday, approved
+ *  leave, comp-off. Exported so consumers reuse it rather than restating it —
+ *  a second opinion about what counts as a working day is a second set of
+ *  numbers. (lib/reports/attendance-report-data.ts still keeps its own copy.) */
+export const OFF_CODES = new Set(["W/O", "H", "PL", "CO", "LWP"]);
 
 /**
  * One period on the KPI bar: the graded summary plus the hours picture.

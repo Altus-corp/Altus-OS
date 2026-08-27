@@ -353,16 +353,81 @@ export const PUNCH_REASONS = ["client_visit","wfh","forgot","correction"] as con
 export const REMOTE_WORK_MODES = ["wfh", "client_site", "field"] as const;
 export type RemoteWorkMode = (typeof REMOTE_WORK_MODES)[number];
 
-/** Human labels for the picker and the review queue. */
+/**
+ * Human labels for the picker and the review queue.
+ *
+ * "Client SITE", not "Client Side" — the old label read as a side of something
+ * rather than a place you travel to. The stored value `client_site` was always
+ * right; only the display string was wrong, so this is a label fix and not a
+ * data change.
+ */
 export const REMOTE_WORK_MODE_LABELS: Record<RemoteWorkMode, string> = {
   wfh: "WFH",
-  client_site: "Client Side",
+  client_site: "Client Site",
   field: "On Field",
 };
 
 /** WFH Requested → Pending → Approved / Rejected. */
 export const REMOTE_WORK_STATUSES = ["pending", "approved", "rejected"] as const;
 export type RemoteWorkStatus = (typeof REMOTE_WORK_STATUSES)[number];
+
+/**
+ * WHY a day away from the office was agreed (0209).
+ *
+ * A free-text reason is what someone types; a bucket is what the org can COUNT.
+ * "Manan Sir approved" and "Client requested" are different facts about who
+ * initiated the day, and that difference matters when reviewing a month of
+ * remote work — but it is invisible once both are prose. The free-text reason
+ * survives alongside this and carries the detail; the bucket carries the class.
+ */
+export const REMOTE_REASON_BUCKETS = [
+  "manan_approved",
+  "client_requested",
+  "manager_approved",
+] as const;
+export type RemoteReasonBucket = (typeof REMOTE_REASON_BUCKETS)[number];
+export const REMOTE_REASON_BUCKET_LABELS: Record<RemoteReasonBucket, string> = {
+  manan_approved: "Manan Sir Approved",
+  client_requested: "Client Requested",
+  manager_approved: "Manager Approved",
+};
+
+/**
+ * Repeat patterns for a remote-work request (0209), mirroring the set a Google
+ * Calendar event offers.
+ *
+ * These describe how the form EXPANDS, not what gets stored: every pattern
+ * produces one ordinary row per date, all sharing a series id. One row per day
+ * is what the approval model and the `attendance_logs` trigger already
+ * understand — storing the rule instead would make every reader re-derive which
+ * days it covers, and they would not all agree.
+ */
+export const RECURRENCE_MODES = ["none", "daily", "weekdays", "weekly", "custom"] as const;
+export type RecurrenceMode = (typeof RECURRENCE_MODES)[number];
+export const RECURRENCE_MODE_LABELS: Record<RecurrenceMode, string> = {
+  none: "Does not repeat",
+  daily: "Daily",
+  weekdays: "Every weekday (Mon–Fri)",
+  weekly: "Weekly on this day",
+  custom: "Custom…",
+};
+
+/**
+ * Reachability during leave (0208) — the three questions HR asks before
+ * approving one.
+ *
+ * The office phone is a THREE-way answer, not a checkbox: someone who has no
+ * office line is not the same as someone who has one and will not be answering
+ * it, and a boolean forces those two to share a value.
+ */
+export const OFFICE_PHONE_AVAILABILITY = ["yes", "no", "na"] as const;
+export type OfficePhoneAvailability = (typeof OFFICE_PHONE_AVAILABILITY)[number];
+export const OFFICE_PHONE_AVAILABILITY_LABELS: Record<OfficePhoneAvailability, string> = {
+  yes: "Yes",
+  no: "No",
+  na: "Not applicable",
+};
+
 export type PunchReason = (typeof PUNCH_REASONS)[number];
 
 export const INCENTIVE_TYPES = [

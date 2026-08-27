@@ -10,7 +10,6 @@ import {
   BarChart3,
   MonitorPlay,
   Smartphone,
-  CalendarHeart,
 } from "lucide-react";
 import { DashboardHeader } from "@/components/layout/header";
 import { PageShell } from "@/components/layout/page-shell";
@@ -19,7 +18,7 @@ import { AttendanceKpiStrip } from "@/components/attendance/attendance-kpi-strip
 import { MonthCalendar } from "@/components/attendance/month-calendar";
 import { RemoteCheckInTrigger } from "@/components/attendance/remote-checkin-trigger";
 import { TeamDatePicker } from "@/components/attendance/team-date-picker";
-import { UpcomingHolidaysPanel } from "@/components/attendance/upcoming-holidays-panel";
+import { HolidaysDrawer } from "@/components/attendance/holidays-drawer";
 import { LeaveRequestsCallout } from "@/components/attendance/leave/leave-requests-callout";
 import {
   AttTeamRoster,
@@ -32,10 +31,7 @@ import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { hasStartedDay } from "@/lib/queries/daily-checklist";
 import { punchPlanGateOn, goalsCascadeEnabled } from "@/lib/goals/flag";
 import { asWorkerType } from "@/lib/attendance/worker-type";
-import { weekKeyOf } from "@/lib/attendance/hours-rule";
 import { employeeEffectiveConfig } from "@/lib/queries/attendance-status";
-import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
-import { ScheduleSummary } from "@/components/attendance/schedule-summary";
 import {
   listMyAttendance,
   listTeamAttendanceForDate,
@@ -319,40 +315,6 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // graded. A part-timer sees 4.5h / 27h here; 54h is never shown to them.
   const myConfig = employeeEffectiveConfig(me, settings);
 
-  // Weekly reconciliation for the CURRENT calendar month. This is a read-only
-  // second view over the already-graded days — it never rewrites them (§5).
-  const monthRecon = reconcileMonth(
-    monthStatus.days.map((d) => ({
-      date: d.logDate,
-      weekKey: weekKeyOf(d.logDate),
-      code: d.code,
-      dayValue: d.dayValue,
-      workedMinutes: d.workedMinutes,
-      late: d.late,
-      leftEarly: d.leftEarly,
-    })),
-    {
-      month: monthKeyOf(today),
-      weeklyTargetMinutes: myConfig.weeklyTargetMinutes,
-      waiverThresholdMinutes: myConfig.waiverThresholdMinutes,
-      workingDaysPerWeek: myConfig.workingDaysPerWeek,
-    },
-  );
-  const thisWeekKey = weekKeyOf(today);
-  const thisWeek = monthRecon.weeks.find((w) => w.weekKey === thisWeekKey);
-
-  const scheduleBox = (
-    <ScheduleSummary
-      workerType={myConfig.workerType}
-      officialStart={myConfig.officialStart}
-      officialEnd={myConfig.officialEnd}
-      dailyTargetMinutes={myConfig.dailyTargetMinutes}
-      weeklyTargetMinutes={myConfig.weeklyTargetMinutes}
-      thisWeekMinutes={thisWeek?.actualMinutes ?? 0}
-      hourBalanceMinutes={monthRecon.monthlyHourBalanceMinutes}
-    />
-  );
-
   const calendar = (
     <MonthCalendar
       cells={monthCells}
@@ -363,7 +325,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       weekTargetMinutes={myConfig.weeklyTargetMinutes}
     />
   );
-  const holidays = <UpcomingHolidaysPanel holidays={upcomingHolidays} />;
+  const holidays = <HolidaysDrawer holidays={upcomingHolidays} />;
   const teamBox = rosterRows ? (
     <section
       className="wg-rise rounded-[22px] bg-surface-card p-5 max-md:p-4"
@@ -411,17 +373,6 @@ export default async function AttendancePage({ searchParams }: PageProps) {
             >
               Good to see you, {firstName}
             </h1>
-          </div>
-          <div className="flex shrink-0 items-center gap-2 flex-wrap">
-            {/* Leave is an EVERYONE door, not an admin one — it is where a
-                person applies for time off, so it sits outside the admin
-                cluster below rather than inside it. */}
-            <a
-              href="/attendance/leave"
-              className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"
-            >
-              <CalendarHeart size={15} strokeWidth={2.4} /> Leave
-            </a>
           </div>
           {(me.isAdmin || isSA) && (
             <div className="flex shrink-0 items-center gap-2 flex-wrap">
@@ -519,23 +470,26 @@ export default async function AttendancePage({ searchParams }: PageProps) {
         {/* What this employee is actually measured against. Hidden for
             project/remote staff, who are graded on work sessions rather than a
             daily/weekly hour schedule. */}
-        {myConfig.dayGraded ? <div className="mb-5">{scheduleBox}</div> : null}
 
         {/* ── Columns ── Super-admins get a Team-first layout (Team · Punch · Calendar);
              admins + employees get a compact, no-Team layout that fits one desktop screen. */}
         {isSA ? (
-          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+          // Team keeps its own column; the calendar takes the two the punch card
+          // does not need, so a month of tiles is readable rather than cramped.
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-4">
             <div className="flex flex-col gap-5">{teamBox}</div>
             <div className="flex flex-col gap-5">{wfhBox}{punchCard}</div>
-            <div className="flex flex-col gap-5">{calendar}{holidays}</div>
+            <div className="flex flex-col gap-5 lg:col-span-2">{calendar}</div>
           </div>
         ) : (
-          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
+          // Punch clock and calendar, side by side, with the calendar taking the
+          // larger share — it is the thing being read, the clock is a button.
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
             <div className="flex flex-col gap-5">{wfhBox}{punchCard}</div>
             <div className="flex flex-col gap-5">{calendar}</div>
-            <div className="flex flex-col gap-5">{holidays}</div>
           </div>
         )}
+        {holidays}
       </PageShell>
     </>
   );

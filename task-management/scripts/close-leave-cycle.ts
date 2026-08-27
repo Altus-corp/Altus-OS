@@ -33,7 +33,7 @@
 import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db } from "../lib/db";
 import { employees, leaveRequests, salaryProfiles } from "../db/schema";
-import { balanceWindow, overlapDays, leaveCycleFor } from "../lib/attendance/leave-cycle";
+import { balanceWindow, leaveDaysInWindow, leaveCycleFor } from "../lib/attendance/leave-cycle";
 import { computeEncashment, encashmentReason } from "../lib/attendance/leave-encashment";
 import { isPaidLeaveEligible } from "../lib/attendance/leave-eligibility";
 import { asWorkerType } from "../lib/attendance/worker-type";
@@ -89,7 +89,12 @@ async function main() {
     let used = 0;
     if (win) {
       const rows = await db
-        .select({ startDate: leaveRequests.startDate, endDate: leaveRequests.endDate })
+        .select({
+          startDate: leaveRequests.startDate,
+          endDate: leaveRequests.endDate,
+          startHalfDay: leaveRequests.startHalfDay,
+          endHalfDay: leaveRequests.endHalfDay,
+        })
         .from(leaveRequests)
         .where(
           and(
@@ -100,8 +105,22 @@ async function main() {
             gte(leaveRequests.endDate, win.from),
           ),
         );
+      // HALF-AWARE (0208). Counting a half-day boundary as a whole day would
+      // overstate what was taken, understate what is unused, and UNDERPAY the
+      // encashment — the one direction an error here must never go.
       used = rows.reduce(
-        (n, r) => n + overlapDays(String(r.startDate), String(r.endDate), win.from, win.to),
+        (n, r) =>
+          n +
+          leaveDaysInWindow(
+            {
+              startDate: String(r.startDate),
+              endDate: String(r.endDate),
+              startHalfDay: r.startHalfDay,
+              endHalfDay: r.endHalfDay,
+            },
+            win.from,
+            win.to,
+          ),
         0,
       );
     }

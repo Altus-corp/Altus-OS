@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Wallet, CheckCircle2, Clock, CalendarDays, TrendingDown, TrendingUp, Receipt, PiggyBank, ChevronRight } from "lucide-react";
+import { MonthCalendar, type MonthCell } from "@/components/attendance/month-calendar";
 
 /**
  * Shape assembled server-side by `lib/salary/my-salary.ts`. The money always
@@ -16,6 +17,10 @@ export interface MySalaryMonth {
   companyName: string | null;
   /** "live" = computed just now for the open month. */
   source: "live" | "run" | "legacy";
+  /** The graded calendar for this month — same cells the Attendance page draws. */
+  cells: MonthCell[];
+  /** This employee's OWN weekly target; the calendar must not fall back to 54h. */
+  weekTargetMinutes: number | null;
   monthlyCtc: number;
   /** Earnings before overtime. `baseAmount + overtimeAmount === gross`. */
   baseAmount: number;
@@ -111,20 +116,20 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
         </div>
       )}
 
-      {/* Hero — net pay */}
-      <div
-        className="wg-rise rounded-3xl border border-hairline bg-surface-card p-6 max-md:p-5"
-      >
+      {/* Hero — net pay. Kept deliberately COMPACT: it is one number, and at
+          its old size it pushed the breakdown and the attendance grid — the two
+          things people actually came to read — below the fold. */}
+      <div className="wg-rise rounded-2xl border border-hairline bg-surface-card px-5 py-4 max-md:px-4 max-md:py-3.5">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-[0.12em] text-ink-muted">
               <Wallet size={14} strokeWidth={2.6} /> Net pay · {m.label}
             </div>
-            <div className="mt-2 tabular-nums leading-none text-ink-strong" style={{ fontFamily: "var(--font-display), system-ui, sans-serif", fontWeight: 900, fontSize: "clamp(40px, 6vw, 60px)" }}>
+            <div className="mt-1.5 tabular-nums leading-none text-ink-strong" style={{ fontFamily: "var(--font-display), system-ui, sans-serif", fontWeight: 900, fontSize: "clamp(26px, 3.4vw, 38px)" }}>
               {inr(m.finalPayment)}
             </div>
             {m.designation && (
-              <p className="mt-2 text-[13.5px] font-semibold text-ink-muted">
+              <p className="mt-1 text-[12.5px] font-semibold text-ink-muted">
                 {m.designation}
                 {m.companyName ? ` · ${m.companyName}` : ""}
               </p>
@@ -164,6 +169,7 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
                     : `Overtime · ${hrs(m.overtimeHours)}`
                 }
                 value={`+ ${inr(m.overtimeAmount)}`}
+                gain
                 Icon={TrendingUp}
               />
             )}
@@ -189,18 +195,30 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
           <h2 className="mb-4 flex items-center gap-2 text-[13px] font-black uppercase tracking-[0.07em] text-ink-muted">
             <CalendarDays size={15} className="text-ink-subtle" /> Attendance
           </h2>
-          {/* Hours for the shifts whose pay IS their hours; days for everyone
-              else. Showing a part-timer "working days" hides the only number
-              that actually decides what they are paid. */}
-          {m.hourly && m.workedHours != null ? (
+          {/* HOURS for the shift and hybrid types, DAYS for full-timers.
+              A half-day shift is measured in hours whatever its pay basis is:
+              showing one "working days" hides the only number that decides
+              anything for them.
+
+              The condition is `m.hourly` ALONE. It used to also require
+              `workedHours != null`, which quietly sent every half-day-shift
+              employee on a monthly CTC into the days grid — and their pay is
+              computed in hours, so that grid read 0 / 0 / 0 / 0 for precisely
+              the people with the fullest months. */}
+          {m.hourly ? (
             <>
               <div className="grid grid-cols-2 gap-3">
-                <Stat label="Worked" value={m.workedHours} suffix="h" />
-                <Stat label="Target" value={m.targetHours ?? 0} suffix="h" />
+                <Stat label="Worked" value={m.workedHours ?? 0} suffix="h" />
+                {/* Only when it is actually known — a confident "0h target" is
+                    worse than no target at all. */}
+                {m.targetHours != null && <Stat label="Target" value={m.targetHours} suffix="h" />}
                 <Stat label="Overtime" value={m.overtimeHours} suffix="h" />
+                <Stat label="Half days" value={m.halfDay} />
               </div>
               <p className="mt-4 text-[12px] text-ink-subtle">
-                Hours beyond your target are paid at your hourly rate.
+                {m.targetHours != null
+                  ? "Hours beyond your target are paid at your hourly rate."
+                  : "Hours are counted from your check-in and check-out each day."}
               </p>
             </>
           ) : (
@@ -223,6 +241,40 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
         <div className="rounded-2xl border border-hairline bg-surface-card p-4 text-[13.5px] text-ink-soft">
           <span className="font-bold text-ink-strong">Note: </span>
           {m.remarks}
+        </div>
+      )}
+
+      {/* ── THE SELECTED MONTH'S ATTENDANCE ────────────────────────────────
+          Picking a month in History selects it here, so this section always
+          describes the month named at the top of the page rather than opening a
+          second screen. The KPI row answers the three questions people bring to
+          a payslip — how much of the month did I work, how much did I lose to
+          half days, how much to absence — and the calendar below is the same
+          component the Attendance page renders, so the two can never disagree
+          about what a given day looked like. */}
+      {m.cells.length > 0 && (
+        <div className="flex flex-col gap-4">
+          <div className="grid grid-cols-3 gap-3 max-md:grid-cols-1">
+            <KpiCard
+              label="Days worked"
+              value={`${fmtDays(m.present)} / ${fmtDays(m.finalWorkingDays)}`}
+              hint="of your working days"
+              tone="green"
+            />
+            <KpiCard label="Half days" value={fmtDays(m.halfDay)} hint="counted as half a day each" />
+            <KpiCard
+              label="Absent"
+              value={fmtDays(m.absent)}
+              hint="no punch, no approved leave"
+              tone={m.absent > 0 ? "red" : undefined}
+            />
+          </div>
+          <MonthCalendar
+            cells={m.cells}
+            monthLabel={m.label}
+            compact
+            weekTargetMinutes={m.weekTargetMinutes ?? undefined}
+          />
         </div>
       )}
 
@@ -264,23 +316,65 @@ function Line({
   value,
   muted,
   deduct,
+  gain,
   Icon,
 }: {
   label: string;
   value: string;
   muted?: boolean;
+  /** A subtraction — renders red. */
   deduct?: boolean;
+  /** Money ADDED. Green, so overtime is legible as earnings at a glance rather
+   *  than as one more neutral row between the base and the gross. */
+  gain?: boolean;
   Icon?: React.ComponentType<{ size?: number; className?: string }>;
 }) {
+  const tone = deduct ? "text-altus-red" : gain ? "text-[#16a34a]" : "text-ink-strong";
   return (
     <div className="flex items-center justify-between px-3 py-2">
       <span className={`inline-flex items-center gap-1.5 text-[13.5px] ${muted ? "text-ink-muted" : "text-ink-soft"} font-semibold`}>
-        {Icon && <Icon size={13} className={deduct ? "text-altus-red" : "text-ink-subtle"} />}
+        {Icon && <Icon size={13} className={deduct ? "text-altus-red" : gain ? "text-[#16a34a]" : "text-ink-subtle"} />}
         {label}
       </span>
-      <span className={`text-[14px] font-bold tabular-nums ${deduct ? "text-altus-red" : "text-ink-strong"}`}>{value}</span>
+      <span className={`text-[14px] font-bold tabular-nums ${tone}`}>{value}</span>
     </div>
   );
+}
+
+/**
+ * One headline attendance number.
+ *
+ * Separate from `Stat` deliberately: `Stat` is a small figure inside the
+ * summary card, this is a full-width KPI with a tone and a sentence under it.
+ * Merging them would mean one component with two layouts and a flag.
+ */
+function KpiCard({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  tone?: "green" | "red";
+}) {
+  const fg =
+    tone === "green" ? "#16a34a" : tone === "red" ? "var(--color-altus-red)" : "var(--color-ink-strong)";
+  return (
+    <div className="rounded-2xl border border-hairline bg-surface-card px-4 py-3.5">
+      <div className="text-[11px] font-black uppercase tracking-[0.08em] text-ink-muted">{label}</div>
+      <div className="mt-1 text-[26px] font-black leading-none tabular-nums" style={{ color: fg }}>
+        {value}
+      </div>
+      <div className="mt-1.5 text-[12px] text-ink-subtle">{hint}</div>
+    </div>
+  );
+}
+
+/** Day counts are halves as often as not — "18.5" must not render as "18.5000". */
+function fmtDays(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
 }
 
 function Stat({

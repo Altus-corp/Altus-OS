@@ -8,7 +8,7 @@ import { ClientLocationList } from "@/components/admin/client-location-list";
 export const dynamic = "force-dynamic";
 
 /**
- * Admin · Client Locations — the places a "Client Side" attendance day may
+ * Admin · Client Locations — the places a "Client Site" attendance day may
  * point at.
  *
  * TWO GATES, not one. `requireAdmin()` decides who may SEE the list: every admin

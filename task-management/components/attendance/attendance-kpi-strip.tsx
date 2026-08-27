@@ -86,12 +86,33 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
 
   const kpis: Kpi[] = [
     {
+      icon: <IndianRupee size={16} strokeWidth={2.4} />,
+      label: "Salary lost",
+      value: s.salaryReduced > 0 ? inr(s.salaryReduced) : "₹0",
+      tone: RED,
+      solid: true,
+    },
+    {
       icon: <Clock size={16} strokeWidth={2.4} />,
       label: "Hrs worked",
       value: h(s.workedHours),
-      sub: `/ ${h(s.requiredHours)}`,
-      hint: met ? "Target met 🎉" : `${h(s.hoursToGo)} to go`,
-      tone: met ? GREEN : AMBER,
+      // ── ONE DENOMINATOR ────────────────────────────────────────────────
+      // Measured against the hours due on the days that have ELAPSED, which is
+      // the same benchmark Hours Balance uses. These two tiles sit side by side
+      // and previously used different ones — this said "151.9h / 120h" (the
+      // whole month) while its neighbour said "+46.9h" (against 105h due so
+      // far). Both were correct and no reader could reconcile them, because
+      // 151.9 − 120 is not 46.9. The full-month target has not been dropped; it
+      // moved to the hint, where it reads as context instead of as arithmetic
+      // that refuses to work out.
+      sub: `/ ${h(s.requiredElapsedHours)} due so far`,
+      hint: met
+        ? `Month target met 🎉 · ${h(s.requiredHours)} total`
+        : `${h(s.hoursToGo)} to go of ${h(s.requiredHours)} this month`,
+      // Toned by whether they are ahead RIGHT NOW, matching the denominator
+      // above. Amber on day three for not yet having worked the whole month
+      // would be a warning about the calendar.
+      tone: ahead ? GREEN : AMBER,
     },
     {
       icon: <Scale size={16} strokeWidth={2.4} />,
@@ -99,7 +120,10 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
       value: signedH(s.hoursBalance),
       // Naming the benchmark matters: "-8.5h" is meaningless without knowing
       // what it is measured against.
-      hint: ahead ? "Surplus / overtime" : `behind ${h(s.requiredElapsedHours)} due so far`,
+      // Same benchmark as the tile above, now stated in both places.
+      hint: ahead
+        ? `Surplus over the ${h(s.requiredElapsedHours)} due so far`
+        : `behind ${h(s.requiredElapsedHours)} due so far`,
       warn: !ahead,
       tone: ahead ? GREEN : RED,
     },
@@ -112,13 +136,6 @@ export function AttendanceKpiStrip({ data }: { data: SelfAttendanceSummary }) {
       // reader to check it against the calendar and conclude it is wrong.
       hint: "Excludes holidays & weekly offs",
       tone: GREEN,
-    },
-    {
-      icon: <IndianRupee size={16} strokeWidth={2.4} />,
-      label: "Salary lost",
-      value: s.salaryReduced > 0 ? inr(s.salaryReduced) : "₹0",
-      tone: RED,
-      solid: true,
     },
     {
       icon: <CalendarX size={16} strokeWidth={2.4} />,

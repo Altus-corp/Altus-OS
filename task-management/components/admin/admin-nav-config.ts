@@ -60,6 +60,7 @@ export const ADMIN_GROUPS: readonly AdminNavGroup[] = [
     Icon: MapPin,
     items: [
       { href: "/admin/client-locations" as Route, label: "Client Locations", Icon: MapPin },
+      { href: "/admin/leave-categories" as Route, label: "Leave Categories", Icon: Tag },
     ],
   },
   {
