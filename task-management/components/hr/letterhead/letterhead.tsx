@@ -182,6 +182,18 @@ const LETTERHEAD_CSS = `
   .alh-art-top{position:fixed;top:0;}
   .alh-art-bottom{position:fixed;bottom:0;}
   .alh-footer-contact{position:fixed;bottom:78px;}
+  /* KEEP THE PRINTED BREAK WHERE THE EDITOR DREW IT.
+     The editor paginates by whole blocks — a paragraph that will not fit moves
+     down intact — because it cannot split a block without altering the
+     document. Left to itself the browser WOULD split one mid-sentence here, and
+     the preview and the PDF would disagree by a few lines more on every page.
+     Telling print to avoid breaking inside a block makes the two identical.
+     A block taller than a page still splits: browsers ignore the hint when
+     honouring it would leave a page blank, which is the correct fallback. */
+  .alh-body p,.alh-body li,.alh-body tr,
+  .alh-body h1,.alh-body h2,.alh-body h3,.alh-body blockquote{
+    break-inside:avoid;page-break-inside:avoid;
+  }
   .alh-frame{width:100%;}
   .alh-art,.alh-logo-cover,.alh-logo,.alh-footer-contact{
     -webkit-print-color-adjust:exact;print-color-adjust:exact;

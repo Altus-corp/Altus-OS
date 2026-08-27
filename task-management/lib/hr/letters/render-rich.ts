@@ -302,9 +302,28 @@ html,body{margin:0;padding:0;background:#ffffff;}
 .alh-body a{color:#A80400;text-decoration:underline;}
 .alh-body img{max-width:100%;height:auto;}
 .alh-body table{border-collapse:collapse;width:100%;margin:0 0 14px;font-variant-numeric:tabular-nums;}
+/* Column widths dragged in the editor arrive as a <colgroup> of explicit
+   widths, and a browser only honours those exactly under a fixed layout —
+   otherwise it treats them as hints and re-balances to the content. Scoped
+   with :has(col) so tables WITHOUT dragged widths (older letters, the terms
+   table) keep the auto layout they were written against instead of silently
+   redistributing into equal columns. */
+.alh-body table:has(col){table-layout:fixed;}
 .alh-body th,.alh-body td{border:1px solid #cbd5e1;padding:6px 10px;text-align:left;vertical-align:top;}
 .alh-body th{background:#f2f3f6;font-weight:700;color:#334155;}
 .alh-body sub,.alh-body sup{font-size:.72em;line-height:0;}
+/* KEEP THE PRINTED BREAK WHERE THE EDITOR DREW IT.
+   The editor paginates by whole blocks — a paragraph that will not fit moves
+   down intact — because it cannot split a block without altering the
+   document. Left to itself the browser WOULD split one mid-sentence here, and
+   the preview and the PDF would disagree by a few lines more on every page.
+   Telling print to avoid breaking inside a block makes the two identical.
+   A block taller than a page still splits: browsers ignore the hint when
+   honouring it would leave a page blank, which is the correct fallback. */
+.alh-body p,.alh-body li,.alh-body tr,
+.alh-body h1,.alh-body h2,.alh-body h3,.alh-body blockquote{
+  break-inside:avoid;page-break-inside:avoid;
+}
 .alh-body hr{border:none;border-top:1px solid #E2E8F0;margin:18px 0;}
 /* Empty-field markers survive an eject; render them subtly instead of raw. */
 .alh-body .letter-field-empty{color:#A80400;background:#FCE9E8;border-radius:3px;padding:0 3px;}

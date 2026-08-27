@@ -49,6 +49,7 @@ import {
 } from "@/lib/hr/letters/templates/ctc-breakup";
 import { formatINR, num } from "@/lib/hr/ctc/model";
 import { fireToast } from "@/lib/toast";
+import { HoverTip } from "@/components/ui/hover-tip";
 
 const RED = "#E10600";
 const RED_DEEP = "#A80400";
@@ -159,6 +160,26 @@ export function LetterEditor({
     template.key === "ctc-breakup" ||
     template.key === "appraisal-revised-ctc" ||
     template.key === "promotion-revised-ctc";
+
+  /**
+   * LETTERS THAT DO NOT OFFER THE EMPLOYEE PICKER.
+   *
+   * Every letter in the Post-Interview stage. All four are addressed to someone
+   * who is still a CANDIDATE — offered the role, declined, asked for an
+   * assignment, or called back for another round — and none of them goes to
+   * anyone on the employee roster, so the Employee dropdown had nothing useful
+   * in it. The recipient's name is a field in the letter itself.
+   *
+   * Keyed on the template rather than on the lifecycle stage so that moving a
+   * letter between stages cannot silently take this control away with it, and
+   * so the list reads as what it is: four named letters, not a rule about
+   * stages that some future letter would inherit by accident.
+   */
+  const hidesEmployeePicker =
+    template.key === "selection" ||
+    template.key === "rejection" ||
+    template.key === "assignment" ||
+    template.key === "next-round";
 
   // ── "Edit freely" (rich / Google-Docs) mode ──────────────────────
   const [richMode, setRichMode] = useState(false);
@@ -557,7 +578,7 @@ export function LetterEditor({
             designation (and CTC ₹ figures for CTC letters) and attaches the
             letter to that employee. Replaces the old Candidate + Attach-Employee
             dropdowns. */}
-        {isAdmin && roster.length > 0 && (
+        {isAdmin && roster.length > 0 && !hidesEmployeePicker && (
           <label className="alw-pick">
             <UserRound size={15} strokeWidth={2.2} aria-hidden />
             <span className="alw-pick-label">Employee</span>
@@ -605,49 +626,95 @@ export function LetterEditor({
           </label>
         )}
 
+        {/* ACTION BUTTONS — ICON-ONLY, NAMED ON HOVER.
+            Eight labelled buttons on one row pushed the letter's own controls
+            off to the side. The names are not gone, they are one hover (or one
+            keyboard focus) away, via the same HoverTip the rest of the app uses.
+            `aria-label` carries what the visible text used to, so the buttons
+            still read correctly to a screen reader.
+
+            "Issue letter" KEEPS its label. It emails the letter out and cannot
+            be taken back — that is not an action to leave as a bare glyph. */}
         <div className="alw-actions">
           {!usingRich && (
-            <button
-              type="button"
-              className={`alw-btn alw-btn-ghost${clean ? " alw-btn-on" : ""}`}
-              onClick={() => setClean((c) => !c)}
-              aria-pressed={clean}
-              title={clean ? "Show the editable boxes" : "Hide boxes — preview the finished letter"}
+            <HoverTip
+              className="alw-tip"
+              text={clean ? "Show boxes — bring the editable fields back" : "Hide boxes — preview the finished letter"}
             >
-              {clean ? <Eye size={15} strokeWidth={2.2} /> : <EyeOff size={15} strokeWidth={2.2} />}
-              {clean ? "Show boxes" : "Hide boxes"}
-            </button>
+              <button
+                type="button"
+                className={`alw-btn alw-btn--icon alw-btn-ghost${clean ? " alw-btn-on" : ""}`}
+                onClick={() => setClean((c) => !c)}
+                aria-pressed={clean}
+                aria-label={clean ? "Show boxes" : "Hide boxes"}
+              >
+                {clean ? <Eye size={15} strokeWidth={2.2} /> : <EyeOff size={15} strokeWidth={2.2} />}
+              </button>
+            </HoverTip>
           )}
           {richMode ? (
             <>
-              <button
-                type="button"
-                className="alw-btn alw-btn-edit"
-                onClick={saveRichEdits}
-                disabled={!richDirty}
-                title={richDirty ? "Save your free-edit changes to this letter" : "No unsaved changes"}
+              <HoverTip
+                className="alw-tip"
+                text={richDirty ? "Save your free-edit changes to this letter" : "Saved — no unsaved changes"}
               >
-                <Save size={15} strokeWidth={2.2} /> {richDirty ? "Save" : "Saved"}
-              </button>
-              <button type="button" className="alw-btn alw-btn-ghost" onClick={backToFields}>
-                <ArrowLeft size={15} strokeWidth={2.2} /> Back to fields
-              </button>
+                <button
+                  type="button"
+                  className="alw-btn alw-btn--icon alw-btn-edit"
+                  onClick={saveRichEdits}
+                  disabled={!richDirty}
+                  aria-label={richDirty ? "Save" : "Saved"}
+                >
+                  <Save size={15} strokeWidth={2.2} />
+                </button>
+              </HoverTip>
+              <HoverTip className="alw-tip" text="Back to fields">
+                <button
+                  type="button"
+                  className="alw-btn alw-btn--icon alw-btn-ghost"
+                  onClick={backToFields}
+                  aria-label="Back to fields"
+                >
+                  <ArrowLeft size={15} strokeWidth={2.2} />
+                </button>
+              </HoverTip>
             </>
           ) : (
             <>
-              <button type="button" className="alw-btn alw-btn-edit" onClick={enterRichMode}>
-                <SquarePen size={15} strokeWidth={2.2} /> {savedRichHtml ? "Resume free edit" : "Edit freely"}
-              </button>
-              {savedRichHtml && (
-                <button type="button" className="alw-btn alw-btn-ghost" onClick={discardFreeEdit} title="Revert to the field version of this letter">
-                  <Undo2 size={15} strokeWidth={2.2} /> Discard free edit
+              <HoverTip className="alw-tip" text={savedRichHtml ? "Resume free edit" : "Edit freely"}>
+                <button
+                  type="button"
+                  className="alw-btn alw-btn--icon alw-btn-edit"
+                  onClick={enterRichMode}
+                  aria-label={savedRichHtml ? "Resume free edit" : "Edit freely"}
+                >
+                  <SquarePen size={15} strokeWidth={2.2} />
                 </button>
+              </HoverTip>
+              {savedRichHtml && (
+                <HoverTip className="alw-tip" text="Discard free edit — revert to the field version of this letter">
+                  <button
+                    type="button"
+                    className="alw-btn alw-btn--icon alw-btn-ghost"
+                    onClick={discardFreeEdit}
+                    aria-label="Discard free edit"
+                  >
+                    <Undo2 size={15} strokeWidth={2.2} />
+                  </button>
+                </HoverTip>
               )}
             </>
           )}
-          <button type="button" className="alw-btn alw-btn-ghost" onClick={() => window.print()}>
-            <Printer size={15} strokeWidth={2.2} /> Print
-          </button>
+          <HoverTip className="alw-tip" text="Print">
+            <button
+              type="button"
+              className="alw-btn alw-btn--icon alw-btn-ghost"
+              onClick={() => window.print()}
+              aria-label="Print"
+            >
+              <Printer size={15} strokeWidth={2.2} />
+            </button>
+          </HoverTip>
           {isAdmin && (
             <button
               type="button"
@@ -703,20 +770,7 @@ export function LetterEditor({
         // sibling there rendered the notice and the letter side-by-side, leaving
         // a big empty half.
         <>
-          <div
-            className="no-print"
-            style={{
-              margin: "0 auto 12px",
-              maxWidth: 794,
-              fontSize: 12.5,
-              fontWeight: 600,
-              color: "var(--color-altus-red-deep)",
-              background: "color-mix(in srgb, var(--color-altus-red) 6%, white)",
-              border: "1px solid color-mix(in srgb, var(--color-altus-red) 25%, transparent)",
-              borderRadius: 10,
-              padding: "8px 12px",
-            }}
-          >
+          <div className="alw-freeedit-note no-print">
             ✎ Showing your saved free-edit for this letter. The field version (main content) is untouched — use
             &ldquo;Resume free edit&rdquo; to keep editing, or &ldquo;Discard free edit&rdquo; to revert.
           </div>
@@ -1427,12 +1481,18 @@ const EDITOR_CSS = `
 .alw-wrap{width:100%;}
 /* Toolbar */
 .alw-toolbar{
-  position:sticky;top:60px;z-index:20;
+  /* Was sticky at a hardcoded 60px AND below the page header's z-index, so it
+     slid underneath that header instead of stacking with it. It is the action
+     bar for the whole letter, not a scrolling aid — it scrolls with the page. */
   display:flex;flex-wrap:nowrap;overflow-x:auto;align-items:center;justify-content:safe center;gap:5px 7px;
-  padding:9px 12px;margin-bottom:20px;
+  padding:9px 12px;margin-bottom:6px;
   background:color-mix(in srgb, var(--color-surface-soft, #f8fafc) 92%, transparent);
   backdrop-filter:blur(8px);
-  border:1px solid var(--color-hairline, #e2e8f0);
+  /* A darker frame than the app's hairline token. At #e2e8f0 the bar had no
+     edge against the page behind it — it read as floating text rather than a
+     contained action bar. Kept as a translucent black rather than a flat grey
+     so it stays honest over the blurred, semi-transparent background. */
+  border:1px solid rgba(15,23,42,.38);
   border-radius:16px;
 }
 .alw-pick{display:flex;flex-direction:column;gap:3px;position:relative;padding-left:17px;flex-shrink:1;min-width:0;}
@@ -1463,6 +1523,13 @@ const EDITOR_CSS = `
   border:1px solid transparent;transition:transform .12s ease, box-shadow .12s ease, border-color .12s ease;
 }
 .alw-btn svg{width:13px;height:13px;flex-shrink:0;}
+/* Icon-only variant: a square target rather than a text pill. 32px keeps it a
+   comfortable click without towering over the selects it sits beside. */
+.alw-btn--icon{width:32px;height:32px;padding:0;gap:0;justify-content:center;}
+.alw-btn--icon svg{width:15px;height:15px;}
+/* HoverTip renders an inline <span> around its trigger; without this the button
+   inside it loses the flex row's alignment. */
+.alw-tip{display:inline-flex;}
 .alw-btn:disabled{opacity:.55;cursor:default;}
 .alw-btn-ghost{background:#fff;color:var(--color-ink-strong, #0f172a);border-color:var(--color-hairline-strong, #cbd5e1);}
 .alw-btn-ghost:not(:disabled):hover{border-color:var(--color-ink-muted, #94a3b8);transform:translateY(-1px);}
@@ -1474,6 +1541,30 @@ const EDITOR_CSS = `
   box-shadow:0 6px 16px -12px rgba(168,4,0,.7);
 }
 .alw-btn-edit:not(:disabled):hover{border-color:${RED};transform:translateY(-1px);}
+/* FREE-EDIT NOTICE — SAYS ITS PIECE, THEN GETS OUT OF THE WAY.
+   It tells you WHICH version of the letter is on screen, which is worth reading
+   the moment you land here and is clutter once read. So it plays one animation:
+   fade in, hold ~6s, then collapse to nothing — height, padding and border all
+   to zero, so the letter slides up into the space instead of a gap being left.
+
+   No timer, no state, no effect. The notice only exists while you are OUT of
+   the editor, so stepping into "Resume free edit" unmounts it and coming back
+   remounts it — which restarts the animation on its own. */
+.alw-freeedit-note{
+  margin:0 auto 12px;max-width:794px;overflow:hidden;
+  font-size:12.5px;font-weight:600;line-height:1.5;
+  color:${RED_DEEP};
+  background:color-mix(in srgb, ${RED} 6%, white);
+  border:1px solid color-mix(in srgb, ${RED} 25%, transparent);
+  border-radius:10px;padding:8px 12px;
+  animation:alw-note-life 6.6s ease forwards;
+}
+@keyframes alw-note-life{
+  0%{opacity:0;}
+  5%{opacity:1;}
+  91%{opacity:1;max-height:140px;margin-bottom:12px;padding-top:8px;padding-bottom:8px;border-width:1px;}
+  100%{opacity:0;max-height:0;margin-bottom:0;padding-top:0;padding-bottom:0;border-width:0;visibility:hidden;}
+}
 .alw-spin{animation:alw-spin 1s linear infinite;}
 @keyframes alw-spin{to{transform:rotate(360deg);}}
 

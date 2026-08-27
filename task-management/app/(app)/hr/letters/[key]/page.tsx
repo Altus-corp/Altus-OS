@@ -37,7 +37,13 @@ export default async function LetterPage({
 
   return (
     <div className="min-h-dvh bg-[#faf9fb]">
-      <header className="sticky sticky-below-topbar z-30 grid grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-hairline bg-white/90 px-6 py-3 backdrop-blur max-md:px-4 print:hidden">
+      {/* NOT sticky. This row and the editor toolbar were both pinned, at two
+          different hardcoded offsets, and fought: the toolbar parked at 8px —
+          above this header — so it covered the title while this header's own
+          slot stayed reserved below it. One sticky layer on this page now, and
+          it is the editor toolbar; Back / HR Home / All Letters scroll away
+          like the document title in any editor. */}
+      <header className="z-30 grid grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-hairline bg-white/90 px-6 py-3 backdrop-blur max-md:px-4 print:hidden">
         <div className="justify-self-start flex items-center gap-2">
           <LetterBackButton />
           <Link
@@ -66,7 +72,7 @@ export default async function LetterPage({
         <span aria-hidden className="justify-self-end" />
       </header>
 
-      <PageShell width="wide" py={false} className="pt-8 pb-24">
+      <PageShell width="wide" py={false} className="pt-3 pb-24">
         {template ? (
           <LetterEditorLoader
             templateKey={key}
