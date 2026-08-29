@@ -99,7 +99,7 @@ export function DevicesClient({ devices, maxPerEmployee }: { devices: DeviceRow[
         <div className="grid place-items-center rounded-2xl border border-hairline-strong bg-white px-6 py-16 text-center">
           <Smartphone size={26} className="text-ink-soft" />
           <p className="mt-3 text-[14px] font-bold text-ink-strong">No devices here</p>
-          <p className="mt-1 text-[13px] text-ink-muted">Employees register a phone from the app’s “Register this device” button.</p>
+          <p className="mt-1 text-[13px] text-ink-muted">Employees register a device the first time they punch in — from a desktop or Android browser, or the mobile app.</p>
         </div>
       ) : (
         <ul className="space-y-2.5">
@@ -111,14 +111,11 @@ export function DevicesClient({ devices, maxPerEmployee }: { devices: DeviceRow[
               <div className="min-w-0 flex-1">
                 <div className="truncate text-[14px] font-bold text-ink-strong">{d.employeeName}</div>
                 <div className="truncate text-[12.5px] text-ink-muted">
-                  {/* KIND LEADS. Whether this is the laptop or the phone is the
-                      first thing an approver needs — the cap is one of each, so
-                      it decides what approving this row would displace. */}
-                  <span className="font-bold text-ink-strong">
-                    {d.kind === "laptop" ? "Laptop" : "Phone"}
-                  </span>
-                  {" · "}
-                  {d.label ?? "Unnamed device"}
+                  {/* TYPE LEADS. Which slot this fills — Web (Desktop) vs Web
+                      (Android) for a browser, or Laptop/Phone for the native app
+                      — is the first thing an approver needs, because the cap is
+                      one per slot: it decides what approving this row displaces. */}
+                  <span className="font-bold text-ink-strong">{deviceTypeName(d)}</span>
                   {d.platform ? ` · ${d.platform}` : ""} · last used {fmt(d.lastUsedAt)}
                 </div>
               </div>
@@ -150,7 +147,21 @@ export function DevicesClient({ devices, maxPerEmployee }: { devices: DeviceRow[
           ))}
         </ul>
       )}
-      <p className="pt-1 text-[12px] text-ink-subtle">Cap: {maxPerEmployee} approved devices per employee. Revoke an old one before approving a replacement.</p>
+      <p className="pt-1 text-[12px] text-ink-subtle">Cap: {maxPerEmployee} approved devices per employee — one Web (Desktop) and one Web (Android). Revoke an old one before approving a replacement.</p>
     </div>
   );
+}
+
+/**
+ * The device's slot name. A browser reports its own descriptive label
+ * ("Web (Desktop)" / "Web (Android)" / "Web (Mobile)"), set at registration from
+ * the user-agent; older web rows and native-app rows fall back to the kind.
+ */
+function deviceTypeName(d: { kind: string; label: string | null; platform: string | null }): string {
+  if (d.platform === "web") {
+    const clean = d.label?.replace(/\s*\(auto-registered\)\s*$/i, "").trim();
+    if (clean && /^web\s*\(/i.test(clean)) return clean;
+    return d.kind === "phone" ? "Web (Mobile)" : "Web (Desktop)";
+  }
+  return d.kind === "laptop" ? "Laptop" : "Phone";
 }

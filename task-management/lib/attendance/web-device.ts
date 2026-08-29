@@ -1,7 +1,7 @@
 import "server-only";
 
 import { randomUUID } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { mobileDevices } from "@/db/schema";
@@ -59,6 +59,18 @@ export async function resolveWebDevice(employeeId: string): Promise<WebDeviceRes
   const jar = await cookies();
   const existingId = jar.get(COOKIE)?.value?.trim();
 
+  // Which WEB slot this browser fills. A person may hold ONE approved desktop-web
+  // device AND ONE approved mobile-web device — the schema's one-approved-per-kind
+  // rule, mapped desktop→laptop and mobile/Android→phone — so a laptop browser and
+  // an Android browser no longer fight over a single slot. The user-agent is the
+  // only signal a browser offers; it is descriptive, never a credential.
+  const ua = (await headers()).get("user-agent") ?? "";
+  const isAndroid = /android/i.test(ua);
+  const isMobileWeb =
+    isAndroid || /iphone|ipad|ipod|mobile|webos|blackberry|windows phone/i.test(ua);
+  const kind: "laptop" | "phone" = isMobileWeb ? "phone" : "laptop";
+  const kindLabel = isAndroid ? "Web (Android)" : isMobileWeb ? "Web (Mobile)" : "Web (Desktop)";
+
   if (existingId) {
     const row = await db.query.mobileDevices.findFirst({
       where: eq(mobileDevices.deviceId, existingId),
@@ -69,21 +81,21 @@ export async function resolveWebDevice(employeeId: string): Promise<WebDeviceRes
         return {
           ok: false,
           reason: "other_employee",
-          error: "This laptop is registered to another employee — punch from your own device.",
+          error: "This browser is registered to another employee — punch from your own device.",
         };
       }
       if (row.status === "revoked") {
         return {
           ok: false,
           reason: "revoked",
-          error: "This laptop was removed. Ask an attendance administrator to register it again.",
+          error: "This device was removed. Ask an attendance administrator to register it again.",
         };
       }
       if (row.status !== "approved") {
         return {
           ok: false,
           reason: "pending",
-          error: "This laptop is waiting for approval before you can punch from it.",
+          error: "This device is waiting for approval before you can punch from it.",
         };
       }
       await db
@@ -99,22 +111,23 @@ export async function resolveWebDevice(employeeId: string): Promise<WebDeviceRes
 
   const deviceId = existingId || `web_${randomUUID()}`;
 
-  // Does this employee already have their one approved laptop?
-  const approvedLaptop = await db.query.mobileDevices.findFirst({
+  // Does this employee already have their one approved device of THIS web slot
+  // (desktop-web = laptop, mobile-web = phone)? If not, adopt this one.
+  const approvedOfKind = await db.query.mobileDevices.findFirst({
     where: and(
       eq(mobileDevices.employeeId, employeeId),
-      eq(mobileDevices.kind, "laptop"),
+      eq(mobileDevices.kind, kind),
       eq(mobileDevices.status, "approved"),
     ),
   });
 
-  const grandfathered = !approvedLaptop;
+  const grandfathered = !approvedOfKind;
   try {
     await db.insert(mobileDevices).values({
       employeeId,
       deviceId,
-      kind: "laptop",
-      label: grandfathered ? "Laptop (auto-registered)" : "Laptop",
+      kind,
+      label: grandfathered ? `${kindLabel} (auto-registered)` : kindLabel,
       platform: "web",
       status: grandfathered ? "approved" : "pending",
       lastUsedAt: new Date(),
@@ -132,7 +145,7 @@ export async function resolveWebDevice(employeeId: string): Promise<WebDeviceRes
         return { ok: true, rowId: row.id, grandfathered: false };
       }
     }
-    return { ok: false, reason: "other", error: `Could not register this laptop: ${msg}` };
+    return { ok: false, reason: "other", error: `Could not register this device: ${msg}` };
   }
 
   // Set the cookie EITHER WAY. A pending device still needs a stable id, or the
@@ -145,8 +158,8 @@ export async function resolveWebDevice(employeeId: string): Promise<WebDeviceRes
       ok: false,
       reason: "pending",
       error:
-        "This laptop isn't your registered one. It's been sent for approval — " +
-        "punch from your registered laptop or phone in the meantime.",
+        "This browser isn't a registered device yet. It's been sent for approval — " +
+        "punch from a registered device in the meantime.",
     };
   }
 
@@ -155,7 +168,7 @@ export async function resolveWebDevice(employeeId: string): Promise<WebDeviceRes
   });
   return row
     ? { ok: true, rowId: row.id, grandfathered: true }
-    : { ok: false, reason: "other", error: "Could not register this laptop." };
+    : { ok: false, reason: "other", error: "Could not register this device." };
 }
 
 async function setCookie(deviceId: string): Promise<void> {
