@@ -24,13 +24,13 @@ export const DASHBOARD_SECTIONS = [
   { id: "overdue-by-person", label: "Overdue by Person" },
   { id: "sent-back-work", label: "Sent-back Work" },
   { id: "aging-heatmap", label: "Aging Heatmap" },
-  { id: "delivered-on-time", label: "Delivered on Time" },
   { id: "delivery-vs-due-date", label: "Delivery vs Due Date" },
   { id: "status-by-doer", label: "Status by Doer" },
   { id: "delegation-scorecard", label: "Delegation Scorecard" },
   { id: "creator-workload", label: "Who Creates Work" },
   { id: "top-performers", label: "Top Performers" },
-  { id: "bottom-performers", label: "Bottom Performers" },
+  { id: "people-to-pull-up", label: "People To Pull Up" },
+  { id: "delivered-on-time", label: "Delivered on Time" },
 ] as const;
 
 /**
@@ -133,14 +133,116 @@ export function DashboardSectionNav() {
     // Status by Doer and the Aging Heatmap both get that tall on a full team.
     // Keeping 0 in the list means every section still reports, and 0.3 gives
     // the extra callback as a section takes over the viewport.
+    /* EVERY SECTION'S STATE, NOT JUST THE ONES THAT CHANGED.
+
+       This is the flicker. An IntersectionObserver callback receives ONLY the
+       targets whose intersection changed, never the full set — so picking the
+       topmost out of `entries` picks the topmost of an arbitrary subset. Two
+       ways that goes wrong, both of which look like the bar strobing:
+
+         · Scrolling from Aging Heatmap into Status by Doer fires a callback
+           carrying only the heatmap (now leaving). Status by Doer is already
+           intersecting but is not IN this callback, so the filtered list is
+           empty and the bar keeps pointing at the section you just left.
+         · A section further down crosses the band on its own. It arrives as the
+           only entry, is trivially "topmost of one", and steals the highlight
+           from the section actually under the bar.
+
+       So the callback maintains the state of all observed sections and re-reads
+       the winner from that map each time. `entries` updates the map; the map
+       decides the pill. Positions are read live rather than from
+       `boundingClientRect` on the entry, because a stored rect is a snapshot
+       from when the callback was queued and the page has moved since. */
+    const intersecting = new Map<string, boolean>();
+
+    /* THE SECTION THAT OWNS THE TOP OF THE BAND — not the one with the
+       smallest `top`.
+
+       "Topmost" used to mean `min(rect.top)`, and that is precisely why the
+       pill stuck on Status by Doer while you scrolled on through Delegation
+       Scorecard. A tall section whose heading has scrolled far above the
+       viewport has a top of, say, -3200px, and it goes on intersecting the
+       band until its FOOT clears the line. Every section starting below it has
+       a LARGER top, so `min` kept re-electing the section you had already
+       scrolled past — and kept it for as long as that section was tall, which
+       is exactly what Status by Doer and the Aging Heatmap become on a full
+       team. The bug scaled with the data, which is why it looked intermittent.
+
+       The band's top edge is the line under the pinned chrome. A section has
+       STARTED once its own top is at or above that line, and the one that
+       started MOST RECENTLY — the largest top among those — is the one sitting
+       directly under the bar, which is the one being read. Before anything has
+       started (the very top of the page) fall back to the nearest section still
+       below the line, so the first pill lights instead of none. */
+    const pickActive = () => {
+      const line = detectionInset;
+      let startedId: string | null = null;
+      let startedTop = -Infinity;
+      let upcomingId: string | null = null;
+      let upcomingTop = Infinity;
+
+      for (const [id, isVisible] of intersecting) {
+        if (!isVisible) continue;
+        const el = document.getElementById(id);
+        if (!el) continue;
+        // Read live. A rect stored on the entry is a snapshot from when the
+        // callback was queued, and the page has moved since.
+        const top = el.getBoundingClientRect().top;
+        // +1 absorbs sub-pixel rounding, so a section resting exactly on the
+        // line counts as started rather than flickering across the boundary.
+        if (top <= line + 1) {
+          if (top > startedTop) {
+            startedTop = top;
+            startedId = id;
+          }
+        } else if (top < upcomingTop) {
+          upcomingTop = top;
+          upcomingId = id;
+        }
+      }
+
+      // ONE id. `active` is a single string rather than a set, so exactly one
+      // pill can hold the highlight — there is no state in which two are lit.
+      const next = startedId ?? upcomingId;
+      if (next) setActive(next);
+    };
+
+    /* THE LAST SECTION CAN NEVER REACH THE LINE, so it needs a floor.
+
+       Delivered on Time is the final block on the page: there is nothing under
+       it to scroll, so at the very bottom its top still sits well below the
+       detection line and it never counts as STARTED. People To Pull Up, which
+       did cross, stays the winner — and the pill stays wrong for the whole last
+       screenful no matter how the band is tuned. This is structural, not a
+       margin that needs another 5%.
+
+       At the true bottom of the document the answer is not in doubt: the last
+       section present IS the one being read. `-2` absorbs the sub-pixel
+       rounding that browsers introduce at fractional zoom, where
+       innerHeight + scrollY lands a hair under scrollHeight and a strict
+       comparison never fires. */
+    const atPageBottom = () =>
+      window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+
+    const sync = () => {
+      // A click owns the highlight until its scroll settles.
+      if (scrollingTo.current) return;
+      if (atPageBottom()) {
+        const last = present[present.length - 1];
+        if (last) {
+          setActive(last);
+          return;
+        }
+      }
+      pickActive();
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
-        // A click owns the highlight until its scroll settles.
-        if (scrollingTo.current) return;
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActive(visible[0].target.id);
+        // The map is updated FIRST, even mid-click, so the observer resumes
+        // with an accurate picture instead of whatever it last saw before it.
+        for (const e of entries) intersecting.set(e.target.id, e.isIntersecting);
+        sync();
       },
       // The top inset MUST track the pinned chrome. It was a hardcoded -72px,
       // set when this bar was the only thing pinned; now the filter bar is
@@ -148,14 +250,43 @@ export function DashboardSectionNav() {
       // while the observer still calls it visible — and lights the wrong pill.
       // Same measurement the scroll offset uses, so the band and the landing
       // position can never disagree.
-      { rootMargin: `-${detectionInset}px 0px -55% 0px`, threshold: [0, 0.3] },
+      { rootMargin: `-${detectionInset}px 0px -65% 0px`, threshold: [0, 0.3] },
     );
 
     for (const id of present) {
       const el = document.getElementById(id);
       if (el) observer.observe(el);
     }
-    return () => observer.disconnect();
+
+    /* An IntersectionObserver fires only when an intersection CHANGES, and
+       arriving at the bottom of the page changes none — the last section was
+       already visible on the way down. So the bottom-of-page case needs a
+       scroll listener; there is no observer configuration that reports it.
+
+       rAF-throttled and passive: at most one recompute per painted frame, and
+       the listener never blocks the scroll it is watching. `sync` is a handful
+       of getBoundingClientRect reads over the sections currently on screen,
+       which is cheap at that rate. */
+    let queued = false;
+    const onScroll = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        sync();
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    // Settle the pill against the position the page is ALREADY at — a reload
+    // part-way down the page fires no scroll event.
+    sync();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
   }, [present, detectionInset]);
 
   const go = React.useCallback((id: string) => {

@@ -514,7 +514,13 @@ function ActionCard({
     tone === "green"
       ? "var(--color-green)"
       : tone === "rose"
-        ? "var(--color-rose)"
+        /* RED, not the pink `--color-rose`. No ActionCard passes this tone
+           today, which is exactly why it is worth fixing now rather than
+           leaving a pink default armed for whoever reaches for it first. The
+           name stays `rose` because it is the shared status-token vocabulary
+           (db/enums STATUS_COLOR_TOKENS); only the colour it resolves to
+           changes. */
+        ? "var(--color-red)"
         : tone === "purple"
           ? "var(--color-purple)"
           : "var(--color-ink-strong)";

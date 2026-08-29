@@ -170,11 +170,20 @@ const STATUS_TONE: Record<
     bg: "var(--color-purple-bg)",
     live: false,
   },
+  /* RED TOKENS, NOT ROSE. `--color-rose` is #f9ceda and `--color-rose-bg` is
+     #fdeef1 — a pink fill and a paler pink wash, which is what made a declined
+     task read as a soft notice rather than a stop. The rose tokens themselves
+     are left alone: they are also the middle stop of the brand gradient on the
+     admin header, the auth card and the legal shell, where the pink is
+     deliberate. Only this status stops pointing at them.
+
+     `rgb` follows the ink so the two cannot drift — it was rose-500 (244,63,94)
+     against a rose-deep ink; it is now red-600 to match. */
   not_approved: {
     label: "Not Approved",
-    rgb: "244, 63, 94",
-    ink: "var(--color-rose-deep)",
-    bg: "var(--color-rose-bg)",
+    rgb: "220, 38, 38",
+    ink: "var(--color-red-deep)",
+    bg: "var(--color-red-bg)",
     live: false,
   },
   cancelled: {

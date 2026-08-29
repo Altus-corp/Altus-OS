@@ -184,6 +184,31 @@ export function cellTarget(
   return directReports > 0 ? targets[family] * directReports : null;
 }
 
+/**
+ * THE DENOMINATOR UNDER A *TOTAL* CELL — one family's whole quota for this
+ * window, per person.
+ *
+ * These cells carried no denominator at all, on the stated grounds that Self
+ * and Delegated Out are two quotas against two different denominators and
+ * adding them compares a sum to neither. That objection is correct and this
+ * does not do it: the total is measured against `targets[family]` on its own —
+ * the business's rate for that family, pro-rated to the window — not against
+ * `SELF_TARGETS + downward x reports`. Summing those two would add a per-DAY
+ * figure to a per-WINDOW one, and over a month the per-day half rounds to
+ * noise.
+ *
+ * So a total cell reads "what you produced against what the window asks for",
+ * which is a single coherent number and the only one in the payload that is.
+ */
+export function totalTarget(targets: ActivityTargets, family: WorkloadFamily): number {
+  return targets[family];
+}
+
+/** The same, summed across all three families, for a Grand Total column. */
+export function grandTotalTarget(targets: ActivityTargets): number {
+  return targets.goals + targets.tasks + targets.commitments;
+}
+
 /** Read one family's split off a row without a switch at every call site. */
 export function splitOf(row: CreatorWorkloadRow, family: WorkloadFamily): RelationSplit {
   return family === "goals" ? row.goals : family === "tasks" ? row.tasks : row.commitments;

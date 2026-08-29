@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { DASHBOARD_TABLE_HEAD } from "@/components/dashboard/section-chrome";
 import type { Route } from "next";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ChevronsUpDown, ChevronUp, ChevronDown } from "lucide-react";
@@ -105,12 +106,18 @@ export function workloadHref(
    these two constants are where the variants belong. */
 
 /** Manager / Initiator, Employee, the three family spanners, Grand Total. */
-export const HEAD_MAIN =
-  "px-4 py-3.5 text-sm font-extrabold uppercase tracking-wide text-slate-800";
+export const HEAD_MAIN = `px-4 py-3.5 ${DASHBOARD_TABLE_HEAD}`;
 
-/** Member, Self Created, Delegated Out, Total Goals / Tasks / Commitments. */
-export const HEAD_SUB =
-  "px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-700 bg-slate-100/70";
+/** Member, Self Created, Delegated Out, Total Goals / Tasks / Commitments.
+ *
+ *  THE SECOND TIER KEEPS ITS OWN COLOUR. These tables carry a real two-row
+ *  header — a family spanner above, its sub-columns below — and giving both
+ *  rows the identical recipe would flatten that into one wall of caps with no
+ *  way to see which heading governs which columns. So the sub row takes the
+ *  shared weight, size and tracking (which is the consistency the standard is
+ *  for) and stays one step back in `text-slate-700`, plus the tint that has
+ *  always separated the two bands. */
+export const HEAD_SUB = `px-3 py-2.5 ${DASHBOARD_TABLE_HEAD} text-slate-700 bg-slate-100/70`;
 
 /* ── Sorting ──────────────────────────────────────────────────────────────── */
 
@@ -228,6 +235,8 @@ export function WorkloadCountCell({
   /** Overrides the generated sentence — used where the caller knows more about
    *  the cell than its coordinates do (a manager's whole line, say). */
   sentence: sentenceOverride,
+  denominator = "target",
+  tone = "attainment",
 }: {
   value: number;
   /** Null for every category that carries no quota. */
@@ -238,6 +247,36 @@ export function WorkloadCountCell({
   relation: WorkloadRelation | "total" | "delegated";
   hero?: boolean;
   sentence?: string;
+  /**
+   * WHAT THE DENOMINATOR MEANS — and the reason this prop has to exist.
+   *
+   * Every cell now reads x/y, but not every y is a quota. Self and Downward
+   * are the only two categories the business sets a number for; Counterpart,
+   * Upward and Founder measure where work FLOWED, and inventing a target for
+   * them would put a pass/fail on a figure nobody is graded on.
+   *
+   * So those cells take `share`: the denominator is the person's own total for
+   * that family, and the cell reads "6 of the 150 tasks they created". Same
+   * x/y shape, different meaning — which is exactly why a share does NOT take
+   * the attainment palette. A 6-of-150 share painted red would say "4% of
+   * target, failing" about a number that has no target at all. Shares stay in
+   * neutral ink; only quotas are graded. The tooltip spells out which is which.
+   */
+  denominator?: "target" | "share";
+  /**
+   * COLOUR — `attainment` (default) or `red`.
+   *
+   * `attainment` is the green >=100% / amber >=50% / red scale documented at
+   * the top of this file: the colour IS the reading, which is how a wall of
+   * counts becomes scannable.
+   *
+   * `red` paints every figure in the brand red regardless of performance, and
+   * is opt-in per table rather than global for a reason. This cell is shared
+   * by both delegation boards precisely so one figure cannot read two ways on
+   * one screen; making the choice a prop keeps that property visible instead
+   * of hiding it behind a hardcoded palette that only one caller wanted.
+   */
+  tone?: "attainment" | "red";
 }) {
   const meta = WORKLOAD_FAMILIES.find((f) => f.key === family)!;
   const rel =
@@ -245,25 +284,57 @@ export function WorkloadCountCell({
       ? null
       : WORKLOAD_RELATIONS.find((r) => r.key === relation)!;
 
-  const targetClause = target != null ? ` out of a target of ${target}` : "";
+  const isShare = denominator === "share" && target != null;
+  const targetClause = target != null && !isShare ? ` out of a target of ${target}` : "";
   const sentence =
     sentenceOverride ??
-    (rel
-      ? `${creatorName} created ${value} ${meta.noun}${targetClause} for ${rel.phrase} in this window.`
-      : relation === "delegated"
-        ? `${creatorName} delegated out ${value} ${meta.noun}${targetClause} to other people in this window.`
-        : `${creatorName} created ${value} ${meta.noun} in total in this window.`);
+    (isShare && rel
+      ? `${value} of the ${target} ${meta.noun} ${creatorName} created in this window went to ${rel.phrase}. This category carries no target.`
+      : rel
+        ? `${creatorName} created ${value} ${meta.noun}${targetClause} for ${rel.phrase} in this window.`
+        : relation === "delegated"
+          ? `${creatorName} delegated out ${value} ${meta.noun}${targetClause} to other people in this window.`
+          : `${creatorName} created ${value} ${meta.noun}${targetClause} in total in this window.`);
 
+  /* ── THE RATIO, UPSCALED ─────────────────────────────────────────────────
+     Size and weight moved OUT of the style object and into classes. They had
+     to: `md:` cannot be expressed as an inline style, and an inline fontSize
+     beats any class that tries to override it, so leaving either behind would
+     have silently pinned the cell at the old size on every breakpoint.
+
+     THE SAME SCALE ON SUMMARY AND CHILD ROWS. `hero` used to buy the summary
+     row 16px/900 against a child row's 13.5px/700 — except no caller has ever
+     passed it, so every cell on both tables was rendering at the smaller pair.
+     The brief asks for one scale across both, which is what this now is; `hero`
+     survives only as the colour branch below, where it still means something.
+
+     THE COLOUR IS UNTOUCHED. `attainColor` (green ≥100% / amber ≥50% / red)
+     stays exactly as it was, on both halves of the fraction — it is the one
+     thing the brief marks off-limits, and the literal red-600/emerald-600 in
+     its code sample would have replaced that three-step scale with a two-step
+     one. The denominator keeps that colour too and takes `opacity-80` for the
+     recession the brief asks of it, rather than a slate that would drop the
+     attainment signal from half the cell. */
+  const red = tone === "red";
+
+  /* One red, and it is the brand token the rest of the app reads from rather
+     than a second near-identical hex. `--color-altus-red` is #E10600; the
+     brief's #dc2626 is Tailwind's `red-600`, a different red that would sit
+     beside the CTA buttons and the accent rail looking almost — but not
+     quite — the same. Same call as the section nav's active pill.
+
+     The denominator drops `opacity-80` here: the brief asks for
+     `text-red-600/80`, and keeping both would compound to 64% and grey the
+     slash out rather than recede it. */
   const body = (
     <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap leading-none">
       <span
-        className="tabular-nums"
+        className={`tabular-nums md:text-lg ${red ? "text-base font-extrabold" : "text-base font-black"}`}
         style={{
           fontFamily: "var(--font-display), system-ui, sans-serif",
-          fontWeight: hero ? 900 : 700,
-          fontSize: hero ? 16 : 13.5,
-          color:
-            target != null
+          color: red
+            ? "var(--color-altus-red)"
+            : target != null && !isShare
               ? attainColor(value, target)
               : hero
                 ? "var(--color-ink-strong)"
@@ -276,8 +347,14 @@ export function WorkloadCountCell({
       </span>
       {target != null && (
         <span
-          className="text-[10.5px] font-bold tabular-nums"
-          style={{ color: attainColor(value, target) }}
+          className={`text-xs font-bold tabular-nums md:text-sm ${red ? "" : "opacity-80"}`}
+          style={{
+            color: red
+              ? "color-mix(in srgb, var(--color-altus-red) 80%, transparent)"
+              : isShare
+                ? "var(--color-ink-subtle)"
+                : attainColor(value, target),
+          }}
         >
           /{target}
         </span>

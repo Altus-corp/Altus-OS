@@ -219,10 +219,11 @@ export default async function DashboardPage({ searchParams }: PageProps) {
               {/* Fixed vertical order below the Task Summary:
                     1 Overdue Tasks by Person
                     2 Aging Heatmap
-                    3 Delivered on Time
-                    4 Insights (the tabbed analytics box)
+                    3 Insights (the tabbed analytics box)
+                    … Delivered on Time now runs LAST, below People To Pull Up.
 
-                  The first three were panels of the Insights "Attention" tab.
+                  Overdue, Aging and Delivered on Time were panels of the
+                  Insights "Attention" tab.
                   They are the questions the dashboard is opened to answer, so
                   they are now always on screen instead of behind a click; the
                   tabs keep the deliberate second look (Overview / Performance).
@@ -303,18 +304,10 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                     </WidgetBoundary>
                   </div>
 
-                  {/* 3 — Delivered on Time */}
-                  <div id="delivered-on-time" className="scroll-mt-32">
-                    <WidgetBoundary label="the on-time gauge">
-                    <PageShell as="div" width="full" py={false}>
-                      <ExecOnTimeSection />
-                    </PageShell>
-                    </WidgetBoundary>
-                  </div>
-
-                  {/* 3b — The 12-bucket delivery spread, immediately after the
-                      on-time overview it elaborates. Moved here from the Task
-                      Analytics report; the card itself is unchanged. */}
+                  {/* 3 — The 12-bucket delivery spread. It used to sit directly
+                      under the on-time overview it elaborates; that overview has
+                      moved to the foot of the page, so this now leads rather
+                      than follows. The card itself is unchanged. */}
                   {/* `delivery-vs-due-date`, matching the pill in
                       section-nav.tsx. The id was `delivery-vs-due` and the two
                       were kept in sync by hand; they now read the same string,
@@ -411,21 +404,46 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                     </PageShell>
                   </div>
 
-                  {/* 6 — Bottom Performers, immediately under its opposite
-                      number so the two read as one idea. It measures PUNCTUALITY
-                      rather than reading the Top list backwards: that list is
-                      ordered by completion COUNT, so its tail is whoever
-                      finished fewest — people on leave, people who are new,
-                      people whose work is simply larger per item. None of that
-                      is slippage. */}
-                  <div id="bottom-performers" className="scroll-mt-32">
-                    <WidgetBoundary label="bottom performers">
+                  {/* 6 — People To Pull Up, immediately under its opposite
+                      number so the two read as one idea.
+
+                      IT NOW SORTS THE SAME DIRECTION THE TOP LIST'S TAIL DOES —
+                      ascending by completion count — which this comment used to
+                      warn against, so the warning is worth restating rather than
+                      deleting. Reading Top Performers backwards surfaces people
+                      on leave, people who are new, and people whose work is
+                      simply larger per item; none of that is slippage. What
+                      keeps this card different is the FILTER, not the order:
+                      membership is earned by carrying late work (`late > 0`)
+                      and by clearing a minimum sample. Those two are now the
+                      only thing standing between this and an inverted Top
+                      Performers — see the note in bottom-performers.tsx. */}
+                  <div id="people-to-pull-up" className="scroll-mt-32">
+                    <WidgetBoundary label="people to pull up">
                       <PageShell as="div" width="full" py={false}>
                         <BottomPerformersSection
                           people={data.punctuality.byPerson}
                           avatarById={avatarById}
                         />
                       </PageShell>
+                    </WidgetBoundary>
+                  </div>
+
+                  {/* 7 — Delivered on Time, now the last section on the page.
+                      Moved wholesale: same WidgetBoundary, same PageShell, same
+                      anchor id, same component. Nothing inside it was touched.
+
+                      IT HAS TO STAY INSIDE <ExecDashboard>. That is a provider,
+                      not a wrapper — it owns the 3/7-day window, the privacy
+                      filter, the section search and the drill-down modal, and
+                      ExecOnTimeSection throws outright if rendered outside it.
+                      The bottom of the stack is still inside; the bottom of the
+                      PAGE would not be. */}
+                  <div id="delivered-on-time" className="scroll-mt-32">
+                    <WidgetBoundary label="the on-time gauge">
+                    <PageShell as="div" width="full" py={false}>
+                      <ExecOnTimeSection />
+                    </PageShell>
                     </WidgetBoundary>
                   </div>
                 </div>

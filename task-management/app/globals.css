@@ -444,6 +444,33 @@ html[data-density="dense"] body {
   50%      { box-shadow: 0 0 0 6px rgba(225, 6, 0, 0.18); }
 }
 
+/* Smooth scrolling for anchor jumps anywhere in the app.
+ *
+ * SAFE HERE, AND THE CHECK MATTERS. `scroll-behavior: smooth` on <html>
+ * animates EVERY document scroll, including a bare `el.scrollIntoView()` and
+ * any direct `documentElement.scrollTop = n`. That is what makes it a hazard:
+ * code that writes a scroll position expecting it to land immediately gets an
+ * animation instead, which is the bug the `.kanban-scroll` block further down
+ * this file already records for its own wheel handler. The dashboard section
+ * nav is the only place in the app that scrolls the document programmatically
+ * (components/dashboard/section-nav.tsx), and it passes `behavior: "smooth"`
+ * explicitly — an explicit behavior overrides this rule, so nothing changes
+ * for it. Add a direct scrollTop write anywhere and revisit this.
+ *
+ * Scoped to <html> only. Inner scrollers keep their own behaviour, which is
+ * why the kanban board's is untouched. */
+html {
+  scroll-behavior: smooth;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* An animated jump is motion like any other. Opting out returns the instant
+     jump, which is also what makes the page usable with a screen reader
+     driving the anchor. */
+  html {
+    scroll-behavior: auto;
+  }
+}
+
 /* Streaming page skeletons — used by TaskDetailSkeleton et al. */
 @keyframes skeletonShimmer {
   0%   { background-position: 200% 0; }
@@ -2631,6 +2658,11 @@ html {
    doesn't flicker back to a pointer as it sweeps across the columns. */
 .kanban-board-container {
   cursor: grab;
+  /* The board's own ground. Without this the page canvas (--color-canvas-base,
+     #faf8f7 warm paper) showed through the 16px gaps between columns, so the
+     board still read peach even once the columns themselves went slate. White
+     here puts the slate-50 columns on a clean sheet. */
+  background: #ffffff;
 }
 .kanban-board-container :is(button, a, input, textarea, select) {
   cursor: pointer;
@@ -2642,6 +2674,86 @@ html {
 .kanban-board-container.is-panning * {
   cursor: grabbing !important;
   user-select: none;
+}
+
+/* ── THE KANBAN PALETTE ─────────────────────────────────────────────────────
+   One scope, carrying two changes the board asked for: the ten status colours,
+   and the removal of the warm cast.
+
+   WHY A SCOPE AND NOT A GLOBAL EDIT. Both halves of this are token overrides,
+   and the tokens are shared. `--color-surface-soft` and `--color-hairline` are
+   the app's warm paper ground and its brown-tinted hairline — deliberate, and
+   read by the dashboard cards, the tables and every drawer. `--color-rose` and
+   friends are read by the status badges, the pickers and the distribution
+   chart. Editing either at :root to fix the board would repaint half the app
+   in the same commit. Applied here, the board goes neutral and nothing outside
+   it moves.
+
+   THE PALETTE IS EXPRESSED IN THE TOKENS THE BOARD ALREADY RESOLVES. The
+   status→hue assignment is DB data (`status_settings.color_token`, seeded by
+   migration 0034 and editable in Admin → Settings), which the board reads as
+   `var(--color-<token>)`. Re-pointing the token here changes what the board
+   paints without touching that data and without overriding the admin's picker
+   anywhere else in the app.
+
+   Each status gets the three values it needs, mapped straight off the spec's
+   Tailwind classes: the BORDER colour becomes the accent (the header dot, the
+   top strip, the drop-target edge, the base of the count pill), the TEXT colour
+   becomes `-deep` (header label, pill figure, strip gradient end), and the
+   BG colour becomes `-bg` (the column fill while a card is held over it).
+
+   ── ADDING A DARK THEME ──────────────────────────────────────────────────
+   This block is the whole light palette; a dark theme is ONE SIBLING BLOCK
+   below it, redefining the same custom properties under whatever selector the
+   theme lands on. No component needs editing, because no component holds a
+   colour — they all read these names. That is the reason the values live here
+   as tokens rather than as `dark:` utility classes on the elements: this app
+   registers no dark variant (there is no `.dark`, no `[data-theme]` and no
+   `prefers-color-scheme` rule anywhere in this file), so a `dark:` class would
+   compile to a bare OS-preference media query with nothing behind it and paint
+   a near-black pill onto a white column for any reader whose system is dark.
+   ───────────────────────────────────────────────────────────────────────── */
+.kanban-palette {
+  /* ── NEUTRAL SURFACES (the "peach" that had to go) ──
+     surface-soft was #f8f6f4 (warm cream) and the hairline was a brown at 7%.
+     Together they are what gave every column and card a peach cast. */
+  --color-surface-soft:    #f8fafc;                 /* slate-50  — column ground */
+  --color-hairline:        rgba(15, 23, 42, 0.08);  /* neutral slate hairline */
+  --color-hairline-strong: rgba(15, 23, 42, 0.14);
+  /* The card hover edge. Was `altus-red/40` — brand red at 40% on white is a
+     salmon-pink glow, which is the "card hover glow" half of the complaint. */
+  --kanban-hover-edge:     #cbd5e1;                 /* slate-300 */
+
+  /* ── THE TEN STATUS COLUMNS ──
+     `not_started` (the `blue` family) is deliberately absent: the brief says
+     retain its existing neutral default, so it is left reading the global
+     token like every other surface in the app. */
+
+  /* Not Read — grey */
+  --color-stone:   #cbd5e1;  --color-stone-deep:  #334155;  --color-stone-bg:  #f1f5f9;
+  /* Initiated — vibrant yellow (amber) */
+  --color-yellow:  #fcd34d;  --color-yellow-deep: #92400e;  --color-yellow-bg: #fef3c7;
+  /* Follow Up — warm orange */
+  --color-orange:  #fdba74;  --color-orange-deep: #9a3412;  --color-orange-bg: #ffedd5;
+  /* Need Info — bright red */
+  --color-red:     #fca5a5;  --color-red-deep:    #991b1b;  --color-red-bg:    #fee2e2;
+  /* Done — emerald green */
+  --color-green:   #6ee7b7;  --color-green-deep:  #065f46;  --color-green-bg:  #d1fae5;
+  /* Not Approved — dark red / crimson. This token was #f9ceda: a literal light
+     pink, and the single loudest source of the "pinky pinky" on the board. The
+     accent is deliberately DARK here where the other families take a -300,
+     because the whole point of the change is that a declined task reads as a
+     crimson event rather than a pastel one — and because it has to stay
+     distinguishable from Need Info's bright red two columns away. */
+  --color-rose:    #9f1239;  --color-rose-deep:   #881337;  --color-rose-bg:   #eddce1;
+  /* Approved — deep purple */
+  --color-purple:  #d8b4fe;  --color-purple-deep: #6b21a8;  --color-purple-bg: #f3e8ff;
+  /* On Hold — solid brown (Tailwind's warm grey). `slate` is On Hold's token
+     in status_settings, and inside this scope On Hold is the ONLY column that
+     carries it — `cancelled`, the other slate status, is deprecated and not a
+     board column — so re-pointing it here needs no migration and moves nothing
+     else. Outside this scope `slate` is still the app's dark grey. */
+  --color-slate:   #a8a29e;  --color-slate-deep:  #292524;  --color-slate-bg:  #e7e5e4;
 }
 
 .kanban-scroll::-webkit-scrollbar {

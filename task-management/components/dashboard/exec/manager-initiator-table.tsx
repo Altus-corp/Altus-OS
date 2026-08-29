@@ -6,7 +6,10 @@ import { ChevronDown, ArrowUpRight } from "lucide-react";
 import { Avatar } from "@/components/ui/avatar";
 import type { InitiatorScorecard } from "@/lib/types";
 import type { DelegationChannel } from "@/lib/transforms/initiator-scorecard";
-import { DASHBOARD_CARD_PADDED } from "@/components/dashboard/section-chrome";
+import {
+  DASHBOARD_CARD_PADDED,
+  DASHBOARD_TABLE_HEAD,
+} from "@/components/dashboard/section-chrome";
 
 /* ────────────────────────────────────────────────────────────────────────
    ManagerInitiatorTable — the same initiation scorecards as
@@ -61,8 +64,11 @@ function Num({ value, hero = false }: { value: number; hero?: boolean }) {
    header that refuses to wrap has nowhere to go — "COUNTERPART" in a 8% column
    would simply be clipped mid-word with no scrollbar to recover it. Wrapping to
    two short lines keeps every label fully readable at any container width. */
-const HEAD_CELL =
-  "px-2 py-3 text-xs font-bold uppercase leading-tight tracking-wider text-gray-500";
+/* `leading-tight` is kept — these headings wrap onto two lines in a narrow
+   column and the shared recipe sets no leading. The old `font-bold
+   text-gray-500` is gone: at that weight and colour the headings read as a
+   disabled control rather than as the table's own labels. */
+const HEAD_CELL = `px-2 py-3 leading-tight ${DASHBOARD_TABLE_HEAD}`;
 
 /* The body no longer scrolls inside its own box, so the header no longer needs
    to be sticky against it. Kept as a named constant so every header cell is

@@ -34,6 +34,7 @@ import { AgingTaskDrawer } from "@/components/dashboard/aging-task-drawer";
 import { SectionDispatch } from "@/components/dashboard/section-dispatch";
 import type { SectionReport } from "@/lib/reports/section-report";
 import { SectionIcon } from "@/components/dashboard/section-icon";
+import { DASHBOARD_TABLE_HEAD } from "@/components/dashboard/section-chrome";
 import { isAppDepartment, type TeamView } from "@/lib/teams/app-team";
 
 /**
@@ -219,8 +220,7 @@ function TransposedAging({
   // Matches the lane view's caps. This is the SAME board in a different
   // orientation, so a reader flipping between the two should not find the
   // headings a size and a weight lighter on one of them.
-  const head =
-    "px-3 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm";
+  const head = `px-3 py-3 ${DASHBOARD_TABLE_HEAD}`;
 
   return (
     <div className="overflow-x-auto">
@@ -494,6 +494,40 @@ export function AgingHeatmap({
     [enrichedAll, ageFilter],
   );
 
+  /* THE HEAD-COUNT BEHIND EACH AGE PILL.
+
+     Read from `enrichedAll` — the searched roster BEFORE the age filter — and
+     not from `enriched`. That distinction is the whole correctness of the
+     feature: `enriched` has already been narrowed to the selected bucket, so
+     counting it would print the chosen pill's own total and a zero on all seven
+     others the moment you clicked one. The pills have to keep saying how many
+     people each bucket holds so you can decide which to click NEXT.
+
+     The TEAM toggle is applied, though, because the brief asks the numbers to
+     follow it — and because a pill promising 9 people that lists 4 when opened
+     under App Team is worse than no number. Search is inherited from
+     `enrichedAll` for the same reason.
+
+     A person counts once per bucket they hold work in, so the eight figures sum
+     to more than the roster. That is correct and not a total: someone carrying
+     both 4-7d and 60+d work genuinely belongs in both pills. */
+  const ageCounts = React.useMemo(() => {
+    const scoped =
+      teamView === "app"
+        ? enrichedAll.filter((r) => isAppDepartment(r.department))
+        : teamView === "nonApp"
+          ? enrichedAll.filter((r) => !isAppDepartment(r.department))
+          : enrichedAll;
+    const counts = {} as Record<AgeBucketId, number>;
+    for (const b of AGE_BUCKETS) counts[b.id] = 0;
+    for (const r of scoped) {
+      for (const b of AGE_BUCKETS) {
+        if (r.buckets[b.id] > 0) counts[b.id] += 1;
+      }
+    }
+    return counts;
+  }, [enrichedAll, teamView]);
+
   const sorted = React.useMemo(
     () => sortAgingRows(enriched, sortMode, sortDir),
     [enriched, sortMode, sortDir],
@@ -736,6 +770,7 @@ export function AgingHeatmap({
                     />
                     <Legend
                       selected={ageFilter}
+                      counts={ageCounts}
                       onToggle={(b) => setAgeFilter((cur) => (cur === b ? null : b))}
                     />
                   </div>
@@ -881,9 +916,12 @@ function AlertBanner({ count }: { count: number }) {
 
 function Legend({
   selected,
+  counts,
   onToggle,
 }: {
   selected: AgeBucketId | null;
+  /** People holding work in each bucket, under the current team + search. */
+  counts: Record<AgeBucketId, number>;
   onToggle: (b: AgeBucketId) => void;
 }) {
   return (
@@ -913,8 +951,8 @@ function Legend({
             aria-pressed={isSelected}
             title={
               isSelected
-                ? `Showing only people with work aged ${b.label} — click to clear`
-                : `Show only people with work aged ${b.label}`
+                ? `Showing only the ${counts[b.id]} ${counts[b.id] === 1 ? "person" : "people"} with work aged ${b.label} — click to clear`
+                : `Show only the ${counts[b.id]} ${counts[b.id] === 1 ? "person" : "people"} with work aged ${b.label}`
             }
             /* The white BORDER is what makes the selected state legible on all
                eight fills at once. A ring alone would sit directly against the
@@ -923,7 +961,14 @@ function Legend({
                both its fill and the page behind it, and the ring outside that
                does the rest. Same recipe the KPI cards use for their open
                state, and for the same reason. */
-            className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md px-3 py-1.5 text-xs font-bold tracking-wider tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
+            /* px-2 py-1, down from px-3 py-1.5. The count makes every pill
+               about four characters wider, and eight of those is enough to push
+               the row into its own scrollbar on a laptop. Taking the padding
+               back buys most of that width without touching the type size,
+               which is what keeps the pills legible at a glance — `tracking-wider`
+               is dropped for the same reason, since letter-spacing on a
+               ten-character label is pure width. */
+            className={`inline-flex shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-2 py-1 text-xs font-bold tabular-nums transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-400 ${
               isSelected
                 ? "scale-105 border border-white shadow-sm ring-2 ring-slate-900/10"
                 : "opacity-90 hover:opacity-100"
@@ -934,6 +979,12 @@ function Legend({
             style={{ background: c.fill, color: c.ink }}
           >
             {b.id}d
+            {/* Slightly recessed, and NOT a separate colour: the eight fills
+                each carry their own ink (BUCKET_COLOR), chosen against that
+                fill, so a fixed colour here would fail on half of them. Opacity
+                rides whatever ink the pill already has and stays legible on all
+                eight. */}
+            <span className="opacity-75">({counts[b.id]})</span>
           </button>
         );
       })}
@@ -1246,10 +1297,10 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
   }[tone];
   const band =
     tone === "red"
-      ? { label: "Critical", cls: "bg-rose-500/20 text-rose-300" }
+      ? { label: "Critical", cls: "bg-rose-100 text-rose-700" }
       : tone === "amber"
-        ? { label: "High", cls: "bg-amber-500/20 text-amber-300" }
-        : { label: "Low", cls: "bg-emerald-500/20 text-emerald-300" };
+        ? { label: "High", cls: "bg-amber-100 text-amber-700" }
+        : { label: "Low", cls: "bg-emerald-100 text-emerald-700" };
   const b = riskBreakdown(row);
 
   return (
@@ -1274,10 +1325,17 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
             side="right"
             sideOffset={8}
             collisionPadding={12}
-            className="z-[90] w-72 rounded-xl border border-slate-800 bg-slate-900 p-3 text-white shadow-xl"
+            /* LIGHT CARD. This was navy (bg-slate-900) with white type — the
+               only dark surface left on a dashboard that is otherwise white
+               cards on a white page, so it read as a different application's
+               popover. Every colour below is the same information at the same
+               hierarchy, restated for a light ground: the two-tier contrast the
+               dark card got from slate-300 against white is now slate-700
+               against slate-900. */
+            className="z-[90] w-72 rounded-xl border border-slate-200 bg-white p-3 text-slate-700 shadow-xl"
           >
-            <div className="mb-2 flex items-center justify-between border-b border-slate-700 pb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+            <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-900">
                 Aging Risk Index
               </span>
               <span className={`rounded px-2 py-0.5 text-[11px] font-black ${band.cls}`}>
@@ -1285,21 +1343,21 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
               </span>
             </div>
 
-            <p className="mb-2 text-[11px] leading-relaxed text-slate-300">
+            <p className="mb-2 text-[11px] leading-relaxed text-slate-700">
               The AVERAGE age-weight of this person&apos;s pending work — not how much of
               it there is. One task sitting 60+ days outranks fifteen fresh ones.
             </p>
 
             {b.total === 0 ? (
-              <p className="rounded-lg bg-slate-800/60 p-2 text-[11px] text-slate-400">
+              <p className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-600">
                 Nothing pending.
               </p>
             ) : (
-              <div className="space-y-1 rounded-lg bg-slate-800/60 p-2 font-mono text-[10px]">
+              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[10px]">
                 {b.rows.map((r) => (
-                  <div key={r.id} className="flex justify-between gap-2 text-slate-300">
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-700">
                     <span className="truncate">{r.label}</span>
-                    <span className="shrink-0 font-bold text-white">
+                    <span className="shrink-0 font-bold text-slate-900">
                       {r.count} × {r.weight} = {r.points}
                     </span>
                   </div>
@@ -1307,23 +1365,26 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
                 {/* The two lines that make the number reconcile. Without them a
                     reader sums the weights above and gets a different answer
                     from the badge. */}
-                <div className="mt-1 flex justify-between gap-2 border-t border-slate-700 pt-1 text-slate-300">
+                <div className="mt-1 flex justify-between gap-2 border-t border-slate-200 pt-1 text-slate-700">
                   <span>Weighted total</span>
-                  <span className="font-bold text-white">{b.weighted}</span>
+                  <span className="font-bold text-slate-900">{b.weighted}</span>
                 </div>
-                <div className="flex justify-between gap-2 text-slate-300">
+                <div className="flex justify-between gap-2 text-slate-700">
                   <span>÷ {b.total} pending</span>
-                  <span className="font-bold text-white">
+                  <span className="font-bold text-slate-900">
                     {b.average.toFixed(1)} avg weight
                   </span>
                 </div>
-                <div className="flex justify-between gap-2 text-slate-300">
+                <div className="flex justify-between gap-2 text-slate-700">
                   <span>scaled 1–20 → 0–100</span>
-                  <span className="font-bold text-white">{score}</span>
+                  <span className="font-bold text-slate-900">{score}</span>
                 </div>
               </div>
             )}
-            <Tooltip.Arrow className="fill-slate-900" />
+            {/* The arrow is a filled triangle with no stroke of its own, so
+                it takes the CARD's fill rather than its border. Left navy it
+                would be a dark spike pointing out of a white popover. */}
+            <Tooltip.Arrow className="fill-white" />
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>

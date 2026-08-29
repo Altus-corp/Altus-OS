@@ -24,6 +24,7 @@ import {
   WORKLOAD_FAMILIES,
   WORKLOAD_RELATIONS,
   cellTarget,
+  totalTarget,
   type WorkloadFamily,
 } from "@/lib/dashboard/creator-workload-contract";
 import {
@@ -162,7 +163,13 @@ function CategoryRows({
           </td>
           {WORKLOAD_FAMILIES.map((f) => {
             const value = member.created[f.key][rel.key];
-            const target = cellTarget(targets, f.key, rel.key, member.directReports);
+            /* Quota where one exists; otherwise this relation's slice of the
+               person's own family total, so every sub-row reads x/y. See the
+               `denominator` prop in workload-cell.tsx for why a share must not
+               borrow the attainment palette. */
+            const quota = cellTarget(targets, f.key, rel.key, member.directReports);
+            const famTotal = member.created[f.key].total;
+            const target = quota ?? famTotal;
             return (
               // A category is ONE number, so it sits under the family's middle
               // sub-column rather than being repeated across all three: three
@@ -171,8 +178,10 @@ function CategoryRows({
                 <td className="border-l border-gray-100" />
                 <td className="px-2 py-1 text-center">
                   <WorkloadCountCell
+                    tone="red"
                     value={value}
                     target={target}
+                    denominator={quota != null ? "target" : "share"}
                     creatorId={member.employeeId}
                     creatorName={member.employeeName}
                     family={f.key}
@@ -254,6 +263,7 @@ function MemberRow({
             <React.Fragment key={f.key}>
               <td className="border-l border-gray-100 px-2 py-1.5 text-center">
                 <WorkloadCountCell
+                  tone="red"
                   value={split.self}
                   target={selfTarget}
                   creatorId={member.employeeId}
@@ -264,6 +274,7 @@ function MemberRow({
               </td>
               <td className="px-2 py-1.5 text-center">
                 <WorkloadCountCell
+                  tone="red"
                   value={out}
                   target={outTarget}
                   creatorId={member.employeeId}
@@ -273,12 +284,15 @@ function MemberRow({
                 />
               </td>
               <td className="px-2 py-1.5 text-center">
-                {/* No target on the family total: Self Created and Delegated
-                    Out are two quotas against two different denominators, and
-                    adding them would compare a sum to neither. */}
+                {/* The window's family quota, NOT Self + Delegated Out. Adding
+                    those two would compare a sum to neither denominator — the
+                    Self rate is per-day and the Downward rate is per-window —
+                    which is why this cell had none at all. `totalTarget` is a
+                    single coherent number instead. */}
                 <WorkloadCountCell
+                  tone="red"
                   value={split.total}
-                  target={null}
+                  target={totalTarget(targets, f.key)}
                   creatorId={member.employeeId}
                   creatorName={member.employeeName}
                   family={f.key}
@@ -290,16 +304,15 @@ function MemberRow({
         })}
 
         <td className="border-l border-gray-100 px-2 py-1.5 text-center">
+          {/* Standalone count, matched to the numerator scale beside it —
+              size and weight in classes because an inline fontSize cannot
+              carry a `md:` step and would override one. Brand red, with the
+              rest of this board's figures. */}
           <span
-            className="tabular-nums"
+            className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              fontWeight: 900,
-              fontSize: 15,
-              color:
-                member.createdTotal === 0
-                  ? "var(--color-ink-subtle)"
-                  : "var(--color-ink-strong)",
+              color: "var(--color-altus-red)",
             }}
           >
             {member.createdTotal}
@@ -494,6 +507,7 @@ function ManagerRow({
           return (
             <td key={f.key} className="px-2 py-2.5 text-center">
               <WorkloadCountCell
+                tone="red"
                 value={actual}
                 target={target}
                 creatorId={row.managerId}
@@ -510,12 +524,10 @@ function ManagerRow({
 
         <td className="px-2 py-2.5 text-center">
           <span
-            className="tabular-nums"
+            className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              fontWeight: 900,
-              fontSize: 17,
-              color: "var(--color-ink-strong)",
+              color: "var(--color-altus-red)",
             }}
           >
             {row.members.reduce((s, m) => s + m.createdTotal, 0)}
@@ -638,6 +650,7 @@ function TransposedActivityTable({
                 return (
                   <td key={r.managerId} className="whitespace-nowrap px-2 py-2.5 text-center">
                     <WorkloadCountCell
+                      tone="red"
                       value={actual}
                       target={target}
                       creatorId={r.managerId}
@@ -659,7 +672,8 @@ function TransposedActivityTable({
             {rows.map((r) => (
               <td
                 key={r.managerId}
-                className="px-2 py-2.5 text-center text-[16px] font-black tabular-nums text-ink-strong"
+                className="px-2 py-2.5 text-center text-base font-black tabular-nums md:text-lg"
+                style={{ color: "var(--color-altus-red)" }}
               >
                 {r.members.reduce((s, m) => s + m.createdTotal, 0)}
               </td>

@@ -426,27 +426,40 @@ function LeaderRow({
           </span>
         </span>
 
-        {/* Centre — completion bar + on-time rate. Hidden on small screens,
-            where the name and the count are what matter. */}
-        <span className="hidden min-w-0 flex-1 items-center gap-3 md:flex">
-          {/* Capped rather than free-flowing, and capped tighter now. At
-              `flex-1` the bar ate whatever the row gave it — ~300px of track
-              for a single ratio. At 80/100px it reads as the micro-indicator it
-              is, and the width it gives back goes to the name and the on-time
-              figure, which are what the row is actually for. */}
-          <span className="h-1.5 min-w-0 max-w-[80px] flex-1 overflow-hidden rounded-full bg-slate-100 md:max-w-[100px]">
+        {/* Right — bar · on-time · count · chevron, in ONE group.
+
+            The on-time label used to live with the bar in a separate, `flex-1`
+            centre group. That container grew to fill the row while its contents
+            (a capped bar and a `w-24` figure) did not, so the leftover width
+            collected AFTER the label — opening a gap between "82% on time" and
+            the count pill that widened with the viewport and read as two
+            unrelated clusters. Moving the label into this group closes it: the
+            group is `shrink-0`, so the slack now falls to the LEFT of the bar,
+            where the name has a use for it.
+
+            `gap-3` throughout, including before the chevron (it was `gap-2`):
+            one spacing rule for four elements that now sit on one rail. */}
+        <span className="flex shrink-0 items-center gap-3">
+          {/* Fixed width, not `flex-1 max-w-*`. Inside a shrink-0 group there
+              is no space to flex into, so the cap and the width are the same
+              number — and every row's bar starts at the same x, which a
+              flexing one did not guarantee. Hidden below md, where the name
+              and the count are what the row is for. */}
+          <span className="hidden h-1.5 w-[80px] overflow-hidden rounded-full bg-slate-100 md:block md:w-[100px]">
+            {/* Emerald, matching the on-time figure and the count pill on this
+                same row — the fill now carries the card's own colour instead of
+                a neutral that belonged to neither. */}
             <span
-              className="block h-full rounded-full bg-slate-300 transition-all"
+              className="block h-full rounded-full bg-emerald-500 transition-all"
               style={{ width: `${pct}%` }}
             />
           </span>
-          <span className="w-24 shrink-0 text-right text-[12px] font-bold tabular-nums text-emerald-600">
+          {/* `w-24 text-right` stays: it is what keeps the count pills below
+              each other in a column instead of stepping left and right as the
+              percentage gains or loses a digit. */}
+          <span className="hidden w-24 text-right text-[12px] font-bold tabular-nums text-emerald-600 md:block">
             {onTime.text === "N/A" ? "N/A" : `${onTime.text} on time`}
           </span>
-        </span>
-
-        {/* Right — completed count + the drill-down chevron */}
-        <span className="flex shrink-0 items-center gap-2">
           <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-sm font-bold tabular-nums text-emerald-700">
             {performer.doneCount.toLocaleString("en-IN")}
           </span>
