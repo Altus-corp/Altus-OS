@@ -165,13 +165,29 @@ export function BottomPerformersSection({
   const leaderboard = React.useMemo<RankedPerson[]>(() => {
     return people
       .filter((p) => p.late > 0 && p.done >= MIN_SAMPLE)
-      // LIGHTEST FIRST: ranked by total task volume ascending, with the worst
-      // on-time rate breaking ties — so of two people who each closed four
-      // tasks, the one landing less of it on time is the one nearer the top.
-      // The population is still only people carrying late work, so this reads
-      // "of the people slipping, who is getting the least done", which is the
-      // pull-up question rather than the workload-burden one.
-      .sort((a, b) => a.done - b.done || a.rate - b.rate)
+      /* THREE KEYS, ALL POINTING THE SAME WAY: least done, then least of it on
+         time, then furthest behind when it did land.
+
+           1. `done` ASC   — total completions, lowest first.
+           2. `rate` ASC   — on-time percentage, lowest first.
+           3. `avgDaysLate` DESC — average delay, HIGHEST first. The only key
+              that inverts, and it has to: a bigger delay is a worse outcome,
+              where a bigger count and a bigger percentage are both better ones.
+
+         Null `avgDaysLate` sorts LAST within its tie. It is null only when a
+         person has no late tasks at all, which the `late > 0` filter above has
+         already excluded — so this is a backstop, and `-1` is the right value
+         for it because in a descending key the lowest number goes last.
+
+         The population is still only people carrying late work, so this reads
+         "of the people slipping, who is getting the least done", which is the
+         pull-up question rather than the workload-burden one. */
+      .sort(
+        (a, b) =>
+          a.done - b.done ||
+          a.rate - b.rate ||
+          (b.avgDaysLate ?? -1) - (a.avgDaysLate ?? -1),
+      )
       // STRICTLY TEN, and sliced before the search so the section is a top-ten
       // board rather than "whatever survived the filter".
       .slice(0, DEPTH)
@@ -285,7 +301,20 @@ export function BottomPerformersSection({
                     {localQuery.trim() || sectionQuery ? " matches this search." : "."}
                   </p>
                 ) : (
-                  <ol className="w-full">
+                  /* `h-full justify-between` — the rows SPAN the column rather
+                     than stacking from the top and leaving a white tail under
+                     the last one. The grid is `items-stretch`, so this half is
+                     already as tall as the three cards beside it; without
+                     `h-full` the list only claimed its content height and the
+                     rest of that box stayed empty.
+
+                     `justify-between` with a `gap-1.5` floor, not `flex-1` on
+                     each row: growing the rows would change their height with
+                     the count, so a board of seven and a board of five would
+                     render two different-looking row sizes. Distributing the
+                     slack into the gaps keeps every row identical and lets the
+                     column absorb whatever height the cards set. */
+                  <ol className="flex h-full w-full flex-col justify-between gap-1.5">
                     {rest.map((p) => (
                       <PullUpRow
                         key={p.employeeId}
@@ -428,9 +457,10 @@ function PullUpRow({
   onOpen: () => void;
 }) {
   return (
-    /* mb-1.5, matching Top Performers: seven rows have to finish level with
-       three cards, and that is the spacing that gets them there. */
-    <li className="mb-1.5 last:mb-0">
+    /* No margin: the parent <ol> is a flex column with `gap-1.5`, and a margin
+       here would stack on top of that gap and on top of the slack
+       `justify-between` distributes — three spacings competing for one gap. */
+    <li>
       <button
         type="button"
         onClick={onOpen}

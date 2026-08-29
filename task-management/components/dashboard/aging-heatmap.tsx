@@ -1297,10 +1297,10 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
   }[tone];
   const band =
     tone === "red"
-      ? { label: "Critical", cls: "bg-rose-500/20 text-rose-300" }
+      ? { label: "Critical", cls: "bg-rose-100 text-rose-700" }
       : tone === "amber"
-        ? { label: "High", cls: "bg-amber-500/20 text-amber-300" }
-        : { label: "Low", cls: "bg-emerald-500/20 text-emerald-300" };
+        ? { label: "High", cls: "bg-amber-100 text-amber-700" }
+        : { label: "Low", cls: "bg-emerald-100 text-emerald-700" };
   const b = riskBreakdown(row);
 
   return (
@@ -1325,10 +1325,17 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
             side="right"
             sideOffset={8}
             collisionPadding={12}
-            className="z-[90] w-72 rounded-xl border border-slate-800 bg-slate-900 p-3 text-white shadow-xl"
+            /* LIGHT CARD. This was navy (bg-slate-900) with white type — the
+               only dark surface left on a dashboard that is otherwise white
+               cards on a white page, so it read as a different application's
+               popover. Every colour below is the same information at the same
+               hierarchy, restated for a light ground: the two-tier contrast the
+               dark card got from slate-300 against white is now slate-700
+               against slate-900. */
+            className="z-[90] w-72 rounded-xl border border-slate-200 bg-white p-3 text-slate-700 shadow-xl"
           >
-            <div className="mb-2 flex items-center justify-between border-b border-slate-700 pb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+            <div className="mb-2 flex items-center justify-between border-b border-slate-200 pb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-900">
                 Aging Risk Index
               </span>
               <span className={`rounded px-2 py-0.5 text-[11px] font-black ${band.cls}`}>
@@ -1336,21 +1343,21 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
               </span>
             </div>
 
-            <p className="mb-2 text-[11px] leading-relaxed text-slate-300">
+            <p className="mb-2 text-[11px] leading-relaxed text-slate-700">
               The AVERAGE age-weight of this person&apos;s pending work — not how much of
               it there is. One task sitting 60+ days outranks fifteen fresh ones.
             </p>
 
             {b.total === 0 ? (
-              <p className="rounded-lg bg-slate-800/60 p-2 text-[11px] text-slate-400">
+              <p className="rounded-lg border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-600">
                 Nothing pending.
               </p>
             ) : (
-              <div className="space-y-1 rounded-lg bg-slate-800/60 p-2 font-mono text-[10px]">
+              <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-2 font-mono text-[10px]">
                 {b.rows.map((r) => (
-                  <div key={r.id} className="flex justify-between gap-2 text-slate-300">
+                  <div key={r.id} className="flex justify-between gap-2 text-slate-700">
                     <span className="truncate">{r.label}</span>
-                    <span className="shrink-0 font-bold text-white">
+                    <span className="shrink-0 font-bold text-slate-900">
                       {r.count} × {r.weight} = {r.points}
                     </span>
                   </div>
@@ -1358,23 +1365,26 @@ function RiskChip({ row }: { row: AgingRow & { risk: number } }) {
                 {/* The two lines that make the number reconcile. Without them a
                     reader sums the weights above and gets a different answer
                     from the badge. */}
-                <div className="mt-1 flex justify-between gap-2 border-t border-slate-700 pt-1 text-slate-300">
+                <div className="mt-1 flex justify-between gap-2 border-t border-slate-200 pt-1 text-slate-700">
                   <span>Weighted total</span>
-                  <span className="font-bold text-white">{b.weighted}</span>
+                  <span className="font-bold text-slate-900">{b.weighted}</span>
                 </div>
-                <div className="flex justify-between gap-2 text-slate-300">
+                <div className="flex justify-between gap-2 text-slate-700">
                   <span>÷ {b.total} pending</span>
-                  <span className="font-bold text-white">
+                  <span className="font-bold text-slate-900">
                     {b.average.toFixed(1)} avg weight
                   </span>
                 </div>
-                <div className="flex justify-between gap-2 text-slate-300">
+                <div className="flex justify-between gap-2 text-slate-700">
                   <span>scaled 1–20 → 0–100</span>
-                  <span className="font-bold text-white">{score}</span>
+                  <span className="font-bold text-slate-900">{score}</span>
                 </div>
               </div>
             )}
-            <Tooltip.Arrow className="fill-slate-900" />
+            {/* The arrow is a filled triangle with no stroke of its own, so
+                it takes the CARD's fill rather than its border. Left navy it
+                would be a dark spike pointing out of a white popover. */}
+            <Tooltip.Arrow className="fill-white" />
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>

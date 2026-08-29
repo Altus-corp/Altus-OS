@@ -100,18 +100,30 @@ export default async function KanbanPage({ searchParams }: PageProps) {
         }}
       />
       <main className="w-full px-6 max-md:px-4 pt-6 pb-10">
-        {/* Light canvas (sir's changes #1) — full-bleed (no centred max-width
-            gutters), clean white surface; status colour lives in the columns. */}
+        {/* Full-bleed white canvas; status colour lives in the columns.
+
+            SOLID WHITE, NOT A GRADIENT. This was
+            `linear-gradient(150deg, #ffffff 0%, #ffffff 60%, #fff7f6 100%)` —
+            two white stops and a peach one, so the panel faded to #fff7f6 down
+            its bottom-right corner. That is the tint behind the header, and at
+            56px of blur it read as a stain on the page rather than as shading.
+
+            The drop shadow went with it: it was `rgba(225,6,0,0.20)`, the brand
+            red at 20%, which is a pink halo under all four edges. Slate at the
+            same weight gives the panel the same lift with no hue. */}
         <section
-          className="relative overflow-hidden rounded-section border border-hairline p-5 max-md:p-4"
+          className="relative overflow-hidden rounded-section border border-hairline bg-white p-5 max-md:p-4"
           style={{
-            background:
-              "linear-gradient(150deg, #ffffff 0%, #ffffff 60%, #fff7f6 100%)",
             boxShadow:
-              "0 1px 2px rgba(15,23,42,0.04), 0 24px 56px -40px rgba(225,6,0,0.20)",
+              "0 1px 2px rgba(15,23,42,0.04), 0 24px 56px -40px rgba(15,23,42,0.20)",
           }}
         >
-          {/* Brand strip + soft red wash — WMS red identity, light craft. */}
+          {/* Brand strip only. The "soft red wash" that used to sit beside it
+              here — a 360px radial of altus-red at 8%, bled off the top-right
+              corner — is gone: a pink haze behind the header is exactly the
+              tint this page was asked to drop. The 3px rule stays, because it
+              is a crisp brand rule rather than a wash, and it is the WMS
+              identity on this screen. */}
           <span
             aria-hidden
             className="absolute inset-x-0 top-0"
@@ -119,14 +131,6 @@ export default async function KanbanPage({ searchParams }: PageProps) {
               height: 3,
               background:
                 "linear-gradient(90deg, var(--color-altus-red), var(--color-altus-red-deep) 55%, transparent)",
-            }}
-          />
-          <span
-            aria-hidden
-            className="absolute -right-32 -top-40 size-[360px] rounded-full"
-            style={{
-              background:
-                "radial-gradient(circle, color-mix(in srgb, var(--color-altus-red) 8%, transparent), transparent 70%)",
             }}
           />
           <header className="wg-rise relative mb-4 flex items-center justify-center">
