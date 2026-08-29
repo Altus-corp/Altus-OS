@@ -560,8 +560,16 @@ function PullUpRow({
               would paint a near-black bar on a white row for anyone whose OS is
               in dark mode. Same call as ROW_HOVER above. */}
           <span className="hidden h-2 w-32 overflow-hidden rounded-full bg-slate-100 md:block xl:w-48">
+            {/* Rose-500 — the same tone as this card's rank-1 warning mark,
+                so the section reads in one colour rather than two reds.
+
+                WORTH KNOWING, because the fill now says the opposite of what
+                its colour implies: a FULLER bar here is BETTER (the track is
+                100% on time, so a nearly-empty one is the alarm). Painting it
+                red gives the worst performer the least red. The neutral slate
+                it replaces was deliberately silent on that point. */}
             <span
-              className="block h-full rounded-full bg-slate-300 transition-all"
+              className="block h-full rounded-full bg-rose-500 transition-all"
               style={{ width: `${person.rate}%` }}
             />
           </span>

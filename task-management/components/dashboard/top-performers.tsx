@@ -446,8 +446,11 @@ function LeaderRow({
               flexing one did not guarantee. Hidden below md, where the name
               and the count are what the row is for. */}
           <span className="hidden h-1.5 w-[80px] overflow-hidden rounded-full bg-slate-100 md:block md:w-[100px]">
+            {/* Emerald, matching the on-time figure and the count pill on this
+                same row — the fill now carries the card's own colour instead of
+                a neutral that belonged to neither. */}
             <span
-              className="block h-full rounded-full bg-slate-300 transition-all"
+              className="block h-full rounded-full bg-emerald-500 transition-all"
               style={{ width: `${pct}%` }}
             />
           </span>
