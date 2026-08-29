@@ -92,7 +92,7 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
   // calendar target keeps the rate steady, so 27 hours is priced as 27 hours.
   if (r.payBasis === "hourly") {
     return computeHourlySalary({
-      monthlyPayAtTarget: hourlyMonthlyAnchor(r.workerType, {
+      monthlyPayAtTarget: hourlyMonthlyAnchor({
         annualCtc: r.annualCtc,
         monthlyPayAtTarget: r.hourlyProfile.monthlyPayAtTarget,
       }),
@@ -243,7 +243,7 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
     ]);
     // "hasProfile" = there's enough pay config to compute for THIS basis.
     const hasProfile =
-      payBasis === "hourly" ? hourlyMonthlyAnchor(p.workerType, { annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTarget }) > 0
+      payBasis === "hourly" ? hourlyMonthlyAnchor({ annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0 }) > 0
       : payBasis === "fixed_fee" ? p.monthlyFee > 0
       : p.annualCtc > 0;
     rows.push({
@@ -269,7 +269,9 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
       payBasis,
       workedMinutes,
       overtimeThresholdHours: otThresholdFor(p.employeeId),
-      hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTarget, weeklyTargetHours: p.weeklyTargetHours },
+      // RAW pay-at-target (null → 0) so the anchor can fall back to CTC/12 only
+      // when it is genuinely unset — the admin's set value always wins.
+      hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0, weeklyTargetHours: p.weeklyTargetHours },
       feeProfile: { monthlyFee: p.monthlyFee },
     });
   }

@@ -42,8 +42,11 @@ export interface SalaryProfileRow {
   // are read only for their basis (hourly → payAtTarget/weeklyTargetHours;
   // fixed_fee → monthlyFee). `weeklyTargetMinutes` is the part-time hours target.
   workerType: WorkerType;
-  monthlyPayAtTarget: number;   // hourly: ₹ at full target (default 3500)
-  weeklyTargetHours: number;    // hourly: default 27
+  monthlyPayAtTarget: number;   // hourly: ₹ at full target (default 3500 for display)
+  /** The RAW admin-set value, null when never set — lets the pay engine tell
+   *  "unset" from an explicit 3500 and fall back to CTC/12 only when truly unset. */
+  monthlyPayAtTargetRaw: number | null;
+  weeklyTargetHours: number;    // hourly: default 30 (5h × 6 days)
   monthlyFee: number;           // fixed_fee retainer
 }
 
@@ -100,7 +103,8 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
     probationEnd: toISODate(r.probationEnd),
     workerType: asWorkerType(r.workerType),
     monthlyPayAtTarget: r.monthlyPayAtTarget == null ? 3500 : Number(r.monthlyPayAtTarget),
-    weeklyTargetHours: r.weeklyTargetHours == null ? 27 : Number(r.weeklyTargetHours),
+    monthlyPayAtTargetRaw: r.monthlyPayAtTarget == null ? null : Number(r.monthlyPayAtTarget),
+    weeklyTargetHours: r.weeklyTargetHours == null ? 30 : Number(r.weeklyTargetHours),
     monthlyFee: r.monthlyFee == null ? 0 : Number(r.monthlyFee),
   }));
 }
