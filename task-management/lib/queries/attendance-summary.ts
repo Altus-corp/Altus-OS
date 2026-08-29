@@ -348,16 +348,16 @@ export async function getSelfAttendanceSummary(
   // invent a loss for them.
   const workerType = asWorkerType(emp?.workerType);
   const payBasis = payBasisFor(workerType);
+  // Only a full-timer on a fixed monthly CTC can LOSE salary — an absence docks a
+  // fixed figure. Hourly staff (part-time / half-day shift) are simply paid for
+  // the hours they work, so there is no expected amount to fall short of; a
+  // retainer never moves either. Both therefore report ₹0 lost.
   const monthlySalary =
-    payBasis === "hourly"
-      ? Number(profile?.monthlyPayAtTarget ?? 0)
-      : profile
-        ? Number(profile.annualCtc) / 12
-        : 0;
+    payBasis === "monthly_ctc" && profile ? Number(profile.annualCtc) / 12 : 0;
 
   const salaryLostForMonth = (rows: DayRow[], monthKey: string): number => {
     if (monthKey < "2026-08") return 0; // frozen/legacy months keep their paid figure
-    if (payBasis === "fixed_fee" || !(monthlySalary > 0)) return 0; // retainer / no salary
+    if (payBasis !== "monthly_ctc" || !(monthlySalary > 0)) return 0; // hourly/retainer never "lose"
     const graded = rows
       .filter((d) => d.code !== NOT_JOINED_CODE)
       .map((d) => ({
@@ -370,6 +370,7 @@ export async function getSelfAttendanceSummary(
         leftEarly: d.leftEarly,
       }));
     if (!graded.length) return 0;
+
     const recon = reconcileMonth(graded, {
       month: monthKey,
       weeklyTargetMinutes: cfg.weeklyTargetMinutes,

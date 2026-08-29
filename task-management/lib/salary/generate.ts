@@ -12,6 +12,7 @@ import {
   type PayBasis,
   earnsOvertime,
   payBasisFor,
+  hourlyMonthlyAnchor,
 } from "@/lib/attendance/worker-type";
 import { daysInMonth, fyForMonth } from "@/lib/salary/period";
 import {
@@ -74,26 +75,23 @@ export interface MonthInputRow {
 
 /** Route a MonthInputRow to the correct pure pay function by its basis. */
 export function computeForRow(r: MonthInputRow): SalaryBreakdown {
-  // ── HOUR-BASED PAY (spec §14) ────────────────────────────────────────────
-  // The primary method for anyone whose pay tracks attendance. Applies only
-  // when the month carries a schedule-derived payroll view — i.e. app-graded
-  // months. Fixed-fee (project/remote) is excluded on purpose: a retainer is
-  // not hours. Frozen historical months fall through to the legacy paths
-  // below and are never re-derived.
-  if (r.payroll && r.payBasis !== "fixed_fee" && r.payroll.monthlyTargetHours > 0) {
-    const monthlySalary =
-      r.payBasis === "hourly" ? r.hourlyProfile.monthlyPayAtTarget : r.annualCtc / 12;
-    return computeScheduleHourlySalary({
-      monthlySalary,
-      monthlyTargetHours: r.payroll.monthlyTargetHours,
-      payableHoursRaw: r.payroll.payableHoursRaw,
-      chargeableHalfDays: r.payroll.chargeableHalfDays,
-      dailyTargetHours: r.payroll.dailyTargetHours,
-      // THE overtime gate. Interns (part-time + afternoon/college shift) are
-      // paid the leftover surplus at their normal hourly rate; everyone else
-      // gets 0, so their surplus stays what it always was — credit against a
-      // short week inside the same month, never cash.
-      overtimeHours: earnsOvertime(r.workerType) ? r.payroll.netSurplusHours : 0,
+  // ── HOURLY PAY — everyone but a full-timer (Sir, 2026-08) ─────────────────
+  // Pay is `min(hourlyRate × hoursWorked, monthlyAnchor)`, where the rate is
+  // anchored to a STABLE calendar target — weeklyTargetHours × daysInMonth/7 —
+  // NOT the schedule-reconciled monthly target. That distinction is the whole
+  // fix: a schedule-less part-timer has no fixed days to grade as Absent, so the
+  // reconciled target collapses to just the days they attended and the rate
+  // explodes (a light month then pays almost the full monthly figure). The
+  // calendar target keeps the rate steady, so 27 hours is priced as 27 hours.
+  if (r.payBasis === "hourly") {
+    return computeHourlySalary({
+      monthlyPayAtTarget: hourlyMonthlyAnchor(r.workerType, {
+        annualCtc: r.annualCtc,
+        monthlyPayAtTarget: r.hourlyProfile.monthlyPayAtTarget,
+      }),
+      weeklyTargetHours: r.hourlyProfile.weeklyTargetHours,
+      daysInMonth: r.daysInMonth,
+      workedMinutes: r.workedMinutes,
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
       advances: r.input.advances,
@@ -101,12 +99,20 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
     });
   }
 
-  if (r.payBasis === "hourly") {
-    return computeHourlySalary({
-      monthlyPayAtTarget: r.hourlyProfile.monthlyPayAtTarget,
-      weeklyTargetHours: r.hourlyProfile.weeklyTargetHours,
-      daysInMonth: r.daysInMonth,
-      workedMinutes: r.workedMinutes,
+  // ── SCHEDULE-BASED PAY for the salaried full-timer (spec §14) ─────────────
+  // Only monthly-CTC staff reach here. Applies when the month carries a
+  // schedule-derived payroll view (app-graded months); frozen historical months
+  // fall through to the legacy day-based path below and are never re-derived.
+  if (r.payroll && r.payBasis === "monthly_ctc" && r.payroll.monthlyTargetHours > 0) {
+    return computeScheduleHourlySalary({
+      monthlySalary: r.annualCtc / 12,
+      monthlyTargetHours: r.payroll.monthlyTargetHours,
+      payableHoursRaw: r.payroll.payableHoursRaw,
+      chargeableHalfDays: r.payroll.chargeableHalfDays,
+      dailyTargetHours: r.payroll.dailyTargetHours,
+      // A full-timer earns no cash overtime — the surplus stays credit against a
+      // short week in the same month, so pass 0.
+      overtimeHours: earnsOvertime(r.workerType) ? r.payroll.netSurplusHours : 0,
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
       advances: r.input.advances,
@@ -217,7 +223,7 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
     ]);
     // "hasProfile" = there's enough pay config to compute for THIS basis.
     const hasProfile =
-      payBasis === "hourly" ? p.monthlyPayAtTarget > 0
+      payBasis === "hourly" ? hourlyMonthlyAnchor(p.workerType, { annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTarget }) > 0
       : payBasis === "fixed_fee" ? p.monthlyFee > 0
       : p.annualCtc > 0;
     rows.push({

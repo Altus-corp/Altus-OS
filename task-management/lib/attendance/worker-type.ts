@@ -35,9 +35,32 @@ export const EMPLOYEE_TYPE_OPTIONS: readonly WorkerType[] = [
   "hybrid",
 ] as const;
 
-/** part-time → hourly, project → fixed fee, everything else → monthly CTC. */
+/**
+ * ONLY a full-timer is paid a monthly CTC. Everyone else is paid for the hours
+ * they actually work (Sir, 2026-08): part-time, first-half and second-half all
+ * bill hourly, so a light month is a light payslip rather than a monthly figure
+ * paid for a handful of hours. Project/remote stays a fixed retainer — a
+ * retainer is not hours, and the type carries no employees anyway.
+ */
 export function payBasisFor(w: WorkerType): PayBasis {
-  return w === "hybrid" ? "hourly" : w === "project_remote" ? "fixed_fee" : "monthly_ctc";
+  return w === "full_time" ? "monthly_ctc" : w === "project_remote" ? "fixed_fee" : "hourly";
+}
+
+/**
+ * The monthly figure that anchors an HOURLY worker's rate and cap:
+ * `hourlyRate = anchor ÷ (weeklyTargetHours × daysInMonth/7)`, pay capped at the
+ * anchor. A part-timer (hybrid) is anchored to their agreed monthly_pay_at_target;
+ * the half-day shift staff (first/second_half) carry a CTC instead, so they
+ * anchor to CTC/12. Kept beside `payBasisFor` so "which figure anchors this
+ * person's pay" stays one branch point rather than a rule copied into payroll.
+ */
+export function hourlyMonthlyAnchor(
+  w: WorkerType,
+  p: { annualCtc: number; monthlyPayAtTarget: number },
+): number {
+  const ctcMonthly = p.annualCtc > 0 ? p.annualCtc / 12 : 0;
+  if (w === "hybrid") return p.monthlyPayAtTarget > 0 ? p.monthlyPayAtTarget : ctcMonthly;
+  return ctcMonthly > 0 ? ctcMonthly : p.monthlyPayAtTarget;
 }
 
 /** part-time → hours target, project → work sessions, else day grading. */
