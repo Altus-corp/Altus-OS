@@ -178,6 +178,7 @@ function CategoryRows({
                 <td className="border-l border-gray-100" />
                 <td className="px-2 py-1 text-center">
                   <WorkloadCountCell
+                    tone="red"
                     value={value}
                     target={target}
                     denominator={quota != null ? "target" : "share"}
@@ -262,6 +263,7 @@ function MemberRow({
             <React.Fragment key={f.key}>
               <td className="border-l border-gray-100 px-2 py-1.5 text-center">
                 <WorkloadCountCell
+                  tone="red"
                   value={split.self}
                   target={selfTarget}
                   creatorId={member.employeeId}
@@ -272,6 +274,7 @@ function MemberRow({
               </td>
               <td className="px-2 py-1.5 text-center">
                 <WorkloadCountCell
+                  tone="red"
                   value={out}
                   target={outTarget}
                   creatorId={member.employeeId}
@@ -287,6 +290,7 @@ function MemberRow({
                     which is why this cell had none at all. `totalTarget` is a
                     single coherent number instead. */}
                 <WorkloadCountCell
+                  tone="red"
                   value={split.total}
                   target={totalTarget(targets, f.key)}
                   creatorId={member.employeeId}
@@ -302,15 +306,13 @@ function MemberRow({
         <td className="border-l border-gray-100 px-2 py-1.5 text-center">
           {/* Standalone count, matched to the numerator scale beside it —
               size and weight in classes because an inline fontSize cannot
-              carry a `md:` step and would override one. Colour unchanged. */}
+              carry a `md:` step and would override one. Brand red, with the
+              rest of this board's figures. */}
           <span
             className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              color:
-                member.createdTotal === 0
-                  ? "var(--color-ink-subtle)"
-                  : "var(--color-ink-strong)",
+              color: "var(--color-altus-red)",
             }}
           >
             {member.createdTotal}
@@ -505,6 +507,7 @@ function ManagerRow({
           return (
             <td key={f.key} className="px-2 py-2.5 text-center">
               <WorkloadCountCell
+                tone="red"
                 value={actual}
                 target={target}
                 creatorId={row.managerId}
@@ -524,7 +527,7 @@ function ManagerRow({
             className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              color: "var(--color-ink-strong)",
+              color: "var(--color-altus-red)",
             }}
           >
             {row.members.reduce((s, m) => s + m.createdTotal, 0)}
@@ -647,6 +650,7 @@ function TransposedActivityTable({
                 return (
                   <td key={r.managerId} className="whitespace-nowrap px-2 py-2.5 text-center">
                     <WorkloadCountCell
+                      tone="red"
                       value={actual}
                       target={target}
                       creatorId={r.managerId}
@@ -668,7 +672,8 @@ function TransposedActivityTable({
             {rows.map((r) => (
               <td
                 key={r.managerId}
-                className="px-2 py-2.5 text-center text-base font-black tabular-nums text-ink-strong md:text-lg"
+                className="px-2 py-2.5 text-center text-base font-black tabular-nums md:text-lg"
+                style={{ color: "var(--color-altus-red)" }}
               >
                 {r.members.reduce((s, m) => s + m.createdTotal, 0)}
               </td>

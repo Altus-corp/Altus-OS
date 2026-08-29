@@ -236,6 +236,7 @@ export function WorkloadCountCell({
    *  the cell than its coordinates do (a manager's whole line, say). */
   sentence: sentenceOverride,
   denominator = "target",
+  tone = "attainment",
 }: {
   value: number;
   /** Null for every category that carries no quota. */
@@ -262,6 +263,20 @@ export function WorkloadCountCell({
    * neutral ink; only quotas are graded. The tooltip spells out which is which.
    */
   denominator?: "target" | "share";
+  /**
+   * COLOUR — `attainment` (default) or `red`.
+   *
+   * `attainment` is the green >=100% / amber >=50% / red scale documented at
+   * the top of this file: the colour IS the reading, which is how a wall of
+   * counts becomes scannable.
+   *
+   * `red` paints every figure in the brand red regardless of performance, and
+   * is opt-in per table rather than global for a reason. This cell is shared
+   * by both delegation boards precisely so one figure cannot read two ways on
+   * one screen; making the choice a prop keeps that property visible instead
+   * of hiding it behind a hardcoded palette that only one caller wanted.
+   */
+  tone?: "attainment" | "red";
 }) {
   const meta = WORKLOAD_FAMILIES.find((f) => f.key === family)!;
   const rel =
@@ -300,14 +315,26 @@ export function WorkloadCountCell({
      one. The denominator keeps that colour too and takes `opacity-80` for the
      recession the brief asks of it, rather than a slate that would drop the
      attainment signal from half the cell. */
+  const red = tone === "red";
+
+  /* One red, and it is the brand token the rest of the app reads from rather
+     than a second near-identical hex. `--color-altus-red` is #E10600; the
+     brief's #dc2626 is Tailwind's `red-600`, a different red that would sit
+     beside the CTA buttons and the accent rail looking almost — but not
+     quite — the same. Same call as the section nav's active pill.
+
+     The denominator drops `opacity-80` here: the brief asks for
+     `text-red-600/80`, and keeping both would compound to 64% and grey the
+     slash out rather than recede it. */
   const body = (
     <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap leading-none">
       <span
-        className="text-base font-black tabular-nums md:text-lg"
+        className={`tabular-nums md:text-lg ${red ? "text-base font-extrabold" : "text-base font-black"}`}
         style={{
           fontFamily: "var(--font-display), system-ui, sans-serif",
-          color:
-            target != null && !isShare
+          color: red
+            ? "var(--color-altus-red)"
+            : target != null && !isShare
               ? attainColor(value, target)
               : hero
                 ? "var(--color-ink-strong)"
@@ -320,8 +347,14 @@ export function WorkloadCountCell({
       </span>
       {target != null && (
         <span
-          className="text-xs font-bold tabular-nums opacity-80 md:text-sm"
-          style={{ color: isShare ? "var(--color-ink-subtle)" : attainColor(value, target) }}
+          className={`text-xs font-bold tabular-nums md:text-sm ${red ? "" : "opacity-80"}`}
+          style={{
+            color: red
+              ? "color-mix(in srgb, var(--color-altus-red) 80%, transparent)"
+              : isShare
+                ? "var(--color-ink-subtle)"
+                : attainColor(value, target),
+          }}
         >
           /{target}
         </span>
