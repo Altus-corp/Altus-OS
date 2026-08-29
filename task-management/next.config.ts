@@ -46,6 +46,18 @@ const SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
+  // Server Actions receive multipart posts carrying file uploads (the onboarding
+  // form alone requires selfie / Aadhaar / PAN / cancelled-cheque attachments). Next's
+  // DEFAULT Server Action body cap is 1 MB, which silently rejected every onboarding
+  // submit before the action ran — yet the form allows up to 25 MB per file (MAX_BYTES).
+  // Raise the framework cap to match. NOTE: the HOST may still impose its own request-
+  // body limit (Vercel serverless functions cap around 4.5 MB); files above the host
+  // limit need a direct-to-storage upload, not a Server Action post.
+  experimental: {
+    serverActions: {
+      bodySizeLimit: "25mb",
+    },
+  },
   /**
    * TYPED ROUTES ARE OFF — the app outgrew them.
    *
