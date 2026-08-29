@@ -329,8 +329,8 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
 /** A titled group inside the expanded breakdown. */
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="mt-2 first:mt-0">
-      <p className="px-3 pb-0.5 pt-2 text-[10.5px] font-black uppercase tracking-[0.1em] text-ink-subtle">
+    <div className="mt-5 first:mt-1">
+      <p className="px-3 pb-1 pt-2 text-[14.5px] font-bold uppercase tracking-[0.14em] text-ink-muted">
         {title}
       </p>
       {children}
