@@ -75,15 +75,6 @@ const CRITICAL_RATE = 50;
  *  would put the wrong name in front of a manager. */
 const MIN_SAMPLE = 3;
 
-/** The on-time bar fill. CRITICAL_RATE and 80 are the same two thresholds the
- *  flat table's rate pill used before this layout replaced it, kept so the
- *  colour a reader learned there still means the same thing here. */
-function rateBar(rate: number): string {
-  if (rate < CRITICAL_RATE) return "bg-rose-600";
-  if (rate < 80) return "bg-rose-400";
-  return "bg-amber-400";
-}
-
 /** Ranks 1-3, as full cards down the left column. */
 const FEATURED_COUNT = 3;
 
@@ -96,6 +87,12 @@ const FEATURED_COUNT = 3;
  * under it would say all three are equally urgent, which is the opposite of
  * what a ranked list is for.
  */
+/* ONE ACCENT, ON RANK 1 ONLY. Ranks 2 and 3 were rose-tinted too, and at -50
+   and -100 that wash read as decoration rather than as ranking — three chips
+   competing to be the warning, while the seven neutral rows on the right made
+   the left column look like a different card. Rank 1 keeps its mark and its
+   rose ring; the other two are slate, exactly like Top Performers' silver and
+   bronze are quieter than its gold. */
 const PULL_UP = {
   1: {
     mark: "⚠️",
@@ -106,14 +103,14 @@ const PULL_UP = {
   2: {
     mark: null,
     label: "2nd",
-    ring: "ring-rose-200",
-    chip: "border-rose-100 bg-rose-50/70 text-rose-600",
+    ring: "ring-slate-300",
+    chip: "border-slate-200 bg-slate-50 text-slate-700",
   },
   3: {
     mark: null,
     label: "3rd",
-    ring: "ring-rose-100",
-    chip: "border-rose-100 bg-rose-50/50 text-rose-600",
+    ring: "ring-slate-200",
+    chip: "border-slate-200 bg-slate-50 text-slate-600",
   },
 } as const;
 
@@ -420,25 +417,39 @@ function FeaturedCard({
         className="mt-3 flex items-baseline gap-2 border-t border-slate-100 pt-3"
         title={`${person.done} dated completions — ${person.late} of them late`}
       >
-        <span className="text-3xl font-black tracking-tight tabular-nums text-rose-600">
+        {/* text-2xl / font-bold / slate-900 — Top Performers' exact treatment.
+            This was text-3xl font-black in rose-600, which made the count the
+            loudest thing in the section and coloured a neutral fact (how many
+            tasks someone closed) as though the NUMBER were the alarm. The rank
+            badge is the alarm; the count is just a count. */}
+        <span className="text-2xl font-bold tracking-tight tabular-nums text-slate-900">
           {animated.toLocaleString("en-IN")}
         </span>
         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
           completed
         </span>
       </span>
+      {/* The same three figures Top Performers' podium card carries, in the
+          same order and the same type: the rate, the fraction it came from,
+          then the average. The FRACTION was missing here — a bare "18% on
+          time" is a mystery where "18% on time (2/11)" is a fact, and it is
+          the one thing that tells a reader whether the percentage is built on
+          a sample worth acting on. */}
       <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] font-bold">
         <span
-          className={person.rate < CRITICAL_RATE ? "text-rose-600" : "text-amber-600"}
+          className="text-slate-700"
           title={`${person.onTime} of ${person.done} dated completions landed on time`}
         >
           {person.rate}% on time
+          <span className="ml-1 font-semibold text-slate-400">
+            ({person.onTime}/{person.done})
+          </span>
         </span>
         <span aria-hidden className="text-slate-300">
           ·
         </span>
         <span className="text-slate-500">
-          {person.avgDaysLate != null ? `+${person.avgDaysLate}d avg delay` : "no avg delay"}
+          {person.avgDaysLate != null ? `${person.avgDaysLate.toFixed(1)}d avg` : "N/A avg"}
         </span>
       </span>
     </button>
@@ -469,7 +480,9 @@ function PullUpRow({
       >
         {/* Left — rank · avatar · name · department */}
         <span className="flex min-w-0 items-center gap-3">
-          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-rose-100 text-xs font-bold tabular-nums text-rose-700">
+          {/* Neutral, exactly as Top Performers' — a rose badge on every row
+              turned seven rows into seven warnings. */}
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-bold tabular-nums text-slate-700">
             {person.rank}
           </span>
           {/* 28px as a NUMBER prop — Avatar ignores an h-7/w-7 class, and a
@@ -516,23 +529,28 @@ function PullUpRow({
               same x on every row. Hidden below md. */}
           <span className="hidden h-1.5 w-[80px] overflow-hidden rounded-full bg-slate-100 md:block md:w-[100px]">
             <span
-              className={`block h-full rounded-full transition-all ${rateBar(person.rate)}`}
+              className="block h-full rounded-full bg-slate-300 transition-all"
               style={{ width: `${person.rate}%` }}
             />
           </span>
           {/* `w-24 text-right` stays: it is what keeps the count pills in a
               column instead of stepping sideways as the percentage gains or
               loses a digit. */}
+          {/* NEUTRAL, and deliberately not Top Performers' emerald. That green
+              means "on time is good news" — true on that card, false on this
+              one, where an 18% rate painted emerald would read as a pass.
+              Slate states the number without grading it. */}
           <span
-            className={`hidden w-24 text-right text-[12px] font-bold tabular-nums md:block ${
-              person.rate < CRITICAL_RATE ? "text-rose-600" : "text-amber-600"
-            }`}
+            className="hidden w-24 text-right text-[12px] font-bold tabular-nums text-slate-700 md:block"
             title={`${person.onTime} of ${person.done} dated completions landed on time`}
           >
             {person.rate}% on time
           </span>
+          {/* Top Performers' pill shape and weight, in slate rather than its
+              emerald: a LOW count is not good news, and green would say the
+              opposite of what this card is for. */}
           <span
-            className="rounded-lg border border-rose-200 bg-rose-100 px-3 py-1 text-sm font-extrabold tabular-nums text-rose-800"
+            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1 text-sm font-bold tabular-nums text-slate-700"
             title={`${person.done} dated completions — ${person.late} of them late`}
           >
             {person.done.toLocaleString("en-IN")}
