@@ -207,14 +207,42 @@ export function DashboardSectionNav() {
       if (next) setActive(next);
     };
 
+    /* THE LAST SECTION CAN NEVER REACH THE LINE, so it needs a floor.
+
+       Delivered on Time is the final block on the page: there is nothing under
+       it to scroll, so at the very bottom its top still sits well below the
+       detection line and it never counts as STARTED. People To Pull Up, which
+       did cross, stays the winner — and the pill stays wrong for the whole last
+       screenful no matter how the band is tuned. This is structural, not a
+       margin that needs another 5%.
+
+       At the true bottom of the document the answer is not in doubt: the last
+       section present IS the one being read. `-2` absorbs the sub-pixel
+       rounding that browsers introduce at fractional zoom, where
+       innerHeight + scrollY lands a hair under scrollHeight and a strict
+       comparison never fires. */
+    const atPageBottom = () =>
+      window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+
+    const sync = () => {
+      // A click owns the highlight until its scroll settles.
+      if (scrollingTo.current) return;
+      if (atPageBottom()) {
+        const last = present[present.length - 1];
+        if (last) {
+          setActive(last);
+          return;
+        }
+      }
+      pickActive();
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
+        // The map is updated FIRST, even mid-click, so the observer resumes
+        // with an accurate picture instead of whatever it last saw before it.
         for (const e of entries) intersecting.set(e.target.id, e.isIntersecting);
-        // A click owns the highlight until its scroll settles — but the map is
-        // updated FIRST, so the observer resumes with an accurate picture
-        // instead of whatever it last saw before the click.
-        if (scrollingTo.current) return;
-        pickActive();
+        sync();
       },
       // The top inset MUST track the pinned chrome. It was a hardcoded -72px,
       // set when this bar was the only thing pinned; now the filter bar is
@@ -222,14 +250,43 @@ export function DashboardSectionNav() {
       // while the observer still calls it visible — and lights the wrong pill.
       // Same measurement the scroll offset uses, so the band and the landing
       // position can never disagree.
-      { rootMargin: `-${detectionInset}px 0px -50% 0px`, threshold: [0, 0.3] },
+      { rootMargin: `-${detectionInset}px 0px -65% 0px`, threshold: [0, 0.3] },
     );
 
     for (const id of present) {
       const el = document.getElementById(id);
       if (el) observer.observe(el);
     }
-    return () => observer.disconnect();
+
+    /* An IntersectionObserver fires only when an intersection CHANGES, and
+       arriving at the bottom of the page changes none — the last section was
+       already visible on the way down. So the bottom-of-page case needs a
+       scroll listener; there is no observer configuration that reports it.
+
+       rAF-throttled and passive: at most one recompute per painted frame, and
+       the listener never blocks the scroll it is watching. `sync` is a handful
+       of getBoundingClientRect reads over the sections currently on screen,
+       which is cheap at that rate. */
+    let queued = false;
+    const onScroll = () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        sync();
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    // Settle the pill against the position the page is ALREADY at — a reload
+    // part-way down the page fires no scroll event.
+    sync();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
   }, [present, detectionInset]);
 
   const go = React.useCallback((id: string) => {
