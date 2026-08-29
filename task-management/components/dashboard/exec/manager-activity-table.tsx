@@ -24,6 +24,7 @@ import {
   WORKLOAD_FAMILIES,
   WORKLOAD_RELATIONS,
   cellTarget,
+  totalTarget,
   type WorkloadFamily,
 } from "@/lib/dashboard/creator-workload-contract";
 import {
@@ -162,7 +163,13 @@ function CategoryRows({
           </td>
           {WORKLOAD_FAMILIES.map((f) => {
             const value = member.created[f.key][rel.key];
-            const target = cellTarget(targets, f.key, rel.key, member.directReports);
+            /* Quota where one exists; otherwise this relation's slice of the
+               person's own family total, so every sub-row reads x/y. See the
+               `denominator` prop in workload-cell.tsx for why a share must not
+               borrow the attainment palette. */
+            const quota = cellTarget(targets, f.key, rel.key, member.directReports);
+            const famTotal = member.created[f.key].total;
+            const target = quota ?? famTotal;
             return (
               // A category is ONE number, so it sits under the family's middle
               // sub-column rather than being repeated across all three: three
@@ -173,6 +180,7 @@ function CategoryRows({
                   <WorkloadCountCell
                     value={value}
                     target={target}
+                    denominator={quota != null ? "target" : "share"}
                     creatorId={member.employeeId}
                     creatorName={member.employeeName}
                     family={f.key}
@@ -273,12 +281,14 @@ function MemberRow({
                 />
               </td>
               <td className="px-2 py-1.5 text-center">
-                {/* No target on the family total: Self Created and Delegated
-                    Out are two quotas against two different denominators, and
-                    adding them would compare a sum to neither. */}
+                {/* The window's family quota, NOT Self + Delegated Out. Adding
+                    those two would compare a sum to neither denominator — the
+                    Self rate is per-day and the Downward rate is per-window —
+                    which is why this cell had none at all. `totalTarget` is a
+                    single coherent number instead. */}
                 <WorkloadCountCell
                   value={split.total}
-                  target={null}
+                  target={totalTarget(targets, f.key)}
                   creatorId={member.employeeId}
                   creatorName={member.employeeName}
                   family={f.key}

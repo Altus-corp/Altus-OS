@@ -235,6 +235,7 @@ export function WorkloadCountCell({
   /** Overrides the generated sentence — used where the caller knows more about
    *  the cell than its coordinates do (a manager's whole line, say). */
   sentence: sentenceOverride,
+  denominator = "target",
 }: {
   value: number;
   /** Null for every category that carries no quota. */
@@ -245,6 +246,22 @@ export function WorkloadCountCell({
   relation: WorkloadRelation | "total" | "delegated";
   hero?: boolean;
   sentence?: string;
+  /**
+   * WHAT THE DENOMINATOR MEANS — and the reason this prop has to exist.
+   *
+   * Every cell now reads x/y, but not every y is a quota. Self and Downward
+   * are the only two categories the business sets a number for; Counterpart,
+   * Upward and Founder measure where work FLOWED, and inventing a target for
+   * them would put a pass/fail on a figure nobody is graded on.
+   *
+   * So those cells take `share`: the denominator is the person's own total for
+   * that family, and the cell reads "6 of the 150 tasks they created". Same
+   * x/y shape, different meaning — which is exactly why a share does NOT take
+   * the attainment palette. A 6-of-150 share painted red would say "4% of
+   * target, failing" about a number that has no target at all. Shares stay in
+   * neutral ink; only quotas are graded. The tooltip spells out which is which.
+   */
+  denominator?: "target" | "share";
 }) {
   const meta = WORKLOAD_FAMILIES.find((f) => f.key === family)!;
   const rel =
@@ -252,14 +269,17 @@ export function WorkloadCountCell({
       ? null
       : WORKLOAD_RELATIONS.find((r) => r.key === relation)!;
 
-  const targetClause = target != null ? ` out of a target of ${target}` : "";
+  const isShare = denominator === "share" && target != null;
+  const targetClause = target != null && !isShare ? ` out of a target of ${target}` : "";
   const sentence =
     sentenceOverride ??
-    (rel
-      ? `${creatorName} created ${value} ${meta.noun}${targetClause} for ${rel.phrase} in this window.`
-      : relation === "delegated"
-        ? `${creatorName} delegated out ${value} ${meta.noun}${targetClause} to other people in this window.`
-        : `${creatorName} created ${value} ${meta.noun} in total in this window.`);
+    (isShare && rel
+      ? `${value} of the ${target} ${meta.noun} ${creatorName} created in this window went to ${rel.phrase}. This category carries no target.`
+      : rel
+        ? `${creatorName} created ${value} ${meta.noun}${targetClause} for ${rel.phrase} in this window.`
+        : relation === "delegated"
+          ? `${creatorName} delegated out ${value} ${meta.noun}${targetClause} to other people in this window.`
+          : `${creatorName} created ${value} ${meta.noun}${targetClause} in total in this window.`);
 
   /* ── THE RATIO, UPSCALED ─────────────────────────────────────────────────
      Size and weight moved OUT of the style object and into classes. They had
@@ -287,7 +307,7 @@ export function WorkloadCountCell({
         style={{
           fontFamily: "var(--font-display), system-ui, sans-serif",
           color:
-            target != null
+            target != null && !isShare
               ? attainColor(value, target)
               : hero
                 ? "var(--color-ink-strong)"
@@ -301,7 +321,7 @@ export function WorkloadCountCell({
       {target != null && (
         <span
           className="text-xs font-bold tabular-nums opacity-80 md:text-sm"
-          style={{ color: attainColor(value, target) }}
+          style={{ color: isShare ? "var(--color-ink-subtle)" : attainColor(value, target) }}
         >
           /{target}
         </span>

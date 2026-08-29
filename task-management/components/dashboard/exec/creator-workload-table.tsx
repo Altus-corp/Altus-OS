@@ -16,6 +16,8 @@ import {
   WORKLOAD_FAMILIES,
   WORKLOAD_RELATIONS,
   cellTarget,
+  totalTarget,
+  grandTotalTarget,
   splitOf,
   sortWorkloadRows,
   type CreatorWorkloadBoard,
@@ -26,6 +28,7 @@ import {
 // delegation board's, so the same figure cannot read two ways on one screen.
 import {
   WorkloadCountCell,
+  attainColor,
   SortHead,
   HEAD_MAIN,
   nextSortConfig,
@@ -82,9 +85,10 @@ function EmployeeRow({
         </td>
         {WORKLOAD_FAMILIES.map((f) => (
           <td key={f.key} className="px-2 py-2.5 text-center">
+            {/* The window's own quota for this family — see totalTarget. */}
             <WorkloadCountCell
               value={splitOf(row, f.key).total}
-              target={null}
+              target={totalTarget(targets, f.key)}
               creatorId={row.employeeId}
               creatorName={row.employeeName}
               family={f.key}
@@ -93,14 +97,27 @@ function EmployeeRow({
           </td>
         ))}
         <td className="px-2 py-2.5 text-center">
-          <span
-            className="text-base font-black tabular-nums md:text-lg"
-            style={{
-              fontFamily: "var(--font-display), system-ui, sans-serif",
-              color: row.grandTotal === 0 ? "var(--color-ink-subtle)" : "var(--color-ink-strong)",
-            }}
-          >
-            {row.grandTotal}
+          {/* Hand-drawn rather than a WorkloadCountCell: this column spans all
+              three families, so it has no single `family` to link or phrase a
+              tooltip with. The x/y TYPOGRAPHY is copied exactly — same sizes,
+              same weights, same opacity-80 on the denominator — so it reads as
+              one column with the cells beside it. */}
+          <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap leading-none">
+            <span
+              className="text-base font-black tabular-nums md:text-lg"
+              style={{
+                fontFamily: "var(--font-display), system-ui, sans-serif",
+                color: attainColor(row.grandTotal, grandTotalTarget(targets)),
+              }}
+            >
+              {row.grandTotal}
+            </span>
+            <span
+              className="text-xs font-bold tabular-nums opacity-80 md:text-sm"
+              style={{ color: attainColor(row.grandTotal, grandTotalTarget(targets)) }}
+            >
+              /{grandTotalTarget(targets)}
+            </span>
           </span>
         </td>
         <td className="px-2 py-2.5 text-center">
@@ -132,25 +149,43 @@ function EmployeeRow({
                 </span>
               </span>
             </td>
-            {WORKLOAD_FAMILIES.map((f) => (
-              <td key={f.key} className="px-2 py-1.5 text-center">
-                <WorkloadCountCell
-                  value={splitOf(row, f.key)[rel.key]}
-                  target={cellTarget(targets, f.key, rel.key, row.directReports)}
-                  creatorId={row.employeeId}
-                  creatorName={row.employeeName}
-                  family={f.key}
-                  relation={rel.key}
-                />
-              </td>
-            ))}
+            {WORKLOAD_FAMILIES.map((f) => {
+              /* Quota where one exists; otherwise the person's own family
+                 total, so the cell still reads x/y — "6 of the 150 they
+                 created". Counterpart, Upward and Founder have no target by
+                 design, and Downward has none for someone with no reports. */
+              const quota = cellTarget(targets, f.key, rel.key, row.directReports);
+              const famTotal = splitOf(row, f.key).total;
+              return (
+                <td key={f.key} className="px-2 py-1.5 text-center">
+                  <WorkloadCountCell
+                    value={splitOf(row, f.key)[rel.key]}
+                    target={quota ?? famTotal}
+                    denominator={quota != null ? "target" : "share"}
+                    creatorId={row.employeeId}
+                    creatorName={row.employeeName}
+                    family={f.key}
+                    relation={rel.key}
+                  />
+                </td>
+              );
+            })}
             {/* Upscaled with the rest, but it keeps `text-slate-400`: colour is what
-                makes this subtotal subordinate to the counts beside it, and
-                colour is the one thing the brief marks off-limits. */}
-            <td className="px-2 py-1.5 text-center text-base font-black tabular-nums text-slate-400 md:text-lg">
-              {splitOf(row, "goals")[rel.key] +
-                splitOf(row, "tasks")[rel.key] +
-                splitOf(row, "commitments")[rel.key]}
+                makes this subtotal subordinate to the counts beside it.
+                A SHARE, never a target — this is one relation's slice of
+                everything the person created, so it stays neutral like the
+                cells it sums. */}
+            <td className="px-2 py-1.5 text-center">
+              <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap leading-none text-slate-400">
+                <span className="text-base font-black tabular-nums md:text-lg">
+                  {splitOf(row, "goals")[rel.key] +
+                    splitOf(row, "tasks")[rel.key] +
+                    splitOf(row, "commitments")[rel.key]}
+                </span>
+                <span className="text-xs font-bold tabular-nums opacity-80 md:text-sm">
+                  /{row.grandTotal}
+                </span>
+              </span>
             </td>
             <td />
           </tr>
@@ -168,9 +203,14 @@ function EmployeeRow({
  */
 function TransposedTable({
   rows,
+  targets,
   resolveAvatar,
 }: {
   rows: CreatorWorkloadRow[];
+  /* Threaded in for the denominators. This view shows the same totals as the
+     upright one, so it has to show the same fractions — a number that gains a
+     denominator when you flip the table is two different figures. */
+  targets: ActivityTargets;
   resolveAvatar: (id: string) => string | null;
 }) {
   return (
@@ -199,7 +239,7 @@ function TransposedTable({
                 <td key={r.employeeId} className="px-2 py-2.5 text-center">
                   <WorkloadCountCell
                     value={splitOf(r, f.key).total}
-                    target={null}
+                    target={totalTarget(targets, f.key)}
                     creatorId={r.employeeId}
                     creatorName={r.employeeName}
                     family={f.key}
@@ -214,11 +254,21 @@ function TransposedTable({
               G.T.
             </td>
             {rows.map((r) => (
-              <td
-                key={r.employeeId}
-                className="px-2 py-2.5 text-center text-base font-black tabular-nums text-slate-900 md:text-lg"
-              >
-                {r.grandTotal}
+              <td key={r.employeeId} className="px-2 py-2.5 text-center">
+                <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap leading-none">
+                  <span
+                    className="text-base font-black tabular-nums md:text-lg"
+                    style={{ color: attainColor(r.grandTotal, grandTotalTarget(targets)) }}
+                  >
+                    {r.grandTotal}
+                  </span>
+                  <span
+                    className="text-xs font-bold tabular-nums opacity-80 md:text-sm"
+                    style={{ color: attainColor(r.grandTotal, grandTotalTarget(targets)) }}
+                  >
+                    /{grandTotalTarget(targets)}
+                  </span>
+                </span>
               </td>
             ))}
           </tr>
@@ -455,7 +505,7 @@ export function CreatorWorkloadTable({
       {!showLoading && state.kind === "ok" && rows.length > 0 && targets && (
         <Tooltip.Provider delayDuration={200} skipDelayDuration={300}>
           {isTransposed ? (
-            <TransposedTable rows={rows} resolveAvatar={resolveAvatar} />
+            <TransposedTable rows={rows} targets={targets} resolveAvatar={resolveAvatar} />
           ) : (
             <div className="max-h-[600px] overflow-auto rounded-xl border border-slate-200/70">
               <table className="min-w-full border-collapse">
