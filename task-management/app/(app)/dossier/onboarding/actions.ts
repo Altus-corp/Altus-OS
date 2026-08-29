@@ -118,8 +118,34 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
   const uploadedPaths: string[] = [];
 
   for (const key of ONB_FILE_KEYS) {
+    // (a) a file already uploaded DIRECTLY to storage — the browser sent the
+    // bytes to Supabase via a signed URL (createOnboardingUploadUrl) and posted
+    // back only the resulting path. This is the normal path now; it keeps the
+    // Server Action body tiny so large scans/photos submit at all. The path is
+    // trusted only when it sits under THIS employee's onboarding prefix, so a
+    // crafted ref can't point the record at someone else's object.
+    const uploadedRaw = String(form.get(`${key}__uploaded`) ?? "").trim();
+    if (uploadedRaw) {
+      let ref: { path?: string; fileName?: string; mime?: string | null; size?: number } | null = null;
+      try {
+        ref = JSON.parse(uploadedRaw);
+      } catch {
+        ref = null;
+      }
+      const prefix = `dossier/onboarding/${employeeId}/`;
+      if (ref?.path && ref.path.startsWith(prefix)) {
+        files[key] = {
+          path: ref.path,
+          fileName: (ref.fileName ?? "file").slice(0, 200),
+          mime: ref.mime ?? null,
+          size: typeof ref.size === "number" ? ref.size : null,
+        };
+        continue;
+      }
+      // Malformed or out-of-prefix — ignore and fall through to link/existing.
+    }
     const file = form.get(key);
-    // (a) an uploaded file wins
+    // (b) a File posted through the action body (legacy / small-file fallback)
     if (file instanceof File && file.size > 0) {
       if (file.size > MAX_BYTES) return { ok: false, error: `“${key}” exceeds 25 MB.` };
       if (DISALLOWED_EXTENSIONS.test(file.name) || (file.type && DISALLOWED_MIME.has(file.type))) {
@@ -139,7 +165,7 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
       files[key] = { path, fileName: file.name.slice(0, 200), mime: file.type || null, size: file.size };
       continue;
     }
-    // (b) else a pasted Drive / URL link
+    // (c) else a pasted Drive / URL link
     const link = String(form.get(`${key}__link`) ?? "").trim();
     if (link) {
       if (!/^https?:\/\//i.test(link)) return { ok: false, error: `“${key}” link must start with http(s)://` };
@@ -224,6 +250,61 @@ export async function submitOnboarding(form: FormData): Promise<Result<{ status:
   revalidatePath("/hr/my-forms");
   revalidatePath("/hr/all-forms");
   return { ok: true, status };
+}
+
+/**
+ * Mint a short-lived signed UPLOAD url so the BROWSER sends an onboarding
+ * attachment straight to Supabase Storage, never through the Server Action body.
+ *
+ * WHY: a Server Action post is capped — Next defaults to 1 MB, and the host
+ * (Vercel) caps its function request bodies around 4.5 MB regardless of config.
+ * Onboarding needs several scans/photos, so routing the bytes through
+ * `submitOnboarding` made large forms impossible to submit. The client uploads to
+ * the returned URL, then posts back only the storage PATH (a few bytes), which
+ * `submitOnboarding` picks up as `<key>__uploaded`.
+ *
+ * Authorization mirrors submitOnboarding exactly: self, admin, or HR staff, for
+ * the named employee only. The path is built HERE, under that employee's own
+ * onboarding prefix, so the client can neither choose the bucket nor land the
+ * object in someone else's folder.
+ */
+export async function createOnboardingUploadUrl(input: {
+  employeeId: string;
+  key: string;
+  fileName: string;
+  mime?: string | null;
+  size?: number;
+}): Promise<Result<{ path: string; token: string; bucket: string }>> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id, "write");
+  if (limited) return limited;
+
+  const employeeId = String(input.employeeId ?? "");
+  if (!z.string().uuid().safeParse(employeeId).success) return { ok: false, error: "Missing employee." };
+  if (employeeId !== me.id && !isAdmin(me) && !(await isHrStaff(me).catch(() => false))) {
+    return { ok: false, error: "Forbidden" };
+  }
+  if (!ONB_FILE_KEYS.includes(input.key)) return { ok: false, error: "Unknown attachment." };
+
+  const size = Number(input.size ?? 0);
+  if (size > MAX_BYTES) return { ok: false, error: `“${input.key}” exceeds 25 MB.` };
+
+  const fileName = String(input.fileName ?? "");
+  const mime = input.mime ?? "";
+  if (DISALLOWED_EXTENSIONS.test(fileName) || (mime && DISALLOWED_MIME.has(mime))) {
+    return { ok: false, error: "That file type is not allowed." };
+  }
+
+  const path = `dossier/onboarding/${employeeId}/${input.key}-${crypto.randomUUID()}/${safeName(fileName)}`;
+  try {
+    const { data, error } = await getSupabaseAdmin()
+      .storage.from(DOCUMENTS_BUCKET)
+      .createSignedUploadUrl(path);
+    if (error || !data) return { ok: false, error: error?.message ?? "Could not start upload." };
+    return { ok: true, path, token: data.token, bucket: DOCUMENTS_BUCKET };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /**

@@ -12,7 +12,8 @@ import {
   parseRepeaterRows, isRepeaterRowComplete, type OnbField,
 } from "@/lib/dossier/onboarding-schema";
 import type { OnboardingView } from "@/lib/queries/onboarding";
-import { submitOnboarding } from "@/app/(app)/dossier/onboarding/actions";
+import { submitOnboarding, createOnboardingUploadUrl } from "@/app/(app)/dossier/onboarding/actions";
+import { getSupabaseClient } from "@/lib/supabase/browser";
 import { useAutosave } from "@/components/hr/forms/use-autosave";
 import { SaveIndicator } from "@/components/hr/forms/save-indicator";
 
@@ -122,7 +123,8 @@ export function OnboardingForm({ initial, backHref }: { initial: OnboardingView;
   async function save(status: "draft" | "submitted") {
     if (busy) return;
 
-    // Client-side gate — mirror the server min-N-complete-rows rule (repeaters).
+    // Client-side gate, mirroring the server's submit rules. Run BEFORE any file
+    // upload so we never push bytes to storage for a form the server will reject.
     if (status === "submitted") {
       for (const f of repeaterFields) {
         const complete = (repeaters[f.key] ?? []).filter((row) => isRepeaterRowComplete(f, row)).length;
@@ -133,9 +135,50 @@ export function OnboardingForm({ initial, backHref }: { initial: OnboardingView;
           return;
         }
       }
+      // Required text + attachments. An attachment is satisfied by a newly picked
+      // file, a pasted link, OR a file already stored from a previous save.
+      for (const f of ONB_ALL_FIELDS) {
+        if (!f.required) continue;
+        if (f.type === "repeater") continue; // handled above
+        if (f.type === "file") {
+          const has = !!picked[f.key] || !!links[f.key]?.trim() || !!initial.files[f.key]?.signedUrl || !!initial.files[f.key]?.fileName;
+          if (!has) {
+            fireToast({ message: `“${f.label}” is required (attach a file or paste a link).`, type: "error" });
+            return;
+          }
+          continue;
+        }
+        // sameAsPermanent auto-fills the current-address fields — treat them as
+        // present when the toggle is on.
+        const autofilled = sameAsPerm && PERM_TO_CURR.some(([, c]) => c === f.key);
+        if (!autofilled && !String(values[f.key] ?? "").trim()) {
+          fireToast({ message: `“${f.label}” is required.`, type: "error" });
+          return;
+        }
+      }
     }
 
     setBusy(status);
+
+    // Upload any newly PICKED files DIRECTLY to Supabase Storage (signed URL),
+    // then post back only their storage refs. This keeps the Server Action body
+    // tiny so large scans/photos submit at all — see createOnboardingUploadUrl.
+    const uploadedRefs: Record<string, { path: string; fileName: string; mime: string | null; size: number }> = {};
+    const pickedKeys = ONB_FILE_KEYS.filter((k) => picked[k]);
+    if (pickedKeys.length) {
+      const supa = getSupabaseClient();
+      for (const key of pickedKeys) {
+        const file = picked[key]!;
+        const signed = await createOnboardingUploadUrl({ employeeId, key, fileName: file.name, mime: file.type || null, size: file.size });
+        if (!signed.ok) { setBusy(null); fireToast({ message: signed.error, type: "error" }); return; }
+        const { error } = await supa.storage
+          .from(signed.bucket)
+          .uploadToSignedUrl(signed.path, signed.token, file, { contentType: file.type || "application/octet-stream" });
+        if (error) { setBusy(null); fireToast({ message: `Upload failed (${file.name}): ${error.message}`, type: "error" }); return; }
+        uploadedRefs[key] = { path: signed.path, fileName: file.name, mime: file.type || null, size: file.size };
+      }
+    }
+
     const fd = new FormData();
     fd.set("employeeId", employeeId);
     fd.set("status", status);
@@ -143,12 +186,15 @@ export function OnboardingForm({ initial, backHref }: { initial: OnboardingView;
     if (values.sameAsPermanent === "YES") for (const [p, c] of PERM_TO_CURR) fd.set(c, values[p] ?? "");
     for (const f of repeaterFields) fd.set(f.key, JSON.stringify(repeaters[f.key] ?? []));
     for (const key of ONB_FILE_KEYS) {
-      if (picked[key]) fd.set(key, picked[key]!);
+      if (uploadedRefs[key]) fd.set(`${key}__uploaded`, JSON.stringify(uploadedRefs[key]));
       else if (links[key]?.trim()) fd.set(`${key}__link`, links[key]!.trim());
     }
     const res = await submitOnboarding(fd);
     setBusy(null);
     if (!res.ok) { fireToast({ message: res.error, type: "error" }); return; }
+    // Stored now — drop the local picks so the fields show the saved "View" link
+    // from the refreshed server data rather than the transient picked name.
+    if (Object.keys(uploadedRefs).length) setPicked({});
     fireToast({ message: status === "draft" ? "Draft saved" : "Onboarding submitted", type: "success" });
     router.refresh();
   }
