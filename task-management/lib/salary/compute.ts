@@ -48,6 +48,13 @@ export interface HourlySalaryInput {
   weeklyTargetHours: number;  // e.g. 27
   daysInMonth: number;        // 28–31
   workedMinutes: number;      // actual minutes worked this month
+  /**
+   * Pay hours worked BEYOND the monthly target at the same hourly rate — the
+   * intern/hourly-shift overtime. When false (or omitted), pay stays capped at
+   * monthlyPayAtTarget. `base + overtime` equals `rate × hoursWorked` for the
+   * eligible, so a long month is paid for every hour of it.
+   */
+  overtimeEligible?: boolean;
   ptExempt: boolean;
   tdsMonthly: number;
   advances: number;
@@ -89,18 +96,30 @@ export function computeSalary(input: SalaryInput): SalaryBreakdown {
   };
 }
 
-/** Part-time hourly pay, prorated by worked hours and CAPPED at the target pay. */
+/**
+ * Part-time / hourly-shift pay: hours worked × a rate anchored to the monthly
+ * target. Base pay is capped at the monthly figure; for staff who earn overtime
+ * (interns / hourly shifts) hours beyond the target are paid at the SAME rate on
+ * top of the cap, so `base + overtime = rate × hoursWorked` and a long month is
+ * paid in full. Without overtime eligibility the cap stands.
+ */
 export function computeHourlySalary(i: HourlySalaryInput): SalaryBreakdown {
   const targetHours = i.weeklyTargetHours * (i.daysInMonth / 7);
   const hourlyRate = targetHours > 0 ? i.monthlyPayAtTarget / targetHours : 0;
   const workedHours = i.workedMinutes / 60;
-  const gross = round2(Math.min(hourlyRate * workedHours, i.monthlyPayAtTarget));
+
+  const base = Math.min(hourlyRate * workedHours, i.monthlyPayAtTarget);
+  const overtimeHours = i.overtimeEligible ? Math.max(0, workedHours - targetHours) : 0;
+  const overtimeAmount = round2(hourlyRate * overtimeHours);
+  const gross = round2(base + overtimeAmount);
+
   const pt = i.ptExempt ? 0 : PT_AMOUNT;
   const net = round2(gross - pt - i.tdsMonthly - i.advances + i.pendingBalanceIn);
   return {
     monthlyCtc: 0, perDay: 0, payableDays: 0, lateDeductionDays: 0, effectiveDays: 0,
     gross, pt, tds: i.tdsMonthly, advances: i.advances, pendingBalanceIn: i.pendingBalanceIn, net,
     basis: "hourly", workedHours: round2(workedHours), targetHours: round2(targetHours), hourlyRate: round2(hourlyRate),
+    overtimeHours: round2(overtimeHours), overtimeAmount,
   };
 }
 

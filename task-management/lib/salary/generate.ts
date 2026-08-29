@@ -92,6 +92,8 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
       weeklyTargetHours: r.hourlyProfile.weeklyTargetHours,
       daysInMonth: r.daysInMonth,
       workedMinutes: r.workedMinutes,
+      // Interns / hourly shifts are paid for hours worked beyond target too.
+      overtimeEligible: earnsOvertime(r.workerType),
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
       advances: r.input.advances,
