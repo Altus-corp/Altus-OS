@@ -85,10 +85,16 @@ const CHIP_STYLE: Record<KpiKey, { pill: string; border: string; dot: string }> 
     border: "border-amber-200",
     dot: "bg-amber-500",
   },
+  /* RED, NOT ROSE. rose-50/-100 are #fff1f2 / #ffe4e6 — pale pink, and on a
+     pill that means "critical" the hue was doing the opposite of its job.
+     The TINT LEVEL is deliberately unchanged: every other pill in this row is
+     a `-50` fill with `-950` ink, so moving this one to a `-100` fill would
+     make the set look misaligned rather than corrected. Hue fixed, rhythm
+     kept. */
   critical: {
-    pill: "bg-rose-50 hover:bg-rose-100 text-rose-950",
-    border: "border-rose-200",
-    dot: "bg-rose-600",
+    pill: "bg-red-50 hover:bg-red-100 text-red-950",
+    border: "border-red-200",
+    dot: "bg-red-600",
   },
   urgent: {
     pill: "bg-orange-50 hover:bg-orange-100 text-orange-950",

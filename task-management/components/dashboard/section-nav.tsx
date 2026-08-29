@@ -24,13 +24,13 @@ export const DASHBOARD_SECTIONS = [
   { id: "overdue-by-person", label: "Overdue by Person" },
   { id: "sent-back-work", label: "Sent-back Work" },
   { id: "aging-heatmap", label: "Aging Heatmap" },
-  { id: "delivered-on-time", label: "Delivered on Time" },
   { id: "delivery-vs-due-date", label: "Delivery vs Due Date" },
   { id: "status-by-doer", label: "Status by Doer" },
   { id: "delegation-scorecard", label: "Delegation Scorecard" },
   { id: "creator-workload", label: "Who Creates Work" },
   { id: "top-performers", label: "Top Performers" },
-  { id: "bottom-performers", label: "Bottom Performers" },
+  { id: "people-to-pull-up", label: "People To Pull Up" },
+  { id: "delivered-on-time", label: "Delivered on Time" },
 ] as const;
 
 /**
@@ -133,14 +133,47 @@ export function DashboardSectionNav() {
     // Status by Doer and the Aging Heatmap both get that tall on a full team.
     // Keeping 0 in the list means every section still reports, and 0.3 gives
     // the extra callback as a section takes over the viewport.
+    /* EVERY SECTION'S STATE, NOT JUST THE ONES THAT CHANGED.
+
+       This is the flicker. An IntersectionObserver callback receives ONLY the
+       targets whose intersection changed, never the full set — so picking the
+       topmost out of `entries` picks the topmost of an arbitrary subset. Two
+       ways that goes wrong, both of which look like the bar strobing:
+
+         · Scrolling from Aging Heatmap into Status by Doer fires a callback
+           carrying only the heatmap (now leaving). Status by Doer is already
+           intersecting but is not IN this callback, so the filtered list is
+           empty and the bar keeps pointing at the section you just left.
+         · A section further down crosses the band on its own. It arrives as the
+           only entry, is trivially "topmost of one", and steals the highlight
+           from the section actually under the bar.
+
+       So the callback maintains the state of all observed sections and re-reads
+       the winner from that map each time. `entries` updates the map; the map
+       decides the pill. Positions are read live rather than from
+       `boundingClientRect` on the entry, because a stored rect is a snapshot
+       from when the callback was queued and the page has moved since. */
+    const intersecting = new Map<string, boolean>();
     const observer = new IntersectionObserver(
       (entries) => {
-        // A click owns the highlight until its scroll settles.
+        for (const e of entries) intersecting.set(e.target.id, e.isIntersecting);
+        // A click owns the highlight until its scroll settles — but the map is
+        // updated FIRST, so the observer resumes with an accurate picture
+        // instead of whatever it last saw before the click.
         if (scrollingTo.current) return;
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-        if (visible[0]) setActive(visible[0].target.id);
+        let topId: string | null = null;
+        let topY = Infinity;
+        for (const [id, isVisible] of intersecting) {
+          if (!isVisible) continue;
+          const el = document.getElementById(id);
+          if (!el) continue;
+          const y = el.getBoundingClientRect().top;
+          if (y < topY) {
+            topY = y;
+            topId = id;
+          }
+        }
+        if (topId) setActive(topId);
       },
       // The top inset MUST track the pinned chrome. It was a hardcoded -72px,
       // set when this bar was the only thing pinned; now the filter bar is

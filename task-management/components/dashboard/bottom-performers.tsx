@@ -1,9 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import type { Route } from "next";
-import { TrendingDown, ArrowRight } from "lucide-react";
+import { AlertTriangle, ChevronRight, TrendingDown } from "lucide-react";
 import type { PunctualityPerson } from "@/lib/types";
 import { useSectionSearch, matchesSearch } from "@/lib/client/section-search";
 import { Avatar } from "@/components/ui/avatar";
@@ -17,6 +15,8 @@ import {
 } from "@/components/dashboard/section-chrome";
 import { SectionDispatch } from "@/components/dashboard/section-dispatch";
 import type { SectionReport } from "@/lib/reports/section-report";
+import { useCountUp } from "@/lib/use-count-up";
+import { PerformerTaskDrawer } from "@/components/dashboard/performer-task-drawer";
 
 /**
  * BOTTOM PERFORMERS — the mirror of Top Performers, for the people whose
@@ -35,15 +35,30 @@ import type { SectionReport } from "@/lib/reports/section-report";
  * closed forty and was late on thirty does.
  *
  * ── WHY VOLUME RANKS THE LIST BUT DOES NOT SELECT IT ─────────────────────
- * Rows are ordered by TOTAL TASKS, so the card answers "who is carrying the
- * most" rather than "whose percentage is worst" — a 100%-late person with two
- * tasks no longer outranks someone drowning in forty.
+ * Rows are ordered by TOTAL TASKS ASCENDING, so the card answers "who is
+ * getting the least done" rather than "whose percentage is worst" — a
+ * 100%-late person with three tasks is exactly who this card is now for.
+ *
+ * THE DIRECTION INVERTED when the card became "People To Pull Up" (it read
+ * "Bottom Performers" and ran heaviest-first). Note what that changes: `.sort`
+ * is followed by `.slice(0, DEPTH)`, so flipping the comparator does not merely
+ * reorder ten rows — it selects a DIFFERENT ten people. This card used to show
+ * the ten busiest people carrying late work; it now shows the ten least
+ * productive ones. That is the intent of the rename, and it is worth knowing
+ * that the two lists may not overlap at all.
  *
  * The filter is what keeps that honest. Membership is still earned by having
- * late work at all (`late > 0`), so ordering by volume cannot promote a busy,
+ * late work at all (`late > 0`), so ordering by volume cannot promote a quiet,
  * punctual person onto a card about slippage. Selection is about lateness;
- * ordering is about burden. Drop the filter and this silently becomes Top
- * Performers with a red icon.
+ * ordering is about output. Drop the filter and this becomes a list of people
+ * whose only crime is a light week.
+ *
+ * MIN_SAMPLE MATTERS MORE IN THIS DIRECTION, not less. It exists because a
+ * small sample makes a meaningless rate, and ascending order now points the
+ * card straight at the smallest samples that clear it — the top rows will
+ * routinely be people with three or four completions. That is intended (three
+ * completions plus late work IS someone to pull up), but it means the floor is
+ * now load-bearing: lower it and the card fills with noise.
  *
  * ── AND WHY IT ONLY LOOKS LIKE "Overdue by Person" ───────────────────────
  * That table is the analytical view: every person, every bucket, sortable,
@@ -60,11 +75,64 @@ const CRITICAL_RATE = 50;
  *  would put the wrong name in front of a manager. */
 const MIN_SAMPLE = 3;
 
-function ratePill(rate: number): string {
-  if (rate < CRITICAL_RATE) return "bg-rose-600 text-white";
-  if (rate < 80) return "bg-rose-100 text-rose-700";
-  return "bg-amber-100 text-amber-700";
+/** The on-time bar fill. CRITICAL_RATE and 80 are the same two thresholds the
+ *  flat table's rate pill used before this layout replaced it, kept so the
+ *  colour a reader learned there still means the same thing here. */
+function rateBar(rate: number): string {
+  if (rate < CRITICAL_RATE) return "bg-rose-600";
+  if (rate < 80) return "bg-rose-400";
+  return "bg-amber-400";
 }
+
+/** Ranks 1-3, as full cards down the left column. */
+const FEATURED_COUNT = 3;
+
+/**
+ * The badge each featured rank carries — the inverse of Top Performers' PODIUM
+ * map, and deliberately the same SHAPE so the two sections stay editable
+ * together.
+ *
+ * Rank 1 is the only one that gets the warning mark. Two more warning icons
+ * under it would say all three are equally urgent, which is the opposite of
+ * what a ranked list is for.
+ */
+const PULL_UP = {
+  1: {
+    mark: "⚠️",
+    label: "1st",
+    ring: "ring-rose-300",
+    chip: "border-rose-200 bg-rose-50 text-rose-700",
+  },
+  2: {
+    mark: null,
+    label: "2nd",
+    ring: "ring-rose-200",
+    chip: "border-rose-100 bg-rose-50/70 text-rose-600",
+  },
+  3: {
+    mark: null,
+    label: "3rd",
+    ring: "ring-rose-100",
+    chip: "border-rose-100 bg-rose-50/50 text-rose-600",
+  },
+} as const;
+
+type PullUpRank = keyof typeof PULL_UP;
+const pullUpFor = (rank: number) =>
+  (PULL_UP as Record<number, (typeof PULL_UP)[PullUpRank] | undefined>)[rank];
+
+/** A person plus the standing they hold in the un-searched leaderboard. */
+type RankedPerson = PunctualityPerson & { rank: number };
+
+/**
+ * ONE HOVER RECIPE, shared by the cards and the rows so both columns respond
+ * identically to the pointer. Copied in spirit from Top Performers' ROW_HOVER
+ * — and, like it, carries no `dark:` variant: this app registers no dark
+ * theme, so `dark:hover:bg-slate-800/50` would darken the hover for anyone
+ * whose OS is dark while the card under it stayed white with dark ink.
+ */
+const ROW_HOVER =
+  "cursor-pointer rounded-xl transition-colors hover:bg-slate-50 hover:border-slate-300";
 
 export function BottomPerformersSection({
   people,
@@ -74,34 +142,60 @@ export function BottomPerformersSection({
   avatarById?: Record<string, string | null>;
 }) {
   const [open, setOpen] = React.useState(true);
+  const [drill, setDrill] = React.useState<RankedPerson | null>(null);
 
   // Two searches, ANDed — the FilterBar's and this card's own — exactly as Top
   // Performers does it, so the pair behaves identically.
   const sectionQuery = useSectionSearch();
   const [localQuery, setLocalQuery] = React.useState("");
 
-  const ranked = React.useMemo(() => {
+  /* THE LEADERBOARD IS BUILT AND RANKED BEFORE EITHER SEARCH RUNS.
+     
+     That ordering is the fix for a bug the flat table hid. Rank used to be the
+     row's index in the rendered list, computed after filtering — so searching
+     for the person standing 7th displayed them as "#1". A flat table made that
+     look like a harmless renumbering; a card headed "⚠️ 1st" states it as a
+     fact about the person, which would be a lie the search box told.
+     
+     So rank is stamped here, once, on the un-searched top ten, and every badge
+     below reads `p.rank`. The COLUMNS still describe position in what is shown
+     (`.slice(0, FEATURED_COUNT)` on the filtered list) while the BADGES
+     describe position in the standings — exactly the split Top Performers
+     documents at the top of its own file. */
+  const leaderboard = React.useMemo<RankedPerson[]>(() => {
     return people
       .filter((p) => p.late > 0 && p.done >= MIN_SAMPLE)
-      // HEAVIEST FIRST: ranked by total task volume, with the worst on-time
-      // rate breaking ties. The population is still only people carrying late
-      // work — without that filter, ordering by volume would put the busiest
-      // *punctual* people at the top of a card about slippage. So this reads
-      // "of the people slipping, who is carrying the most", which is the
-      // workload-burden question rather than the pure-rate one.
-      .sort((a, b) => b.done - a.done || a.rate - b.rate)
+      // LIGHTEST FIRST: ranked by total task volume ascending, with the worst
+      // on-time rate breaking ties — so of two people who each closed four
+      // tasks, the one landing less of it on time is the one nearer the top.
+      // The population is still only people carrying late work, so this reads
+      // "of the people slipping, who is getting the least done", which is the
+      // pull-up question rather than the workload-burden one.
+      .sort((a, b) => a.done - b.done || a.rate - b.rate)
+      // STRICTLY TEN, and sliced before the search so the section is a top-ten
+      // board rather than "whatever survived the filter".
       .slice(0, DEPTH)
-      .filter(
+      .map((p, i) => ({ ...p, rank: i + 1 }));
+  }, [people]);
+
+  const ranked = React.useMemo(
+    () =>
+      leaderboard.filter(
         (p) =>
           (!sectionQuery || matchesSearch(sectionQuery, p.employeeName, p.department ?? "")) &&
           (!localQuery || matchesSearch(localQuery, p.employeeName, p.department ?? "")),
-      );
-  }, [people, sectionQuery, localQuery]);
+      ),
+    [leaderboard, sectionQuery, localQuery],
+  );
+
+  /* 3 featured + 7 rows = the 10 the slice above guarantees. */
+  const featured = ranked.slice(0, FEATURED_COUNT);
+  const rest = ranked.slice(FEATURED_COUNT);
 
   const buildReport = React.useCallback((): SectionReport => {
     return {
-      title: "Bottom Performers",
-      subtitle: "People carrying late work, heaviest task volume first",
+      title: "People To Pull Up",
+      subtitle: "People carrying late work, lowest task completion volume first",
       meta: localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : [],
       summary: `${ranked.length} ${ranked.length === 1 ? "person" : "people"}`,
       columns: [
@@ -112,8 +206,8 @@ export function BottomPerformersSection({
         { label: "On-time rate", weight: 1.2, align: "right" },
         { label: "Avg delay", weight: 1.2, align: "right" },
       ],
-      rows: ranked.map((p, i) => [
-        `#${i + 1}`,
+      rows: ranked.map((p) => [
+        `#${p.rank}`,
         p.employeeName,
         p.department ?? "—",
         String(p.done),
@@ -124,11 +218,11 @@ export function BottomPerformersSection({
   }, [ranked, localQuery]);
 
   return (
-    <section className="relative min-w-0" aria-label="Bottom performers">
+    <section className="relative min-w-0" aria-label="People to pull up">
       <DashboardSectionHeader
         icon={<SectionIcon icon={TrendingDown} tone="red" />}
-        title="Bottom Performers"
-        subtitle="People carrying late work, ranked by total task volume — heaviest first."
+        title="People To Pull Up"
+        subtitle="People carrying late work, ranked by lowest task completion volume."
         actions={
           <>
             <SectionSearchBox
@@ -140,7 +234,7 @@ export function BottomPerformersSection({
             <CollapseToggle
               expanded={open}
               onToggle={() => setOpen((v) => !v)}
-              label="Bottom performers"
+              label="People to pull up"
             />
           </>
         }
@@ -161,96 +255,265 @@ export function BottomPerformersSection({
               </p>
             </div>
           ) : (
-            <>
-              {/* Column headers. The row below uses the SAME 12-column track,
-                  so the two stay aligned by construction rather than by two
-                  sets of widths kept in sync by hand. */}
-              <div
-                className="mb-2 grid grid-cols-12 items-center gap-4 rounded-xl bg-slate-50 px-4 py-3 text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm dark:bg-slate-900 dark:text-slate-100"
-                role="row"
-              >
-                <span className="col-span-1 text-center" role="columnheader">#</span>
-                <span className="col-span-4" role="columnheader">Member</span>
-                <span className="col-span-2 text-center" role="columnheader">Total Tasks</span>
-                <span className="col-span-2 text-center" role="columnheader">On-Time Rate</span>
-                <span className="col-span-2 text-center" role="columnheader">Avg Delay</span>
-                <span className="col-span-1 text-right" role="columnheader">Action</span>
+            /* 5 / 7 in twelfths, `items-stretch`, one column below `lg` — the
+               same grid Top Performers uses, spelled the same way, so the two
+               sections' gutters line up down the page and the pair reads as one
+               idea. The narrower half takes the three cards; the wider half
+               takes the seven rows. */
+            <div className="grid grid-cols-1 items-stretch gap-6 lg:grid-cols-12">
+              {/* ── LEFT — ranks 1-3, as cards ─────────────────────────── */}
+              <div className="flex flex-col gap-3 lg:col-span-5">
+                {featured.map((p, i) => (
+                  <FeaturedCard
+                    key={p.employeeId}
+                    person={p}
+                    stagger={i}
+                    avatarUrl={avatarById[p.employeeId] ?? null}
+                    onOpen={() => setDrill(p)}
+                  />
+                ))}
               </div>
 
-              <ul className="flex flex-col">
-                {ranked.map((p, i) => (
-                  <li
-                    key={p.employeeId}
-                    className="grid grid-cols-12 items-center gap-4 border-b border-slate-100 px-4 py-2.5 last:border-b-0"
-                  >
-                    {/* Rank reads 1..n within THIS list and is deliberately not
-                        a global position: "heaviest on the board" is the claim,
-                        and a global rank would imply a league table nobody
-                        maintains. */}
-                    <span className="col-span-1 text-center text-[13px] font-black tabular-nums text-rose-600">
-                      {i + 1}
-                    </span>
-
-                    <span className="col-span-4 flex min-w-0 items-center gap-3">
-                      <Avatar name={p.employeeName} avatarUrl={avatarById[p.employeeId] ?? null} size={32} />
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13.5px] font-bold text-slate-900">
-                          {p.employeeName}
-                        </span>
-                        <span className="block truncate text-[11.5px] font-medium text-slate-500">
-                          {p.department ?? "No department"}
-                        </span>
-                      </span>
-                    </span>
-
-                    {/* `done` = dated tasks this person DELIVERED (on-time +
-                        late). It is the only per-person volume this card's data
-                        carries — PunctualityPerson has no count of still-open
-                        assigned work — so the tooltip states the scope rather
-                        than letting "Total Tasks" imply a wider one. */}
-                    <span
-                      className="col-span-2 text-center text-[14px] font-black tabular-nums text-slate-900"
-                      title={`${p.done} dated completions — ${p.late} of them late`}
-                    >
-                      {p.done}
-                    </span>
-
-                    <span className="col-span-2 text-center">
-                      <span
-                        className={`inline-block rounded-full px-2.5 py-1 text-[12px] font-black tabular-nums ${ratePill(p.rate)}`}
-                        title={`${p.onTime} of ${p.done} dated completions landed on time`}
-                      >
-                        {p.rate}%
-                      </span>
-                    </span>
-
-                    <span className="col-span-2 text-center text-[13px] font-bold tabular-nums text-slate-700">
-                      {p.avgDaysLate != null ? `+${p.avgDaysLate}d` : "—"}
-                    </span>
-
-                    {/* A LINK, not a drawer. Top Performers opens a drawer
-                        because its drill-down is a bespoke completions list;
-                        the overdue breakdown already exists as a filtered
-                        /tasks view, and building a second one here would be a
-                        second thing to keep correct. `view=doer` because this
-                        is work they were ASSIGNED, not work they raised. */}
-                    <span className="col-span-1 flex justify-end">
-                      <Link
-                        href={`/tasks?emp=${p.employeeId}&view=doer` as Route}
-                        aria-label={`View tasks for ${p.employeeName}`}
-                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11.5px] font-bold text-slate-700 transition-colors hover:border-rose-300 hover:text-rose-700"
-                      >
-                        View tasks
-                        <ArrowRight size={13} strokeWidth={2.6} />
-                      </Link>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
+              {/* ── RIGHT — ranks 4-10, as rows ────────────────────────── */}
+              <div className="flex min-w-0 flex-col lg:col-span-7">
+                {rest.length === 0 ? (
+                  /* Reachable two ways: three or fewer people slipping at all,
+                     or a search that matched only the featured three. Saying so
+                     beats an empty half-grid, which reads as a failed render. */
+                  <p className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-200 p-6 text-center text-[12.5px] font-semibold text-slate-500">
+                    No one outside the first three
+                    {localQuery.trim() || sectionQuery ? " matches this search." : "."}
+                  </p>
+                ) : (
+                  <ol className="w-full">
+                    {rest.map((p) => (
+                      <PullUpRow
+                        key={p.employeeId}
+                        person={p}
+                        avatarUrl={avatarById[p.employeeId] ?? null}
+                        onOpen={() => setDrill(p)}
+                      />
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </div>
           )}
         </CollapsibleBody>
       </div>
+
+      {/* The drill-down is now the SAME drawer Top Performers opens, replacing
+          a link out to /tasks. That link was chosen when this card was a flat
+          table and had no drawer to share; mirroring the layout without
+          mirroring the interaction would leave two twin sections that behave
+          differently on click. The drawer lists one person's completions and
+          can filter them to the late ones, which is the question this card
+          raises. */}
+      <PerformerTaskDrawer
+        open={drill !== null}
+        employeeId={drill?.employeeId ?? ""}
+        employeeName={drill?.employeeName ?? ""}
+        onClose={() => setDrill(null)}
+      />
     </section>
+  );
+}
+
+/* ── Featured card (ranks 1-3) ──────────────────────────────────────────── */
+
+function FeaturedCard({
+  person,
+  stagger,
+  avatarUrl,
+  onOpen,
+}: {
+  person: RankedPerson;
+  /** Position in the rendered column — only staggers the count-up. */
+  stagger: number;
+  avatarUrl?: string | null;
+  onOpen: () => void;
+}) {
+  const badge = pullUpFor(person.rank);
+  const animated = useCountUp(person.done, 900 + stagger * 120);
+
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={`View ${person.employeeName}'s tasks — rank ${person.rank}, ${person.done} completed, ${person.rate}% on time`}
+      className={`group relative block w-full border border-slate-200 bg-white p-4 text-left ${ROW_HOVER}`}
+    >
+      {/* The warning mark sits on the TRUE first place only — the mirror of
+          the crown Top Performers gives its true #1. */}
+      {person.rank === 1 && (
+        <span aria-hidden className="absolute right-4 top-4 text-rose-500">
+          <AlertTriangle size={20} strokeWidth={2.4} />
+        </span>
+      )}
+
+      <span className="flex items-center gap-3">
+        <Avatar
+          name={person.employeeName}
+          avatarUrl={avatarUrl}
+          size={44}
+          className={badge ? `ring-2 ring-offset-2 ${badge.ring}` : undefined}
+        />
+        <span className="min-w-0">
+          <span
+            className="block truncate text-[14px] font-bold text-slate-900"
+            title={person.employeeName}
+          >
+            {person.employeeName}
+          </span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+            {badge && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.chip}`}
+              >
+                {badge.mark && <span aria-hidden>{badge.mark}</span>}
+                {badge.label}
+              </span>
+            )}
+            {person.department && (
+              <span className="inline-block max-w-[16ch] truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                {person.department}
+              </span>
+            )}
+          </span>
+        </span>
+      </span>
+
+      {/* `done` is DATED COMPLETIONS — what this person delivered and could be
+          scored on, not everything on their plate. PunctualityPerson carries no
+          count of still-open work, so the title states the scope rather than
+          letting a bare number imply a wider one. */}
+      <span
+        className="mt-3 flex items-baseline gap-2 border-t border-slate-100 pt-3"
+        title={`${person.done} dated completions — ${person.late} of them late`}
+      >
+        <span className="text-3xl font-black tracking-tight tabular-nums text-rose-600">
+          {animated.toLocaleString("en-IN")}
+        </span>
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+          completed
+        </span>
+      </span>
+      <span className="mt-1 flex flex-wrap items-center gap-x-2 text-[12px] font-bold">
+        <span
+          className={person.rate < CRITICAL_RATE ? "text-rose-600" : "text-amber-600"}
+          title={`${person.onTime} of ${person.done} dated completions landed on time`}
+        >
+          {person.rate}% on time
+        </span>
+        <span aria-hidden className="text-slate-300">
+          ·
+        </span>
+        <span className="text-slate-500">
+          {person.avgDaysLate != null ? `+${person.avgDaysLate}d avg delay` : "no avg delay"}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/* ── Compact row (ranks 4-10) ───────────────────────────────────────────── */
+
+function PullUpRow({
+  person,
+  avatarUrl,
+  onOpen,
+}: {
+  person: RankedPerson;
+  avatarUrl?: string | null;
+  onOpen: () => void;
+}) {
+  return (
+    /* mb-1.5, matching Top Performers: seven rows have to finish level with
+       three cards, and that is the spacing that gets them there. */
+    <li className="mb-1.5 last:mb-0">
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-label={`View ${person.employeeName}'s tasks — rank ${person.rank}, ${person.done} completed, ${person.rate}% on time`}
+        className={`group flex w-full items-center justify-between gap-3 border border-slate-200 bg-white px-3 py-1.5 text-left ${ROW_HOVER}`}
+      >
+        {/* Left — rank · avatar · name · department */}
+        <span className="flex min-w-0 items-center gap-3">
+          <span className="grid size-6 shrink-0 place-items-center rounded-full bg-rose-100 text-xs font-bold tabular-nums text-rose-700">
+            {person.rank}
+          </span>
+          {/* 28px as a NUMBER prop — Avatar ignores an h-7/w-7 class, and a
+              32px avatar would quietly set the row height instead of the
+              padding above. */}
+          <Avatar name={person.employeeName} avatarUrl={avatarUrl} size={28} />
+          <span className="min-w-0">
+            <span
+              className="block truncate text-[13.5px] font-bold text-slate-900"
+              title={person.employeeName}
+            >
+              {person.employeeName}
+            </span>
+            {person.department && (
+              <span className="mt-0.5 inline-block max-w-[16ch] truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                {person.department}
+              </span>
+            )}
+          </span>
+        </span>
+
+        {/* Right — bar · on-time · count · chevron, in ONE group.
+
+            The on-time label used to live with the bar in a separate, `flex-1`
+            centre group. That container grew to fill the row while its contents
+            (a capped bar and a `w-24` figure) did not, so the leftover width
+            collected AFTER the label — opening a gap between "82% on time" and
+            the count pill that widened with the viewport and read as two
+            unrelated clusters. Moving the label into this group closes it: the
+            group is `shrink-0`, so the slack now falls to the LEFT of the bar,
+            where the name has a use for it.
+
+            `gap-3` throughout, including before the chevron (it was `gap-2`):
+            one spacing rule for four elements that now sit on one rail. */}
+        <span className="flex shrink-0 items-center gap-3">
+          {/* THE BAR MEASURES THE RATE ITSELF, not a share of some leader. Top
+              Performers' bar is relative to its own #1 because completion
+              volume has no ceiling; a percentage already has one, so a full
+              track is 100% on time and a nearly-empty one is the alarm. Making
+              this relative would have drawn the WORST performer a full bar.
+
+              Fixed width rather than `flex-1 max-w-*`: inside a shrink-0 group
+              there is nothing to flex into, and a fixed track starts at the
+              same x on every row. Hidden below md. */}
+          <span className="hidden h-1.5 w-[80px] overflow-hidden rounded-full bg-slate-100 md:block md:w-[100px]">
+            <span
+              className={`block h-full rounded-full transition-all ${rateBar(person.rate)}`}
+              style={{ width: `${person.rate}%` }}
+            />
+          </span>
+          {/* `w-24 text-right` stays: it is what keeps the count pills in a
+              column instead of stepping sideways as the percentage gains or
+              loses a digit. */}
+          <span
+            className={`hidden w-24 text-right text-[12px] font-bold tabular-nums md:block ${
+              person.rate < CRITICAL_RATE ? "text-rose-600" : "text-amber-600"
+            }`}
+            title={`${person.onTime} of ${person.done} dated completions landed on time`}
+          >
+            {person.rate}% on time
+          </span>
+          <span
+            className="rounded-lg border border-rose-200 bg-rose-100 px-3 py-1 text-sm font-extrabold tabular-nums text-rose-800"
+            title={`${person.done} dated completions — ${person.late} of them late`}
+          >
+            {person.done.toLocaleString("en-IN")}
+          </span>
+          <ChevronRight
+            size={16}
+            strokeWidth={2.6}
+            className="text-slate-400 transition-transform group-hover:translate-x-0.5"
+          />
+        </span>
+      </button>
+    </li>
   );
 }

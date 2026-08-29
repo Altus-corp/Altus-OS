@@ -336,6 +336,34 @@ export const DASHBOARD_CARD =
  *  the scroll edge use DASHBOARD_CARD and pad their own wrapper instead. */
 export const DASHBOARD_CARD_PADDED = `${DASHBOARD_CARD} p-6 md:p-8`;
 
+/**
+ * THE COLUMN-HEADING RECIPE — type only, no padding.
+ *
+ * Every dashboard table already shouted its headings in caps; what they did not
+ * agree on was everything else. Five tables carried five recipes — `font-black`
+ * here, `font-bold` there, `tracking-wide` against `tracking-wider`,
+ * `text-slate-900` against `text-slate-800` against `text-gray-500`. Stacked
+ * down one page that reads as five tables from five apps, and the faintest of
+ * them (gray-500 at font-bold) looked like a disabled control rather than a
+ * heading.
+ *
+ * TYPE ONLY, DELIBERATELY. Padding stays at each call site: the tables genuinely
+ * differ in density (a twelve-column status grid cannot carry the same px-4 as a
+ * four-column list), and folding padding in here would have quietly re-laid-out
+ * every one of them. Callers compose `${DASHBOARD_TABLE_HEAD}` with their own
+ * spacing, and their column widths, hover states and sort arrows are untouched.
+ *
+ * NO `dark:` VARIANT. The header bands these sit on are painted a fixed light
+ * colour (#f9fafb, or DASHBOARD_CARD's unconditional white) and this app
+ * registers no dark theme, so `dark:text-slate-100` compiles to a bare
+ * prefers-color-scheme rule that would paint near-white heading text onto a
+ * white header for every reader whose OS is dark — the exact opposite of the
+ * contrast this recipe exists to give. The note above HEAD_MAIN in
+ * components/dashboard/exec/workload-cell.tsx records the same finding.
+ */
+export const DASHBOARD_TABLE_HEAD =
+  "text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm";
+
 /** Gap between a section's title bar and its content grid. */
 export const SECTION_HEADER_GAP = "mb-6";
 

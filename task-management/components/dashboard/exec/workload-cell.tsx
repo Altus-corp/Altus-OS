@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { DASHBOARD_TABLE_HEAD } from "@/components/dashboard/section-chrome";
 import type { Route } from "next";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { ChevronsUpDown, ChevronUp, ChevronDown } from "lucide-react";
@@ -105,12 +106,18 @@ export function workloadHref(
    these two constants are where the variants belong. */
 
 /** Manager / Initiator, Employee, the three family spanners, Grand Total. */
-export const HEAD_MAIN =
-  "px-4 py-3.5 text-sm font-extrabold uppercase tracking-wide text-slate-800";
+export const HEAD_MAIN = `px-4 py-3.5 ${DASHBOARD_TABLE_HEAD}`;
 
-/** Member, Self Created, Delegated Out, Total Goals / Tasks / Commitments. */
-export const HEAD_SUB =
-  "px-3 py-2.5 text-xs font-bold uppercase tracking-wider text-slate-700 bg-slate-100/70";
+/** Member, Self Created, Delegated Out, Total Goals / Tasks / Commitments.
+ *
+ *  THE SECOND TIER KEEPS ITS OWN COLOUR. These tables carry a real two-row
+ *  header — a family spanner above, its sub-columns below — and giving both
+ *  rows the identical recipe would flatten that into one wall of caps with no
+ *  way to see which heading governs which columns. So the sub row takes the
+ *  shared weight, size and tracking (which is the consistency the standard is
+ *  for) and stays one step back in `text-slate-700`, plus the tint that has
+ *  always separated the two bands. */
+export const HEAD_SUB = `px-3 py-2.5 ${DASHBOARD_TABLE_HEAD} text-slate-700 bg-slate-100/70`;
 
 /* ── Sorting ──────────────────────────────────────────────────────────────── */
 
@@ -254,14 +261,31 @@ export function WorkloadCountCell({
         ? `${creatorName} delegated out ${value} ${meta.noun}${targetClause} to other people in this window.`
         : `${creatorName} created ${value} ${meta.noun} in total in this window.`);
 
+  /* ── THE RATIO, UPSCALED ─────────────────────────────────────────────────
+     Size and weight moved OUT of the style object and into classes. They had
+     to: `md:` cannot be expressed as an inline style, and an inline fontSize
+     beats any class that tries to override it, so leaving either behind would
+     have silently pinned the cell at the old size on every breakpoint.
+
+     THE SAME SCALE ON SUMMARY AND CHILD ROWS. `hero` used to buy the summary
+     row 16px/900 against a child row's 13.5px/700 — except no caller has ever
+     passed it, so every cell on both tables was rendering at the smaller pair.
+     The brief asks for one scale across both, which is what this now is; `hero`
+     survives only as the colour branch below, where it still means something.
+
+     THE COLOUR IS UNTOUCHED. `attainColor` (green ≥100% / amber ≥50% / red)
+     stays exactly as it was, on both halves of the fraction — it is the one
+     thing the brief marks off-limits, and the literal red-600/emerald-600 in
+     its code sample would have replaced that three-step scale with a two-step
+     one. The denominator keeps that colour too and takes `opacity-80` for the
+     recession the brief asks of it, rather than a slate that would drop the
+     attainment signal from half the cell. */
   const body = (
     <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap leading-none">
       <span
-        className="tabular-nums"
+        className="text-base font-black tabular-nums md:text-lg"
         style={{
           fontFamily: "var(--font-display), system-ui, sans-serif",
-          fontWeight: hero ? 900 : 700,
-          fontSize: hero ? 16 : 13.5,
           color:
             target != null
               ? attainColor(value, target)
@@ -276,7 +300,7 @@ export function WorkloadCountCell({
       </span>
       {target != null && (
         <span
-          className="text-[10.5px] font-bold tabular-nums"
+          className="text-xs font-bold tabular-nums opacity-80 md:text-sm"
           style={{ color: attainColor(value, target) }}
         >
           /{target}

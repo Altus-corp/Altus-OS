@@ -94,11 +94,9 @@ function EmployeeRow({
         ))}
         <td className="px-2 py-2.5 text-center">
           <span
-            className="tabular-nums"
+            className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              fontWeight: 900,
-              fontSize: 17,
               color: row.grandTotal === 0 ? "var(--color-ink-subtle)" : "var(--color-ink-strong)",
             }}
           >
@@ -146,7 +144,10 @@ function EmployeeRow({
                 />
               </td>
             ))}
-            <td className="px-2 py-1.5 text-center text-[12px] font-bold tabular-nums text-slate-400">
+            {/* Upscaled with the rest, but it keeps `text-slate-400`: colour is what
+                makes this subtotal subordinate to the counts beside it, and
+                colour is the one thing the brief marks off-limits. */}
+            <td className="px-2 py-1.5 text-center text-base font-black tabular-nums text-slate-400 md:text-lg">
               {splitOf(row, "goals")[rel.key] +
                 splitOf(row, "tasks")[rel.key] +
                 splitOf(row, "commitments")[rel.key]}
@@ -215,7 +216,7 @@ function TransposedTable({
             {rows.map((r) => (
               <td
                 key={r.employeeId}
-                className="px-2 py-2.5 text-center text-[15px] font-black tabular-nums text-slate-900"
+                className="px-2 py-2.5 text-center text-base font-black tabular-nums text-slate-900 md:text-lg"
               >
                 {r.grandTotal}
               </td>
@@ -322,7 +323,7 @@ export function CreatorWorkloadTable({
      expanded, so the PDF is the view rather than the whole dataset. */
   const buildReport = React.useCallback((): SectionReport => {
     const out: SectionReport = {
-      title: "Who is creating how much work",
+      title: "Who Is Creating How Much Work",
       subtitle: targets
         ? `Targets for this window: ${targets.goals} goals · ${targets.tasks} tasks · ${targets.commitments} commitments`
         : undefined,
@@ -512,7 +513,7 @@ export function CreatorWorkloadTable({
     <section className="relative min-w-0" aria-label="Creator workload board">
       <DashboardSectionHeader
         icon={<SectionIcon icon={Users} tone="blue" />}
-        title="Who is creating how much work"
+        title="Who Is Creating How Much Work"
         subtitle={
           targets
             ? `Targets for this window: ${targets.goals} goals · ${targets.tasks} tasks · ${targets.commitments} commitments (${targets.workingDays} working of ${targets.calendarDays} days)`

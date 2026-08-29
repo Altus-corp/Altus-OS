@@ -21,6 +21,7 @@ import {
   CollapsibleSection,
   DASHBOARD_CARD_PADDED,
   SECTION_CONTROL,
+  DASHBOARD_TABLE_HEAD,
 } from "@/components/dashboard/section-chrome";
 import type { PunctualityPerson } from "@/lib/types";
 import { isAppDepartment, type TeamView } from "@/lib/teams/app-team";
@@ -491,7 +492,7 @@ export function PerformanceByPersonTable({
                    under this row is always white, so a light-text rule keyed on
                    the OS preference is exactly how these headings became
                    invisible. */
-                className="grid items-center gap-3 px-3 py-3 text-xs font-black uppercase tracking-wider text-slate-900 md:text-sm"
+                className={`grid items-center gap-3 px-3 py-3 ${DASHBOARD_TABLE_HEAD}`}
                 style={{ gridTemplateColumns: COLS }}
               >
                 {SORT_COLS.map((c) => (

@@ -290,12 +290,13 @@ function MemberRow({
         })}
 
         <td className="border-l border-gray-100 px-2 py-1.5 text-center">
+          {/* Standalone count, matched to the numerator scale beside it —
+              size and weight in classes because an inline fontSize cannot
+              carry a `md:` step and would override one. Colour unchanged. */}
           <span
-            className="tabular-nums"
+            className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              fontWeight: 900,
-              fontSize: 15,
               color:
                 member.createdTotal === 0
                   ? "var(--color-ink-subtle)"
@@ -510,11 +511,9 @@ function ManagerRow({
 
         <td className="px-2 py-2.5 text-center">
           <span
-            className="tabular-nums"
+            className="text-base font-black tabular-nums md:text-lg"
             style={{
               fontFamily: "var(--font-display), system-ui, sans-serif",
-              fontWeight: 900,
-              fontSize: 17,
               color: "var(--color-ink-strong)",
             }}
           >
@@ -659,7 +658,7 @@ function TransposedActivityTable({
             {rows.map((r) => (
               <td
                 key={r.managerId}
-                className="px-2 py-2.5 text-center text-[16px] font-black tabular-nums text-ink-strong"
+                className="px-2 py-2.5 text-center text-base font-black tabular-nums text-ink-strong md:text-lg"
               >
                 {r.members.reduce((s, m) => s + m.createdTotal, 0)}
               </td>

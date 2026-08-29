@@ -178,11 +178,17 @@ function applyBoardOrder<T extends { id: string }>(list: T[], order: string[] | 
 function accentFor(col: ColId, tones: Record<TaskStatus, StatusColorToken>) {
   const isArchive = col === ARCHIVE_COL;
   const tone = isArchive ? null : tones[col as TaskStatus];
+  /* Archived is the one column with no status token behind it — it is a
+     synthetic column (ARCHIVE_COL), so there is no `status_settings` row and
+     no `--color-<token>` to read. Its three values are therefore literals.
+     Slate, one step darker than Not Read's grey at every position, so the two
+     neutral columns stay apart: Not Read is the quiet start of the board and
+     Archived is the closed end of it. */
   return {
     isArchive,
-    accent: isArchive ? "#94a3b8" : `var(--color-${tone})`,
-    accentDeep: isArchive ? "#64748b" : `var(--color-${tone}-deep)`,
-    accentBgLight: isArchive ? "#f1f5f9" : `var(--color-${tone}-bg)`,
+    accent: isArchive ? "#94a3b8" : `var(--color-${tone})`,       // slate-400
+    accentDeep: isArchive ? "#1e293b" : `var(--color-${tone}-deep)`, // slate-800
+    accentBgLight: isArchive ? "#e2e8f0" : `var(--color-${tone}-bg)`, // slate-200
   };
 }
 
@@ -903,7 +909,7 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
             /* One horizontal scroller for all ten columns. Fixed-width columns
                (below) rather than flex-grown ones is what keeps the last column
                a real card instead of a stretched remainder. */
-            className="kanban-board-container kanban-scroll cursor-grab flex flex-row items-stretch gap-4 overflow-x-auto overflow-y-hidden p-4 max-sm:snap-x max-sm:snap-mandatory"
+            className="kanban-palette kanban-board-container kanban-scroll cursor-grab flex flex-row items-stretch gap-4 overflow-x-auto overflow-y-hidden p-4 max-sm:snap-x max-sm:snap-mandatory"
             style={{ height: "calc(100dvh - 208px)", minHeight: 460, scrollBehavior: "auto" }}
           >
             <SortableContext items={columns} strategy={horizontalListSortingStrategy}>
@@ -1009,10 +1015,19 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
         <DragOverlay dropAnimation={{ duration: 200, easing: "cubic-bezier(0.2,0.7,0.3,1)" }}>
           {activeCard ? (
             <div
-              className="relative w-[300px] rotate-2 cursor-grabbing rounded-chip border border-altus-red/40 bg-white p-3.5 pl-4 shadow-2xl"
+              /* `kanban-palette` again, and not by accident: DragOverlay
+                 renders as a SIBLING of the board container, so the scoped
+                 tokens below it do not reach here. Without the class the
+                 floating card would paint its status stripe from the global
+                 palette and the pink would reappear for exactly as long as a
+                 drag lasts — the hardest kind of colour bug to catch. */
+              className="kanban-palette relative w-[300px] rotate-2 cursor-grabbing rounded-chip border border-slate-300 bg-white p-3.5 pl-4 shadow-2xl"
               style={{
+                // Neutral slate, not the red-tinted drop shadow this carried
+                // (rgba(225,6,0,0.25)) — a red glow under the lifted card is
+                // the same peach cast in shadow form.
                 boxShadow:
-                  "0 24px 60px -16px rgba(15,23,42,0.35), 0 8px 20px -8px rgba(225,6,0,0.25)",
+                  "0 24px 60px -16px rgba(15,23,42,0.35), 0 8px 20px -8px rgba(15,23,42,0.20)",
               }}
             >
               <span
@@ -1034,7 +1049,7 @@ export function KanbanBoard({ tasks, weeklyGoals = [], labels, tones, isAdmin, c
               </div>
             </div>
           ) : active?.type === "column" ? (
-            <div className="rounded-section border border-hairline-strong bg-surface-soft px-4 py-3 shadow-2xl">
+            <div className="kanban-palette rounded-section border border-hairline-strong bg-surface-soft px-4 py-3 shadow-2xl">
               <span className="text-[15.5px] font-bold text-ink-strong">
                 {active.id === ARCHIVE_COL ? "Archived" : labels[active.id as TaskStatus]}
               </span>
@@ -1226,7 +1241,12 @@ function KanbanCard({
       <Tooltip.Root delayDuration={550} {...(dragging ? { open: false } : null)}>
         <Tooltip.Trigger asChild>
           <div
-            className="group relative rounded-chip bg-white border border-hairline p-3.5 pl-4 transition-all duration-200 hover:shadow-lg hover:-translate-y-0.5 hover:border-altus-red/40"
+            /* The hover edge is a token (--kanban-hover-edge, app/globals.css)
+               rather than `hover:border-altus-red/40`. Brand red at 40% on
+               white is a salmon pink, and it was the glow under every card on
+               the board. Neutral slate leaves the hover legible as a lift
+               without tinting the card. */
+            className="group relative rounded-chip bg-white border border-hairline p-3.5 pl-4 transition-all duration-200 hover:shadow-lg hover:-translate-y-0.5 hover:border-[var(--kanban-hover-edge)]"
             style={{
               boxShadow: "0 1px 2px rgba(15,23,42,0.04)",
               // Hidden, not unmounted — the slot keeps this card's exact height
