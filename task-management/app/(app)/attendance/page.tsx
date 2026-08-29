@@ -382,7 +382,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
           </div>
           {(me.isAdmin || isSA || isManager) && (
             <div className="flex shrink-0 items-center gap-2 flex-wrap">
-              {isManager && (
+              {(isManager || me.isAdmin) && (
                 <a
                   href="/attendance/insights/team"
                   className="pastel-cta wg-btn inline-flex items-center gap-2 rounded-pill px-4 py-2.5 text-[13.5px] font-bold"

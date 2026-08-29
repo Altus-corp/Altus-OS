@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { employees, remoteWorkRequests, salaryBreakup, salaryProfiles } from "@/db/schema";
 import { weekKeyOf } from "@/lib/attendance/hours-rule";
 import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
-import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
+import { reconcileMonth, monthKeyOf, payableHoursForMonth } from "@/lib/attendance/hour-balance";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import {
   getEmployeeMonthStatus,
@@ -17,6 +17,8 @@ import {
   type SummaryDay,
 } from "@/lib/attendance/summary";
 import { mondayOf, currentWeekStart, istYmd } from "@/lib/weekly-goals/week";
+import { computeScheduleHourlySalary } from "@/lib/salary/compute";
+import { asWorkerType, payBasisFor, earnsOvertime } from "@/lib/attendance/worker-type";
 
 /**
  * Self-view attendance summary — the personal "how am I doing / how much salary
@@ -266,7 +268,10 @@ export async function getSelfAttendanceSummary(
   // Salary profile → monthly gross for the rupee reduction. Absent profile ⇒ 0.
   const [profile, emp, remoteRows, thisMonthStatus, lastMonthStatus, m2Status] = await Promise.all([
     db
-      .select({ annualCtc: salaryProfiles.annualCtc })
+      .select({
+        annualCtc: salaryProfiles.annualCtc,
+        monthlyPayAtTarget: salaryProfiles.monthlyPayAtTarget,
+      })
       .from(salaryProfiles)
       .where(eq(salaryProfiles.employeeId, employeeId))
       .limit(1)
@@ -330,6 +335,72 @@ export async function getSelfAttendanceSummary(
     attHalfDayHours: org?.attHalfDayHours ?? null,
   });
   const dailyTargetHours = round1(cfg.dailyTargetMinutes / 60);
+
+  // ── SALARY LOST — the SAME reduction My Salary shows, not a day-shortfall ────
+  // The KPI's "Salary Lost" must equal what the payslip actually deducts: ₹0 when
+  // the employee is paid in full. So we reuse the salary engine LITERALLY — the
+  // same `payableHoursForMonth` + `computeScheduleHourlySalary` the payslip runs —
+  // and read the loss as (monthly salary − base earned). `summarize()`'s day
+  // shortfall (worked-hours ÷ 9h vs working days) is NOT the pay model: a
+  // present-but-short day is absorbed by the monthly hour rebalancing and the
+  // base cap, so it loses nothing. Scoped to the app-graded era (2026-08+);
+  // earlier months are frozen / already paid, so the live grader must never
+  // invent a loss for them.
+  const workerType = asWorkerType(emp?.workerType);
+  const payBasis = payBasisFor(workerType);
+  const monthlySalary =
+    payBasis === "hourly"
+      ? Number(profile?.monthlyPayAtTarget ?? 0)
+      : profile
+        ? Number(profile.annualCtc) / 12
+        : 0;
+
+  const salaryLostForMonth = (rows: DayRow[], monthKey: string): number => {
+    if (monthKey < "2026-08") return 0; // frozen/legacy months keep their paid figure
+    if (payBasis === "fixed_fee" || !(monthlySalary > 0)) return 0; // retainer / no salary
+    const graded = rows
+      .filter((d) => d.code !== NOT_JOINED_CODE)
+      .map((d) => ({
+        date: d.logDate,
+        weekKey: weekKeyOf(d.logDate),
+        code: d.code,
+        dayValue: d.dayValue,
+        workedMinutes: d.workedMinutes,
+        late: d.late,
+        leftEarly: d.leftEarly,
+      }));
+    if (!graded.length) return 0;
+    const recon = reconcileMonth(graded, {
+      month: monthKey,
+      weeklyTargetMinutes: cfg.weeklyTargetMinutes,
+      waiverThresholdMinutes: cfg.waiverThresholdMinutes,
+      workingDaysPerWeek: cfg.workingDaysPerWeek,
+    });
+    const hours = payableHoursForMonth(graded, recon, cfg.dailyTargetMinutes);
+    if (!(hours.targetHours > 0)) return 0;
+    const bd = computeScheduleHourlySalary({
+      monthlySalary,
+      monthlyTargetHours: hours.targetHours,
+      payableHoursRaw: hours.payableMinutesRaw / 60,
+      dailyTargetHours: cfg.dailyTargetMinutes / 60,
+      chargeableHalfDays: recon.chargeableHalfDays,
+      overtimeHours: earnsOvertime(workerType) ? hours.netSurplusMinutes / 60 : 0,
+      // PT / TDS / advances change only the net, never the base — pass none.
+      ptExempt: true,
+      tdsMonthly: 0,
+      advances: 0,
+      pendingBalanceIn: 0,
+    });
+    const base = bd.gross - (bd.overtimeAmount ?? 0);
+    return Math.max(0, Math.round(monthlySalary - base));
+  };
+
+  const curMonthKey = `${curYear}-${String(curMonth).padStart(2, "0")}`;
+  const lastMonthKey = `${lastYear}-${String(lastMonthNum).padStart(2, "0")}`;
+  const m2Key = `${m2.year}-${String(m2.month).padStart(2, "0")}`;
+  const curSalaryLost = salaryLostForMonth(thisMonthStatus.days, curMonthKey);
+  const lastSalaryLost = salaryLostForMonth(lastMonthStatus.days, lastMonthKey);
+  const m2SalaryLost = salaryLostForMonth(m2Status.days, m2Key);
 
   const remote = (remoteRows ?? []) as RemoteDay[];
 
@@ -458,6 +529,14 @@ export async function getSelfAttendanceSummary(
       condonedDays: condonedFor(`${m2.year}-${String(m2.month).padStart(2, "0")}`, `${lastYear}-${String(lastMonthNum).padStart(2, "0")}`, `${curYear}-${String(curMonth).padStart(2, "0")}`),
     },
   );
+
+  // Override "Salary Lost" with the salary engine's real reduction (see
+  // salaryLostForMonth). The current month drives This Week too (current-month
+  // priority); Last 3 Months sums the app-graded months; frozen months add 0.
+  thisMonth.salaryReduced = curSalaryLost;
+  thisWeek.salaryReduced = curSalaryLost;
+  lastMonth.salaryReduced = lastSalaryLost;
+  last3Months.salaryReduced = curSalaryLost + lastSalaryLost + m2SalaryLost;
 
   return { thisWeek, thisMonth, lastMonth, last3Months, dailyTargetHours };
 }
