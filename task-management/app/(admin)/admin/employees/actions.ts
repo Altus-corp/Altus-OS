@@ -180,11 +180,9 @@ export async function inviteEmployee(input: InviteEmployeeInput): Promise<{
   }
   const parsed = parsedResult.data;
 
-  // Only super-admins may create an admin. Reject BEFORE the Firebase user is
-  // created / the row is inserted so no orphan account is left behind.
-  if (parsed.isAdmin === true && !isSuperAdmin(me.email)) {
-    return { ok: false, error: "Only Hetesh or Manan can create an admin." };
-  }
+  // Any admin may create an admin account now (Sir, 2026-08). `requireAdmin`
+  // above already guarantees the caller is an admin, and a brand-new row can
+  // never be an existing super-admin, so no guardSuperAdminTarget is needed here.
 
   // Case-insensitive dup check — historical imports may have mixed-case
   // emails even though new ones are normalized by Zod.
@@ -374,17 +372,13 @@ export async function editEmployee(
   });
   if (!emp) return { ok: false, error: "Employee not found" };
 
-  // Only super-admins may CHANGE an employee's admin status. A no-op re-save
-  // with the same value is still allowed; only an actual flip is gated.
-  if (
-    parsed.data.isAdmin !== undefined &&
-    parsed.data.isAdmin !== emp.isAdmin &&
-    !isSuperAdmin(me.email)
-  ) {
-    return {
-      ok: false,
-      error: "Only Hetesh or Manan can change an employee's admin access.",
-    };
+  // Any admin may now grant or revoke another employee's admin access (Sir,
+  // 2026-08). The one protection kept is the priv-esc guard: a non-super-admin
+  // still cannot modify a SUPER-ADMIN's row, so a regular admin can't demote an
+  // owner and seize control. A no-op re-save with the same value is unaffected.
+  if (parsed.data.isAdmin !== undefined && parsed.data.isAdmin !== emp.isAdmin) {
+    const g = guardSuperAdminTarget(me, emp);
+    if (g) return g;
   }
 
   // Build the patch — only include keys that were actually supplied.

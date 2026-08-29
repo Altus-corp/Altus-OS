@@ -5,7 +5,6 @@ import { employees, salaryProfiles } from "@/db/schema";
 import { isStaffAccount } from "@/lib/queries/employees";
 import type { SalaryProfileRates } from "@/components/admin/employee-list";
 import { requireAdmin } from "@/lib/auth/current";
-import { isSuperAdmin } from "@/lib/auth/super-admin";
 import {
   listActiveDepartments,
   getEmployeeDepartmentMap,
@@ -59,10 +58,11 @@ export default async function EmployeesPage() {
     Object.fromEntries(departmentMap);
   const activeCount = all.filter((e) => e.isActive).length;
   const invitedCount = all.filter((e) => e.isActive && !e.joinedAt).length;
-  // Only super-admins may change an employee's admin status; non-super-admins
-  // get the admin toggle hidden in the create + edit dialogs. The server
-  // guards in actions.ts are the real boundary — this is UX, not security.
-  const canManageAdmins = isSuperAdmin(me.email);
+  // Any admin may now grant or revoke another employee's admin access (Sir,
+  // 2026-08), so the toggle shows for every admin. The server guards in
+  // actions.ts are the real boundary — this is UX, not security — and they still
+  // stop a non-super-admin from touching a super-admin's row.
+  const canManageAdmins = me.isAdmin;
 
   return (
     <AdminSection
