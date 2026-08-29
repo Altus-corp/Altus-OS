@@ -56,6 +56,14 @@ export interface MySalaryMonth {
   monthlyCtc: number;
   baseAmount: number;
   overtimeAmount: number;
+  /**
+   * The attendance-driven reduction from the monthly figure. For a full-timer
+   * that is (monthlyCtc − baseEarned); for HOURLY staff it is ALWAYS ₹0 — they
+   * are paid per hour and have no fixed monthly to fall short of. Computed here,
+   * server-side, so it is the SAME "Salary Lost" the Attendance KPI shows (the
+   * view must never re-derive it in the browser).
+   */
+  attendanceDeduction: number;
   gross: number;
   pt: number;
   advance: number;
@@ -167,6 +175,7 @@ export async function loadMySalaryMonths(
       // Legacy rows predate overtime entirely, so everything is base.
       baseAmount: num(r.payableAfterLeave),
       overtimeAmount: 0,
+      attendanceDeduction: Math.max(0, Math.round(num(r.monthlyCtc) - num(r.payableAfterLeave))),
       gross: num(r.payableAfterLeave),
       pt: num(r.pt),
       advance: num(r.advance),
@@ -202,6 +211,10 @@ export async function loadMySalaryMonths(
       monthlyCtc: r.annualCtc / 12,
       baseAmount: r.gross - overtimeAmount,
       overtimeAmount,
+      // Hourly staff never "lose" salary (paid per hour → ₹0); a full-timer's
+      // loss is the monthly shortfall, rounded to the rupee EXACTLY as the
+      // Attendance KPI does (Math.round) so the two never differ by a paisa.
+      attendanceDeduction: hourly ? 0 : Math.max(0, Math.round(r.annualCtc / 12 - (r.gross - overtimeAmount))),
       gross: r.gross,
       pt: r.pt,
       advance: r.advances,

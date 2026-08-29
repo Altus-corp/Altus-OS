@@ -34,6 +34,9 @@ export interface MySalaryMonth {
   /** Earnings before overtime. `baseAmount + overtimeAmount === gross`. */
   baseAmount: number;
   overtimeAmount: number;
+  /** Server-computed attendance reduction (₹0 for hourly staff). Same figure the
+   *  Attendance KPI shows — never re-derived in the browser. */
+  attendanceDeduction: number;
   gross: number;
   pt: number;
   advance: number;
@@ -105,10 +108,11 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
   // Post-gross deductions net of any carried balance — pt + advance − pending.
   // Defined as gross − final so the compact card always reconciles exactly.
   const deductions = Math.round((m.gross - m.finalPayment) * 100) / 100;
-  // The attendance-driven reduction of base pay — the "Salary Lost" the
-  // Attendance KPI now shows too. It is already inside `baseAmount`; shown here
-  // only to make CTC → Base legible.
-  const attendanceDeduction = Math.max(0, Math.round((m.monthlyCtc - m.baseAmount) * 100) / 100);
+  // The attendance-driven reduction of base pay — the SAME "Salary Lost" the
+  // Attendance KPI shows. Computed server-side (see MySalaryMonth.attendanceDeduction:
+  // ₹0 for hourly staff, monthly shortfall for a full-timer) so the browser never
+  // re-derives it and the two surfaces can never disagree.
+  const attendanceDeduction = Math.round(m.attendanceDeduction * 100) / 100;
   // Signed: pending carried in, minus PT and advance taken out.
   const otherAdjustments = Math.round((m.previousPending - m.pt - m.advance) * 100) / 100;
 
