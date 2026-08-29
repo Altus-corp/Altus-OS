@@ -298,20 +298,29 @@ export function BottomPerformersSection({
                     {localQuery.trim() || sectionQuery ? " matches this search." : "."}
                   </p>
                 ) : (
-                  /* `h-full justify-between` — the rows SPAN the column rather
-                     than stacking from the top and leaving a white tail under
-                     the last one. The grid is `items-stretch`, so this half is
-                     already as tall as the three cards beside it; without
-                     `h-full` the list only claimed its content height and the
-                     rest of that box stayed empty.
+                  /* `h-full` — the list SPANS the column rather than stacking
+                     from the top and leaving a white tail under the last row.
+                     The grid is `items-stretch`, so this half is already as
+                     tall as the three cards beside it; without `h-full` the
+                     list claimed only its content height and the rest of that
+                     box stayed empty.
 
-                     `justify-between` with a `gap-1.5` floor, not `flex-1` on
-                     each row: growing the rows would change their height with
-                     the count, so a board of seven and a board of five would
-                     render two different-looking row sizes. Distributing the
-                     slack into the gaps keeps every row identical and lets the
-                     column absorb whatever height the cards set. */
-                  <ol className="flex h-full w-full flex-col justify-between gap-1.5">
+                     THE SLACK GOES INTO THE ROWS, NOT THE GAPS. This was
+                     `justify-between` over a `gap-1.5` floor, which spread the
+                     leftover height across six gaps — so the rows stayed thin
+                     and the column read as seven strips floating in uneven
+                     white bands. Each row now carries `flex-1` (see PullUpRow)
+                     and the gap is a fixed 8px, so the extra height lands
+                     inside the cards where it makes them feel solid.
+
+                     The earlier objection to `flex-1` — that row height would
+                     then vary with the count — is real but is the lesser
+                     problem: every row still matches every other row, which is
+                     what the eye actually checks, and a short board now fills
+                     its column instead of trailing off. `justify-between` is
+                     kept as the fallback for the case where the rows cannot
+                     grow (their min-height already exceeds the column). */
+                  <ol className="flex h-full w-full flex-col justify-between gap-2">
                     {rest.map((p) => (
                       <PullUpRow
                         key={p.employeeId}
@@ -468,15 +477,25 @@ function PullUpRow({
   onOpen: () => void;
 }) {
   return (
-    /* No margin: the parent <ol> is a flex column with `gap-1.5`, and a margin
-       here would stack on top of that gap and on top of the slack
-       `justify-between` distributes — three spacings competing for one gap. */
-    <li>
+    /* `flex-1` — every row takes an EQUAL share of whatever height the three
+       cards opposite set, which is what closes the white tail under the last
+       one. Basis-0 rather than `grow`: rows differ in content height (only some
+       people carry a department chip), and growing from unequal bases would
+       finish unequal. From a zero basis they all land on the same number.
+
+       `min-h-[3.5rem]` is a FLOOR, not a fixed height — with a zero basis a
+       short column would otherwise squeeze the rows under their own content.
+       If the floor wins, the list simply grows past the cards and the grid row
+       stretches to match; nothing clips.
+
+       Still no margin: the <ol> owns the 8px gap, and a margin here would stack
+       on top of it. */
+    <li className="flex min-h-[3.5rem] flex-1">
       <button
         type="button"
         onClick={onOpen}
         aria-label={`View ${person.employeeName}'s tasks — rank ${person.rank}, ${person.done} completed, ${person.rate}% on time`}
-        className={`group flex w-full items-center justify-between gap-3 border border-slate-200 bg-white px-3 py-1.5 text-left ${ROW_HOVER}`}
+        className={`group flex h-full w-full items-center justify-between gap-3 border border-slate-200 bg-white px-4 py-3 text-left ${ROW_HOVER}`}
       >
         {/* Left — rank · avatar · name · department */}
         <span className="flex min-w-0 items-center gap-3">
@@ -526,8 +545,21 @@ function PullUpRow({
 
               Fixed width rather than `flex-1 max-w-*`: inside a shrink-0 group
               there is nothing to flex into, and a fixed track starts at the
-              same x on every row. Hidden below md. */}
-          <span className="hidden h-1.5 w-[80px] overflow-hidden rounded-full bg-slate-100 md:block md:w-[100px]">
+              same x on every row. Hidden below md, where the on-time label it
+              belongs to is hidden too.
+
+              128px from md, 192px from xl — up from 80/100px, which read as a
+              token rather than a measurement. Both steps are live: at `lg` this
+              half is only seven twelfths of the page and a 192px track there
+              would eat the width the name needs, so the wide track waits for
+              the viewport that can pay for it. `h-2`, not `h-1.5`, so the track
+              stays in proportion to the taller row.
+
+              NO `dark:bg-slate-800`. This app registers no dark theme — the
+              card under this track is hardcoded white — so a `dark:` variant
+              would paint a near-black bar on a white row for anyone whose OS is
+              in dark mode. Same call as ROW_HOVER above. */}
+          <span className="hidden h-2 w-32 overflow-hidden rounded-full bg-slate-100 md:block xl:w-48">
             <span
               className="block h-full rounded-full bg-slate-300 transition-all"
               style={{ width: `${person.rate}%` }}

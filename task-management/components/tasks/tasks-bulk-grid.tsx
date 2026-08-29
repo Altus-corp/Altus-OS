@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { createPortal } from "react-dom";
 import { Plus, Trash2, ArrowRight, Sparkles, Search, X, UserPlus, FileSpreadsheet } from "lucide-react";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DateField } from "@/components/ui/date-field";
 import { Select } from "@/components/ui/select";
 import { TASK_PRIORITIES, PRIORITY_LABELS, type TaskPriority } from "@/db/enums";
@@ -46,9 +46,6 @@ interface Draft {
 }
 
 const DEFAULT_PRIORITY: TaskPriority = "not_imp_not_urgent";
-
-/** Tallest a suggestion popover gets before it scrolls: ~7 rows plus chrome. */
-const SUGGEST_MAX = 240;
 
 /** Priority enum → the {value,label} shape the house Select takes. */
 const PRIORITY_OPTIONS = TASK_PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }));
@@ -150,10 +147,8 @@ function SuggestInput({
   className?: string;
 }) {
   const [open, setOpen] = React.useState(false);
-  const [box, setBox] = React.useState<{ top: number; left: number; width: number; maxH: number } | null>(null);
   const [active, setActive] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const panelRef = React.useRef<HTMLDivElement>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
 
   /* Case-insensitive contains, minus an option the user has already typed in
@@ -168,52 +163,7 @@ function SuggestInput({
     [options, q],
   );
 
-  /* Identical geometry to MemberPicker, including the flip: a cell on the last
-     row of a tall grid would otherwise open its list past the viewport. */
-  const place = React.useCallback(() => {
-    const r = inputRef.current?.getBoundingClientRect();
-    if (!r) return;
-    const below = window.innerHeight - r.bottom - 8;
-    const above = r.top - 8;
-    const up = below < Math.min(SUGGEST_MAX, above) && above > below;
-    const maxH = Math.max(120, Math.min(SUGGEST_MAX, up ? above : below));
-    setBox({
-      top: up ? r.top - 4 - maxH : r.bottom + 4,
-      left: Math.max(8, Math.min(r.left, window.innerWidth - 232)),
-      width: Math.max(r.width, 200),
-      maxH,
-    });
-  }, []);
-
-  // `position: fixed` does not ride the dialog's scroll container, so without
-  // re-placing on scroll the panel detaches from its cell and hangs over
-  // unrelated rows. Capture phase catches ancestor scrolls, not just window.
-  React.useEffect(() => {
-    if (!open) return;
-    const reflow = () => place();
-    window.addEventListener("scroll", reflow, true);
-    window.addEventListener("resize", reflow);
-    return () => {
-      window.removeEventListener("scroll", reflow, true);
-      window.removeEventListener("resize", reflow);
-    };
-  }, [open, place]);
-
-  /* Close on outside click via a listener rather than a full-screen backdrop.
-     A `fixed inset-0` catcher is what used to eat every wheel event over the
-     modal, which is precisely the "frozen, will not scroll" symptom. The input
-     itself is excluded, so clicking into the field to edit never closes it. */
-  React.useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (panelRef.current?.contains(t) || inputRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
+  // Keep the highlighted row in view as the arrows walk past the fold.
   React.useEffect(() => {
     listRef.current
       ?.querySelector<HTMLElement>(`[data-idx="${active}"]`)
@@ -229,86 +179,91 @@ function SuggestInput({
   }
 
   return (
-    <>
-      <input
-        ref={inputRef}
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setActive(0);
-          place();
-          setOpen(true);
-        }}
-        onFocus={() => { place(); setActive(0); setOpen(true); }}
-        onKeyDown={(e) => {
-          if (!show) {
-            /* ArrowDown on a closed cell opens the full list — the keyboard
-               equivalent of clicking in, and the only way to browse the
-               options without typing a character first. */
-            if (e.key === "ArrowDown") { place(); setOpen(true); }
-            return;
-          }
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setActive((a) => Math.min(a + 1, filtered.length - 1));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setActive((a) => Math.max(a - 1, 0));
-          } else if (e.key === "Enter" && filtered[active]) {
-            e.preventDefault();
-            choose(filtered[active]);
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            setOpen(false);
-          }
-          /* Tab is deliberately NOT intercepted: this grid is keyboard-first
-             and Tab has to keep moving to the next cell. */
-        }}
-        onBlur={(e) => {
-          /* Close when focus leaves for anywhere outside the panel. Without
-             this, tabbing out of the cell leaves an orphaned list floating
-             over the grid. The panel itself is excluded so a mousedown on an
-             option still lands. */
-          if (panelRef.current?.contains(e.relatedTarget as Node)) return;
-          setOpen(false);
-        }}
-        placeholder={placeholder}
-        autoComplete="off"
-        className={className}
-      />
+    <Popover open={show} onOpenChange={(o) => { if (!o) setOpen(false); }}>
+      <PopoverAnchor asChild>
+        <input
+          ref={inputRef}
+          value={value}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setActive(0);
+            setOpen(true);
+          }}
+          onFocus={() => { setActive(0); setOpen(true); }}
+          onKeyDown={(e) => {
+            if (!show) {
+              /* ArrowDown on a closed cell opens the full list — the keyboard
+                 equivalent of clicking in, and the only way to browse the
+                 options without typing a character first. */
+              if (e.key === "ArrowDown") setOpen(true);
+              return;
+            }
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setActive((a) => Math.min(a + 1, filtered.length - 1));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setActive((a) => Math.max(a - 1, 0));
+            } else if (e.key === "Enter" && filtered[active]) {
+              e.preventDefault();
+              choose(filtered[active]);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              setOpen(false);
+            }
+            /* Tab is deliberately NOT intercepted: this grid is keyboard-first
+               and Tab has to keep moving to the next cell. */
+          }}
+          placeholder={placeholder}
+          autoComplete="off"
+          className={className}
+        />
+      </PopoverAnchor>
 
-      {show && box && typeof document !== "undefined" &&
-        createPortal(
-          <div
-            ref={panelRef}
-            className="wg-fade-in fixed z-[300] flex flex-col overflow-hidden rounded-xl border bg-surface-card shadow-xl"
-            style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxH, borderColor: "var(--color-hairline-strong)" }}
-          >
-            {/* `slim-scroll` rather than the native bar: a 17px grey Windows
-                scrollbar inside a 200px popover is most of the popover.
-                overscroll-contain keeps a flick at the end of the list out of
-                the grid and the dialog behind it. */}
-            <div ref={listRef} className="slim-scroll flex-1 overflow-y-auto overscroll-contain py-1">
-              {filtered.map((o, idx) => (
-                <button
-                  key={o}
-                  type="button"
-                  data-idx={idx}
-                  /* mousedown, not click: the input holds focus, and a click
-                     handler fires only after the blur that would already have
-                     closed the panel out from under the pointer. */
-                  onMouseDown={(e) => { e.preventDefault(); choose(o); }}
-                  onMouseEnter={() => setActive(idx)}
-                  className={`flex w-full items-center px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong ${idx === active ? "bg-surface-soft" : ""}`}
-                >
-                  {o}
-                </button>
-              ))}
-            </div>
-          </div>,
-          document.body,
-        )}
-    </>
+      <PopoverContent
+        align="start"
+        sideOffset={4}
+        /* Focus STAYS in the cell. Radix moves focus into the panel on open by
+           default, which would end typing after the first character. */
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        /* And is NOT dragged back on close — the same bug new-task-form.tsx
+           documents: a focus restore re-fires the input's onFocus, which
+           reopens the list, and Tab can then never leave the cell. */
+        onCloseAutoFocus={(e) => e.preventDefault()}
+        /* The anchor is the input, which lives OUTSIDE the panel, so every
+           click and every focus back into the cell reads as "outside" and
+           would dismiss the list mid-edit. */
+        onInteractOutside={(e) => {
+          if (inputRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        onFocusOutside={(e) => {
+          if (inputRef.current?.contains(e.target as Node)) e.preventDefault();
+        }}
+        /* `slim-scroll` rather than the native bar: a 17px grey Windows
+           scrollbar inside a 240px popover is most of the popover.
+           overscroll-contain keeps a flick at the end of the list out of the
+           grid and the dialog behind it. */
+        className="slim-scroll max-h-[min(240px,var(--radix-popover-content-available-height))] w-[var(--radix-popover-trigger-width)] min-w-[200px] max-w-[340px] overscroll-contain p-0"
+      >
+        <div ref={listRef} className="py-1">
+          {filtered.map((o, idx) => (
+            <button
+              key={o}
+              type="button"
+              data-idx={idx}
+              /* mousedown, not click: the input holds focus, and a click
+                 handler fires only after the blur that would already have
+                 closed the panel out from under the pointer. */
+              onMouseDown={(e) => { e.preventDefault(); choose(o); }}
+              onMouseEnter={() => setActive(idx)}
+              className={`flex w-full items-center px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong ${idx === active ? "bg-surface-soft" : ""}`}
+            >
+              {o}
+            </button>
+          ))}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -331,12 +286,9 @@ function MemberPicker({
 }) {
   const [open, setOpen] = React.useState(false);
   const [q, setQ] = React.useState("");
-  const [box, setBox] = React.useState<{ top: number; left: number; width: number; maxH: number } | null>(null);
   /** Keyboard cursor into `filtered`, so the list is navigable without a mouse. */
   const [active, setActive] = React.useState(0);
-  const btnRef = React.useRef<HTMLButtonElement>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
-  const panelRef = React.useRef<HTMLDivElement>(null);
   const listRef = React.useRef<HTMLDivElement>(null);
 
   const picked = new Set(value.map((v) => v.id));
@@ -346,61 +298,6 @@ function MemberPicker({
     (r) => !picked.has(r.id) && r.name.toLowerCase().includes(q.trim().toLowerCase()),
   );
 
-  /** Roughly what the panel wants: 38px search box + ~208px of list + chrome. */
-  const PANEL_MAX = 260;
-
-  /**
-   * Position the fixed panel against the trigger, flipping above it when the
-   * space below can't hold the list. Without the flip, a picker on a low row
-   * renders past the viewport edge and its lower half is simply unreachable.
-   */
-  const place = React.useCallback(() => {
-    const r = btnRef.current?.getBoundingClientRect();
-    if (!r) return;
-    const below = window.innerHeight - r.bottom - 8;
-    const above = r.top - 8;
-    const up = below < Math.min(PANEL_MAX, above) && above > below;
-    const maxH = Math.max(140, Math.min(PANEL_MAX, up ? above : below));
-    setBox({
-      top: up ? r.top - 4 - maxH : r.bottom + 4,
-      left: Math.max(8, Math.min(r.left, window.innerWidth - 248)),
-      width: Math.max(r.width, 220),
-      maxH,
-    });
-  }, []);
-
-  // The panel is `position: fixed`, so it does NOT ride the dialog's scroll
-  // container. Without re-placing it on every scroll it detaches from its own
-  // cell the moment anything scrolls — a dropdown left floating over unrelated
-  // rows, which is exactly what "frozen" looks like. Capture-phase catches
-  // scrolls on ANY ancestor, not just the window.
-  React.useEffect(() => {
-    if (!open) return;
-    const reflow = () => place();
-    window.addEventListener("scroll", reflow, true);
-    window.addEventListener("resize", reflow);
-    return () => {
-      window.removeEventListener("scroll", reflow, true);
-      window.removeEventListener("resize", reflow);
-    };
-  }, [open, place]);
-
-  // Close on an outside click. This replaces a full-screen `fixed inset-0`
-  // backdrop that used to sit under the panel to catch those clicks — but it
-  // also swallowed every wheel event over the modal, so the grid behind could
-  // not be scrolled while a picker was open. A listener costs nothing and
-  // leaves the page's own pointer events alone.
-  React.useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (panelRef.current?.contains(t) || btnRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-
   // Keep the highlighted row in view as the arrows walk past the fold.
   React.useEffect(() => {
     listRef.current
@@ -408,12 +305,6 @@ function MemberPicker({
       ?.scrollIntoView({ block: "nearest" });
   }, [active]);
 
-  function openPop() {
-    place();
-    setActive(0);
-    setOpen(true);
-    setTimeout(() => searchRef.current?.focus(), 0);
-  }
   function add(m: Person) {
     onChange(multi ? [...value, m] : [m]);
     setQ("");
@@ -433,79 +324,84 @@ function MemberPicker({
         </span>
       ))}
       {(multi || value.length === 0) && (
-        <button
-          ref={btnRef}
-          type="button"
-          onClick={openPop}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); openPop(); } }}
-          className="inline-flex items-center gap-1 rounded-md border border-solid px-1.5 py-0.5 text-[11.5px] font-bold text-ink-soft transition-colors hover:border-altus-red hover:text-altus-red"
-          style={{ borderColor: "var(--color-hairline-strong)" }}
+        <Popover
+          open={open}
+          onOpenChange={(o) => {
+            setOpen(o);
+            if (o) { setQ(""); setActive(0); }
+          }}
         >
-          <UserPlus size={12} strokeWidth={2.4} /> {value.length ? "" : placeholder}
-        </button>
-      )}
-
-      {open && box && typeof document !== "undefined" &&
-        createPortal(
-          <>
-            <div
-              ref={panelRef}
-              className="wg-fade-in fixed z-[300] flex flex-col overflow-hidden rounded-xl border bg-surface-card shadow-xl"
-              style={{ top: box.top, left: box.left, width: box.width, maxHeight: box.maxH, borderColor: "var(--color-hairline-strong)" }}
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 rounded-md border border-solid px-1.5 py-0.5 text-[11.5px] font-bold text-ink-soft transition-colors hover:border-altus-red hover:text-altus-red"
+              style={{ borderColor: "var(--color-hairline-strong)" }}
             >
-              <div className="flex items-center gap-1.5 border-b px-2.5 py-2" style={{ borderColor: "var(--color-hairline)" }}>
-                <Search size={13} className="text-ink-subtle" />
-                <input
-                  ref={searchRef}
-                  value={q}
-                  onChange={(e) => { setQ(e.target.value); setActive(0); }}
-                  onKeyDown={(e) => {
-                    if (e.key === "ArrowDown") {
-                      e.preventDefault();
-                      setActive((a) => Math.min(a + 1, filtered.length - 1));
-                    } else if (e.key === "ArrowUp") {
-                      e.preventDefault();
-                      setActive((a) => Math.max(a - 1, 0));
-                    } else if (e.key === "Enter" && filtered[active]) {
-                      e.preventDefault();
-                      add(filtered[active]);
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      setOpen(false);
-                      btnRef.current?.focus();
-                    }
-                  }}
-                  placeholder="Search employee…"
-                  className="w-full bg-transparent text-[13px] text-ink-strong outline-none"
-                />
-              </div>
-              {/* overscroll-contain stops a flick at the end of this list from
-                  chaining into the grid — and the dialog — behind it. */}
-              <div ref={listRef} className="flex-1 overflow-y-auto overscroll-contain py-1">
-                {filtered.length === 0 ? (
-                  <p className="px-3 py-2 text-[12.5px] font-semibold text-ink-subtle">No matches</p>
-                ) : (
-                  filtered.map((m, idx) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      data-idx={idx}
-                      onClick={() => add(m)}
-                      onMouseEnter={() => setActive(idx)}
-                      className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong ${idx === active ? "bg-surface-soft" : ""}`}
-                    >
-                      <span className="grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white" style={{ background: "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))" }}>
-                        {m.name.slice(0, 1).toUpperCase()}
-                      </span>
-                      {m.name}
-                    </button>
-                  ))
-                )}
-              </div>
+              <UserPlus size={12} strokeWidth={2.4} /> {value.length ? "" : placeholder}
+            </button>
+          </PopoverTrigger>
+
+          <PopoverContent
+            align="start"
+            sideOffset={4}
+            /* Radix focuses the first focusable in the panel, which is the
+               search box, so typing starts immediately. That replaces a
+               `setTimeout(() => searchRef.current?.focus(), 0)` which raced
+               the dialog's own focus trap and lost about as often as it won. */
+            onCloseAutoFocus={(e) => e.preventDefault()}
+            className="flex max-h-[min(280px,var(--radix-popover-content-available-height))] w-[240px] flex-col overflow-y-hidden p-0"
+          >
+            <div className="flex shrink-0 items-center gap-1.5 border-b px-2.5 py-2" style={{ borderColor: "var(--color-hairline)" }}>
+              <Search size={13} className="text-ink-subtle" />
+              <input
+                ref={searchRef}
+                value={q}
+                onChange={(e) => { setQ(e.target.value); setActive(0); }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setActive((a) => Math.min(a + 1, filtered.length - 1));
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setActive((a) => Math.max(a - 1, 0));
+                  } else if (e.key === "Enter" && filtered[active]) {
+                    e.preventDefault();
+                    add(filtered[active]);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setOpen(false);
+                  }
+                }}
+                placeholder="Search employee..."
+                className="w-full bg-transparent text-[13px] text-ink-strong outline-none"
+              />
             </div>
-          </>,
-          document.body,
-        )}
+            {/* overscroll-contain stops a flick at the end of this list from
+                chaining into the grid — and the dialog — behind it. */}
+            <div ref={listRef} className="slim-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
+              {filtered.length === 0 ? (
+                <p className="px-3 py-2 text-[12.5px] font-semibold text-ink-subtle">No matches</p>
+              ) : (
+                filtered.map((m, idx) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-idx={idx}
+                    onClick={() => add(m)}
+                    onMouseEnter={() => setActive(idx)}
+                    className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] font-semibold text-ink-strong ${idx === active ? "bg-surface-soft" : ""}`}
+                  >
+                    <span className="grid size-6 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white" style={{ background: "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))" }}>
+                      {m.name.slice(0, 1).toUpperCase()}
+                    </span>
+                    {m.name}
+                  </button>
+                ))
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
+      )}
     </div>
   );
 }

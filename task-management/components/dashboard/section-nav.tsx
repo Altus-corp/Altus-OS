@@ -154,6 +154,59 @@ export function DashboardSectionNav() {
        `boundingClientRect` on the entry, because a stored rect is a snapshot
        from when the callback was queued and the page has moved since. */
     const intersecting = new Map<string, boolean>();
+
+    /* THE SECTION THAT OWNS THE TOP OF THE BAND — not the one with the
+       smallest `top`.
+
+       "Topmost" used to mean `min(rect.top)`, and that is precisely why the
+       pill stuck on Status by Doer while you scrolled on through Delegation
+       Scorecard. A tall section whose heading has scrolled far above the
+       viewport has a top of, say, -3200px, and it goes on intersecting the
+       band until its FOOT clears the line. Every section starting below it has
+       a LARGER top, so `min` kept re-electing the section you had already
+       scrolled past — and kept it for as long as that section was tall, which
+       is exactly what Status by Doer and the Aging Heatmap become on a full
+       team. The bug scaled with the data, which is why it looked intermittent.
+
+       The band's top edge is the line under the pinned chrome. A section has
+       STARTED once its own top is at or above that line, and the one that
+       started MOST RECENTLY — the largest top among those — is the one sitting
+       directly under the bar, which is the one being read. Before anything has
+       started (the very top of the page) fall back to the nearest section still
+       below the line, so the first pill lights instead of none. */
+    const pickActive = () => {
+      const line = detectionInset;
+      let startedId: string | null = null;
+      let startedTop = -Infinity;
+      let upcomingId: string | null = null;
+      let upcomingTop = Infinity;
+
+      for (const [id, isVisible] of intersecting) {
+        if (!isVisible) continue;
+        const el = document.getElementById(id);
+        if (!el) continue;
+        // Read live. A rect stored on the entry is a snapshot from when the
+        // callback was queued, and the page has moved since.
+        const top = el.getBoundingClientRect().top;
+        // +1 absorbs sub-pixel rounding, so a section resting exactly on the
+        // line counts as started rather than flickering across the boundary.
+        if (top <= line + 1) {
+          if (top > startedTop) {
+            startedTop = top;
+            startedId = id;
+          }
+        } else if (top < upcomingTop) {
+          upcomingTop = top;
+          upcomingId = id;
+        }
+      }
+
+      // ONE id. `active` is a single string rather than a set, so exactly one
+      // pill can hold the highlight — there is no state in which two are lit.
+      const next = startedId ?? upcomingId;
+      if (next) setActive(next);
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const e of entries) intersecting.set(e.target.id, e.isIntersecting);
@@ -161,19 +214,7 @@ export function DashboardSectionNav() {
         // updated FIRST, so the observer resumes with an accurate picture
         // instead of whatever it last saw before the click.
         if (scrollingTo.current) return;
-        let topId: string | null = null;
-        let topY = Infinity;
-        for (const [id, isVisible] of intersecting) {
-          if (!isVisible) continue;
-          const el = document.getElementById(id);
-          if (!el) continue;
-          const y = el.getBoundingClientRect().top;
-          if (y < topY) {
-            topY = y;
-            topId = id;
-          }
-        }
-        if (topId) setActive(topId);
+        pickActive();
       },
       // The top inset MUST track the pinned chrome. It was a hardcoded -72px,
       // set when this bar was the only thing pinned; now the filter bar is
@@ -181,7 +222,7 @@ export function DashboardSectionNav() {
       // while the observer still calls it visible — and lights the wrong pill.
       // Same measurement the scroll offset uses, so the band and the landing
       // position can never disagree.
-      { rootMargin: `-${detectionInset}px 0px -55% 0px`, threshold: [0, 0.3] },
+      { rootMargin: `-${detectionInset}px 0px -50% 0px`, threshold: [0, 0.3] },
     );
 
     for (const id of present) {
