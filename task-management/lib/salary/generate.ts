@@ -48,6 +48,13 @@ export interface MonthInputRow {
   workerType: WorkerType;
   payBasis: PayBasis;
   workedMinutes: number; // actual worked minutes this month (hourly basis)
+  /**
+   * Expected hours = elapsed working days × daily target (holidays/offs excluded)
+   * — the SAME "required hours" the Attendance page measures overtime against.
+   * Overtime pay is worked beyond this. Present only for app-graded months (it
+   * comes from the live grader); absent months fall back to the calendar target.
+   */
+  overtimeThresholdHours?: number;
   hourlyProfile: { monthlyPayAtTarget: number; weeklyTargetHours: number };
   feeProfile: { monthlyFee: number };
   /**
@@ -92,8 +99,10 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
       weeklyTargetHours: r.hourlyProfile.weeklyTargetHours,
       daysInMonth: r.daysInMonth,
       workedMinutes: r.workedMinutes,
-      // Interns / hourly shifts are paid for hours worked beyond target too.
+      // Interns / hourly shifts are paid for hours worked beyond expected too —
+      // measured against the SAME required hours the Attendance page uses.
       overtimeEligible: earnsOvertime(r.workerType),
+      overtimeThresholdHours: r.overtimeThresholdHours,
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
       advances: r.input.advances,
@@ -180,11 +189,20 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
    * already-paid history never moves.
    */
   let payrollFor: (id: string) => MonthInputRow["payroll"] = () => undefined;
+  // Expected (required) hours per employee — elapsed working days × daily target,
+  // the SAME figure the Attendance page's plus-minus/overtime reads. Overtime pay
+  // is worked beyond this, so My Salary and Attendance report one number.
+  let otThresholdFor: (id: string) => number | undefined = () => undefined;
   if (month >= "2026-08") {
     const dash = await getMonthDashboard(y, m, today);
     const byId = new Map(dash.map((r) => [r.employeeId, r.summary]));
     const payrollById = new Map(dash.map((r) => [r.employeeId, r.payroll]));
     payableFor = (id) => ({ payableDays: byId.get(id)?.payableDays ?? 0, late: byId.get(id)?.late ?? 0, workedMinutes: byId.get(id)?.totalWorkedMinutes ?? 0 });
+    otThresholdFor = (id) => {
+      const pr = payrollById.get(id);
+      if (!pr) return undefined;
+      return pr.requiredElapsedMinutes / 60;
+    };
     payrollFor = (id) => {
       const pr = payrollById.get(id);
       if (!pr) return undefined;
@@ -250,6 +268,7 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
       workerType: p.workerType,
       payBasis,
       workedMinutes,
+      overtimeThresholdHours: otThresholdFor(p.employeeId),
       hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTarget, weeklyTargetHours: p.weeklyTargetHours },
       feeProfile: { monthlyFee: p.monthlyFee },
     });

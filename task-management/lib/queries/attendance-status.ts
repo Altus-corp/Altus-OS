@@ -651,8 +651,12 @@ export interface DashboardRow {
 
 /** The payroll-facing slice of a graded month, per employee. */
 export interface EmployeePayrollMonth extends PayableHoursResult {
-  /** One scheduled day in minutes (9h full-time, 4.5h part-time). */
+  /** One scheduled day in minutes (9h full-time, 5h part-time). */
   dailyTargetMinutes: number;
+  /** Hours REQUIRED so far = elapsed working days × daily target (holidays/offs
+   *  excluded) — the self-view's requiredElapsedHours. Overtime is worked beyond
+   *  this, so My Salary and the Attendance page report one overtime figure. */
+  requiredElapsedMinutes: number;
   /** Half-days charged at 50% — the 4th onward; the first three are waived. */
   chargeableHalfDays: number;
   /** Surplus/deficit carried inside this calendar month only. */
@@ -799,6 +803,24 @@ export async function getMonthDashboard(
     });
     const hours = payableHoursForMonth(gradedForPayroll, recon, cfg.dailyTargetMinutes);
 
+    // Hours the employee was REQUIRED to work so far — elapsed working days ×
+    // daily target — computed with the SAME predicate the self-view uses
+    // (attendance-summary.isRequiredDay): not a weekly-off, not an off-code
+    // (W/O / H / PL / CO / LWP), joined, and on or before today. Overtime pay is
+    // measured against this, so My Salary and the Attendance page agree.
+    const requiredElapsedMinutes =
+      days.filter(
+        (d) =>
+          !d.isWeeklyOff &&
+          d.code !== NOT_JOINED_CODE &&
+          d.code !== "W/O" &&
+          d.code !== "H" &&
+          d.code !== "PL" &&
+          d.code !== "CO" &&
+          d.code !== "LWP" &&
+          d.logDate <= refTodayISO,
+      ).length * cfg.dailyTargetMinutes;
+
     out.push({
       employeeId: p.id,
       name: p.name,
@@ -809,6 +831,7 @@ export async function getMonthDashboard(
       payroll: {
         ...hours,
         dailyTargetMinutes: cfg.dailyTargetMinutes,
+        requiredElapsedMinutes,
         chargeableHalfDays: recon.chargeableHalfDays,
         monthlyHourBalanceMinutes: recon.monthlyHourBalanceMinutes,
       },

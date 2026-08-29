@@ -49,12 +49,22 @@ export interface HourlySalaryInput {
   daysInMonth: number;        // 28–31
   workedMinutes: number;      // actual minutes worked this month
   /**
-   * Pay hours worked BEYOND the monthly target at the same hourly rate — the
+   * Pay hours worked BEYOND the expected hours at the same hourly rate — the
    * intern/hourly-shift overtime. When false (or omitted), pay stays capped at
    * monthlyPayAtTarget. `base + overtime` equals `rate × hoursWorked` for the
    * eligible, so a long month is paid for every hour of it.
    */
   overtimeEligible?: boolean;
+  /**
+   * The hours the employee was EXPECTED to work in the period — elapsed working
+   * days × daily target, holidays/weekly-offs excluded — the SAME "required
+   * hours" the Attendance page measures its plus-minus/overtime against.
+   * Overtime is hours worked beyond THIS, so the two surfaces show one number.
+   * Falls back to the full calendar target (weeklyTargetHours × daysInMonth/7)
+   * when unknown. The hourly RATE still divides by the calendar target so it
+   * stays steady through the month; only the overtime split reads this.
+   */
+  overtimeThresholdHours?: number;
   ptExempt: boolean;
   tdsMonthly: number;
   advances: number;
@@ -104,21 +114,34 @@ export function computeSalary(input: SalaryInput): SalaryBreakdown {
  * paid in full. Without overtime eligibility the cap stands.
  */
 export function computeHourlySalary(i: HourlySalaryInput): SalaryBreakdown {
-  const targetHours = i.weeklyTargetHours * (i.daysInMonth / 7);
-  const hourlyRate = targetHours > 0 ? i.monthlyPayAtTarget / targetHours : 0;
+  // Rate is anchored to the FULL calendar target so it stays steady all month.
+  const rateTargetHours = i.weeklyTargetHours * (i.daysInMonth / 7);
+  const hourlyRate = rateTargetHours > 0 ? i.monthlyPayAtTarget / rateTargetHours : 0;
   const workedHours = i.workedMinutes / 60;
 
-  const base = Math.min(hourlyRate * workedHours, i.monthlyPayAtTarget);
-  const overtimeHours = i.overtimeEligible ? Math.max(0, workedHours - targetHours) : 0;
+  // Overtime is worked beyond the EXPECTED hours the Attendance page uses
+  // (elapsed working days × daily target), so both surfaces report one number.
+  const expectedHours =
+    i.overtimeThresholdHours != null && i.overtimeThresholdHours > 0
+      ? i.overtimeThresholdHours
+      : rateTargetHours;
+  const overtimeHours = i.overtimeEligible ? Math.max(0, workedHours - expectedHours) : 0;
   const overtimeAmount = round2(hourlyRate * overtimeHours);
-  const gross = round2(base + overtimeAmount);
+
+  // Overtime-eligible staff are paid for every hour worked (base + overtime =
+  // rate × workedHours); the monthly cap only bounds workers who earn none.
+  const gross = i.overtimeEligible
+    ? round2(hourlyRate * workedHours)
+    : round2(Math.min(hourlyRate * workedHours, i.monthlyPayAtTarget));
 
   const pt = i.ptExempt ? 0 : PT_AMOUNT;
   const net = round2(gross - pt - i.tdsMonthly - i.advances + i.pendingBalanceIn);
   return {
     monthlyCtc: 0, perDay: 0, payableDays: 0, lateDeductionDays: 0, effectiveDays: 0,
     gross, pt, tds: i.tdsMonthly, advances: i.advances, pendingBalanceIn: i.pendingBalanceIn, net,
-    basis: "hourly", workedHours: round2(workedHours), targetHours: round2(targetHours), hourlyRate: round2(hourlyRate),
+    // targetHours is the EXPECTED hours (what "Required Hours" shows) so the My
+    // Salary card reconciles worked − required = overtime, same as Attendance.
+    basis: "hourly", workedHours: round2(workedHours), targetHours: round2(expectedHours), hourlyRate: round2(hourlyRate),
     overtimeHours: round2(overtimeHours), overtimeAmount,
   };
 }
