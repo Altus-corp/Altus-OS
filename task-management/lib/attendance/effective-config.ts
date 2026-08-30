@@ -38,16 +38,21 @@ export const PART_TIME_DAILY_MINUTES = 5 * 60; // 5h → 30h/week
 
 /**
  * Day-grade cutoffs, expressed as a FRACTION of that employee's own daily
- * target rather than as absolute hours. This is what stops a part-timer from
- * inheriting full-time rules: the same two ratios produce 7h/5h against a 9h
- * target and 3.5h/2.5h against a 4.5h target.
+ * target rather than as absolute hours, so a custom schedule scales instead of
+ * inheriting a 9-hour day's absolutes.
  *
  *   ≥ FULL_DAY_RATIO × target → Full Day (P)
  *   ≥ HALF_DAY_RATIO × target → Half Day (H/D)
  *   below that                → Absent   (A)
+ *
+ * Sir, 2026-08: against the standard 9h full-time day these are EXACTLY
+ * 7.5h and 4.5h — 7.5–9h is a Full Day, 4.5–7.5h a Half Day, under 4.5h
+ * Absent. (7.4h is a half day; 4.4h is absent. NOT "anything under 9h is a
+ * half day".) Hourly shifts never read these — their whole shift is the day
+ * (see the hourlyShift branch below).
  */
-export const FULL_DAY_RATIO = 7 / 9;
-export const HALF_DAY_RATIO = 5 / 9;
+export const FULL_DAY_RATIO = 7.5 / 9;
+export const HALF_DAY_RATIO = 4.5 / 9;
 
 /**
  * Punctuality grace when an employee has an official start but no explicit
@@ -259,8 +264,9 @@ export function resolveEffectiveConfig(
     fullDayMinutes = emp.attFullDayMinutes ?? Math.round(dailyTargetMinutes);
     halfDayMinutes = emp.attHalfDayMinutes ?? Math.round(dailyTargetMinutes);
   } else {
-    // full_time / project_remote — ratios of their OWN target (≥7h Full, ≥5h
-    // Half against a 9h day), so neither type inherits the other's absolute hours.
+    // full_time / project_remote — ratios of their OWN target (≥7.5h Full,
+    // ≥4.5h Half against a 9h day), so neither type inherits the other's
+    // absolute hours.
     fullDayMinutes = emp.attFullDayMinutes ?? Math.round(dailyTargetMinutes * FULL_DAY_RATIO);
     halfDayMinutes = emp.attHalfDayMinutes ?? Math.round(dailyTargetMinutes * HALF_DAY_RATIO);
   }

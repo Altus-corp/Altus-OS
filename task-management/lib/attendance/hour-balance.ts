@@ -11,12 +11,18 @@
 //
 //     Daily Attendance   ≠   Weekly Hour Reconciliation
 //
+// THE CARRY IS SIGNED (spec 2026-08) — BOTH directions travel week to week
+// inside the month. A 58h week leaves +4h that LOWERS next week's effective
+// target to 50h; a 50h week leaves −4h that RAISES it to 58h. The effective
+// target is floored at zero so a huge surplus can never demand negative hours.
+//
 // MONTH BOUNDARY (spec §4) — balances are scoped to a calendar month and start
-// at zero. August surplus can never pay for a September shortfall. A week that
-// straddles the boundary is split: each day is reconciled inside the month it
-// actually falls in, and that week's target is prorated to the working days
-// present in that portion, so a 2-day tail is never measured against a full
-// 54-hour target.
+// at zero. August surplus can never pay for a September shortfall, and an
+// August deficit never follows anyone into September. A week that straddles
+// the boundary is split: each day is reconciled inside the month it actually
+// falls in, and that week's target is prorated to the working days present in
+// that portion, so a 2-day tail is never measured against a full 54-hour
+// target.
 
 import { isOrdinaryAttendanceDay } from "./hours-rule";
 
@@ -41,13 +47,27 @@ export interface WeekReconciliation {
   expectedDays: number;
   weeklyTargetMinutes: number;
   actualMinutes: number;
+  /**
+   * The SIGNED balance walking IN to this week from the earlier weeks of the
+   * same month: positive = banked surplus, negative = outstanding deficit.
+   * Always 0 for the month's first week (spec: months are independent).
+   */
+  carryInMinutes: number;
+  /**
+   * What this week actually had to produce once the carry is applied:
+   * `max(0, target − carryIn)`. A +4h surplus turns 54h into 50h; a −4h
+   * deficit turns it into 58h. Floored at zero — a target is never negative.
+   */
+  effectiveTargetMinutes: number;
+  /** Hours beyond this week's own base target (raw, before any carry). */
   surplusMinutes: number;
+  /** Shortfall still standing against the EFFECTIVE target after the carry. */
   deficitMinutes: number;
-  /** Surplus drawn from the running monthly balance to cover this week. */
+  /** Banked surplus actually spent covering this week's base-target shortfall. */
   balanceAppliedMinutes: number;
-  /** Monthly balance AFTER this week settled. */
+  /** SIGNED balance AFTER this week settled (may be negative — a deficit). */
   closingBalanceMinutes: number;
-  /** actual + balanceApplied ≥ target. */
+  /** actual ≥ effectiveTarget — the carry-adjusted requirement (spec §4–6). */
   requirementSatisfied: boolean;
   /**
    * Did RAW hours reach the waiver threshold (spec §6)? Deliberately ignores
@@ -68,7 +88,12 @@ export interface HalfDayCharge {
 export interface MonthReconciliation {
   month: string;
   weeks: WeekReconciliation[];
-  /** Balance at month end. Never carried out of the month. */
+  /**
+   * SIGNED balance at month end: totalActual − totalTarget. Positive surplus
+   * simply dies here (it is a target-balancing device, never pay — spec §14/§15);
+   * negative is the month's unmet hours, which the salary engine prices.
+   * Never carried out of the month.
+   */
   monthlyHourBalanceMinutes: number;
   totalTargetMinutes: number;
   totalActualMinutes: number;
@@ -129,6 +154,7 @@ export function reconcileMonth(
     arr.push(d);
   }
 
+  /** SIGNED running carry: Σ(actual − target) over the weeks settled so far. */
   let balance = 0;
   let totalTarget = 0;
   let totalActual = 0;
@@ -152,14 +178,21 @@ export function reconcileMonth(
       (weeklyTargetMinutes * expectedDays) / Math.max(1, workingDaysPerWeek),
     );
 
+    // BOTH directions carry (spec §5/§6): surplus banked earlier lowers this
+    // week's effective target, a deficit raises it — never below zero.
+    const carryIn = balance;
+    const effectiveTarget = Math.max(0, target - carryIn);
+
     const net = actualMinutes - target;
     const surplus = net > 0 ? net : 0;
-    const deficit = net < 0 ? -net : 0;
-    const balanceApplied = deficit > 0 ? Math.min(balance, deficit) : 0;
+    // Banked surplus actually consumed by this week's base-target shortfall —
+    // kept for display ("2h of last week's surplus covered Tuesday").
+    const balanceApplied =
+      net < 0 ? Math.min(Math.max(carryIn, 0), -net) : 0;
 
-    balance = balance + surplus - balanceApplied;
+    balance = carryIn + net;
 
-    const requirementSatisfied = actualMinutes + balanceApplied >= target;
+    const requirementSatisfied = actualMinutes >= effectiveTarget;
 
     // Waiver is on RAW weekly hours against this employee's own threshold,
     // prorated the same way so a short week is not held to a full-week bar.
@@ -178,8 +211,10 @@ export function reconcileMonth(
       expectedDays,
       weeklyTargetMinutes: target,
       actualMinutes,
+      carryInMinutes: carryIn,
+      effectiveTargetMinutes: effectiveTarget,
       surplusMinutes: surplus,
-      deficitMinutes: Math.max(0, deficit - balanceApplied),
+      deficitMinutes: Math.max(0, effectiveTarget - actualMinutes),
       balanceAppliedMinutes: balanceApplied,
       closingBalanceMinutes: balance,
       requirementSatisfied,
@@ -239,8 +274,11 @@ export function halfDayDeductionDays(m: MonthReconciliation): number {
                               those days never grade as ordinary attendance)
         ↓ target hours
      actual worked hours
-        ↓ weekly rebalancing (surplus earlier in the SAME month covers a later
-          shortfall — see reconcileMonth)
+        ↓ MONTH-LEVEL netting: payable = min(actual, target) across the whole
+          month, so a short week later repaid — in either order — costs nothing
+          (spec §9: no deduction for one sub-54h week if the running month is
+          eventually square), while hours beyond the month's requirement never
+          become pay (spec §14/§15: surplus balances targets, it is not money)
         ↓ credited days (paid leave / comp-off / holiday-working) paid at target
      final payable hours
         ↓ ROUNDED DOWN to a whole hour (spec §2)
@@ -269,18 +307,11 @@ export interface PayableHoursResult {
   creditedMinutes: number;
   /**
    * Hours worked BEYOND everything the month required, netted across the whole
-   * month. This is the only figure overtime may ever be paid from.
-   *
-   * ── WHY NOT `monthlyHourBalanceMinutes` ─────────────────────────────────
-   * That balance only ever carries surplus FORWARD: a week that runs short when
-   * the balance is empty records a deficit and leaves the balance at zero, so a
-   * later surplus is never spent covering it. Paying overtime from it would
-   * charge someone for a 25h week and then pay them for the 29h week that made
-   * up for it — docked and paid for the same two hours.
-   *
-   * Comparing month totals nets both directions at once, which is what "you did
-   * 56h in week one so you only owe 52h in week two" actually means: the month
-   * is square, and nothing is owed either way.
+   * month — `max(0, totalActual − totalTarget)`, i.e. the positive side of the
+   * signed month-end carry. A 25h week followed by a 29h week nets to zero:
+   * the surplus was consumed covering the shortfall, and nothing is owed
+   * either way. (Reported for the hourly-shift surplus display; a full-timer's
+   * surplus is only ever a target-balancing device — spec §14.)
    */
   netSurplusMinutes: number;
 }
@@ -296,16 +327,15 @@ export function payableHoursForMonth(
   recon: MonthReconciliation,
   dailyTargetMinutes: number,
 ): PayableHoursResult {
-  // Ordinary days: take what each WEEK actually earned once its surplus/balance
-  // is applied, capped at that week's target. The cap is what stops overtime in
-  // one week inflating the month beyond the hours that were ever required.
-  let ordinaryPayable = 0;
-  for (const w of recon.weeks) {
-    ordinaryPayable += Math.min(
-      w.actualMinutes + w.balanceAppliedMinutes,
-      w.weeklyTargetMinutes,
-    );
-  }
+  // Ordinary days: the MONTH-LEVEL net (spec §9). Hours are payable up to what
+  // the whole month required — a 50h week followed by a 58h week is square and
+  // pays in full, whichever order the two weeks came in. The min() is also what
+  // stops hours beyond the month's requirement becoming pay: month-end surplus
+  // balances targets (spec §14/§15), it is never money, and it dies here.
+  const ordinaryPayable = Math.min(
+    recon.totalActualMinutes,
+    recon.totalTargetMinutes,
+  );
 
   // Credited paid days expect no hours but must still be paid, so they add to
   // BOTH sides. Without that a month spent entirely on approved paid leave

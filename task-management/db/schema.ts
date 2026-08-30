@@ -2564,8 +2564,14 @@ export const salaryRuns = pgTable(
     payType: text("pay_type").notNull().default("monthly_ctc").$type<PayBasis>(),
     workedHours: numeric("worked_hours", { precision: 8, scale: 2 }),
     hourlyRate: numeric("hourly_rate", { precision: 10, scale: 2 }),
-    // Overtime, frozen at issue time (migration 0191). Non-zero only for the
-    // hourly-graded worker types — a full-timer's surplus is credit, not cash.
+    /** The month's required hours the pay was measured against, frozen at issue
+     *  time (0211) so a closed month can display its target without recomputing
+     *  attendance. NULL on rows generated before the column existed. */
+    targetHours: numeric("target_hours", { precision: 8, scale: 2 }),
+    // Additional payable hours beyond the expected hours, frozen at issue time
+    // (migration 0191). Priced at the same hourly rate — never a premium — and
+    // non-zero only for the hourly shift types: a full-timer's surplus is
+    // credit against the running month's targets, not cash.
     overtimeHours: numeric("overtime_hours", { precision: 8, scale: 2 })
       .notNull()
       .default("0"),

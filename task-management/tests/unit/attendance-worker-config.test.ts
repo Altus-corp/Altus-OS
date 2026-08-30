@@ -29,7 +29,7 @@ const FULL_TIME = {
 const PART_TIME = {
   workerType: "hybrid",
   attOfficialStart: "10:00:00",
-  attOfficialEnd: "14:30:00",
+  attOfficialEnd: "15:00:00", // the 5h hourly-shift day (Sir, 2026-08)
   attLateAfter: null,
   attEarlyBefore: null,
   weeklyOff: 0,
@@ -73,7 +73,7 @@ describe("Test 2 — Full-Time genuine early checkout", () => {
   });
 
   it("still earns a full day when the hours are there (deviation forgiven)", () => {
-    // 10:00→18:30 = 8h30 ≥ the 7h full-day cutoff.
+    // 10:00→18:30 = 8h30 ≥ the 7.5h full-day cutoff.
     const r = grade(FULL_TIME, "10:00", "18:30");
     expect(r.code).toBe("P");
     expect(r.lateWaived).toBe(true);
@@ -83,46 +83,49 @@ describe("Test 2 — Full-Time genuine early checkout", () => {
 describe("Test 3 — Part-Time targets are never the Full-Time ones", () => {
   const cfg = resolveEffectiveConfig(PART_TIME, ORG);
 
-  it("weekly target is 27h, not 54h", () => {
-    expect(cfg.weeklyTargetMinutes).toBe(27 * 60);
+  it("weekly target is 30h, not 54h", () => {
+    expect(cfg.weeklyTargetMinutes).toBe(30 * 60);
     expect(cfg.weeklyTargetMinutes).not.toBe(54 * 60);
   });
 
-  it("daily target is 4.5h", () => {
+  it("daily target is 5h", () => {
     expect(cfg.dailyTargetMinutes).toBe(PART_TIME_DAILY_MINUTES);
   });
 
-  it("waiver threshold follows the part-time week, not 54h", () => {
-    expect(cfg.waiverThresholdMinutes).toBe(27 * 60);
+  it("waiver threshold follows the hourly-shift week, not 54h", () => {
+    expect(cfg.waiverThresholdMinutes).toBe(30 * 60);
   });
 
-  it("day cutoffs scale to the 4.5h day (3.5h full / 2.5h half)", () => {
-    expect(cfg.fullDayMinutes).toBe(3.5 * 60);
-    expect(cfg.halfDayMinutes).toBe(2.5 * 60);
+  it("the whole 5h shift IS the day — no hours-based half tier", () => {
+    expect(cfg.fullDayMinutes).toBe(5 * 60);
+    expect(cfg.halfDayMinutes).toBe(5 * 60);
   });
 
-  it("a 4.5h part-time day is a FULL day, not a half day", () => {
-    const r = grade(PART_TIME, "10:00", "14:30");
+  it("a complete 5h shift is a FULL day, not a half day", () => {
+    const r = grade(PART_TIME, "10:00", "15:00");
     expect(r.code).toBe("P");
     expect(r.leftEarly).toBe(false);
   });
 
-  it("the full-time 9h rule is never applied to a part-timer", () => {
-    // 4h would be a Half Day under full-time rules; under part-time it clears
-    // the 3.5h full-day bar.
-    const r = grade(PART_TIME, "10:00", "14:00");
+  it("the full-time thresholds are never applied to an hourly shift", () => {
+    // 5h would be a HALF day under full-time rules (≥4.5h, <7.5h); for this
+    // shift it is the complete day.
+    const r = grade(PART_TIME, "10:00", "15:00");
     expect(r.code).toBe("P");
+    expect(grade(FULL_TIME, "10:00", "15:00").code).toBe("H/D");
   });
 });
 
-describe("§3 — Full-Time three-tier daily classification", () => {
+describe("§3 — Full-Time three-tier daily classification (7.5h / 4.5h)", () => {
   const cases: [string, string, string][] = [
-    ["10:00", "14:00", "A"], // 4h  → under the 5h floor
-    ["10:00", "14:59", "A"], // 4h59
-    ["10:00", "15:00", "H/D"], // 5h  → half day
-    ["10:00", "16:59", "H/D"], // 6h59
-    ["10:00", "17:00", "P"], // 7h  → full day
-    ["10:00", "19:00", "P"], // 9h
+    ["10:00", "19:00", "P"], // 9h    → full day
+    ["10:00", "18:30", "P"], // 8h30
+    ["10:00", "17:30", "P"], // 7h30  → exactly the full-day bar
+    ["10:00", "17:24", "H/D"], // 7h24 → NOT "anything under 9h is half" — but under 7.5h is
+    ["10:00", "16:00", "H/D"], // 6h
+    ["10:00", "14:30", "H/D"], // 4h30 → exactly the half-day floor
+    ["10:00", "14:24", "A"], // 4h24  → under the 4.5h floor
+    ["10:00", "14:00", "A"], // 4h
   ];
   for (const [inAt, outAt, code] of cases) {
     it(`${inAt}→${outAt} grades ${code}`, () => {
@@ -131,19 +134,19 @@ describe("§3 — Full-Time three-tier daily classification", () => {
   }
 
   it("an under-floor day still records its marks for audit (§5)", () => {
-    const r = grade(FULL_TIME, "11:30", "14:00");
+    const r = grade(FULL_TIME, "11:30", "14:00"); // 2h30 < 4.5h
     expect(r.code).toBe("A");
     expect(r.late).toBe(true); // 11:30 > 10:50
     expect(r.workedMinutes).toBe(150);
   });
 });
 
-describe("§3 — Part-Time three-tier scales proportionally", () => {
+describe("§3 — hourly shifts grade full-shift-or-absent, never by the FT tiers", () => {
   const cases: [string, string, string][] = [
-    ["10:00", "12:00", "A"], // 2h   → under the 2.5h floor
-    ["10:00", "12:30", "H/D"], // 2.5h → half day
-    ["10:00", "13:29", "H/D"], // 3h29
-    ["10:00", "13:30", "P"], // 3.5h → full day
+    ["10:00", "12:00", "A"], // 2h    → not the shift
+    ["10:00", "14:59", "A"], // 4h59  → one minute short is still not the shift
+    ["10:00", "15:00", "P"], // 5h    → the whole shift IS the day
+    ["10:00", "16:00", "P"], // longer than the shift is still one day
   ];
   for (const [inAt, outAt, code] of cases) {
     it(`${inAt}→${outAt} grades ${code}`, () => {
@@ -171,8 +174,8 @@ function weekDays(mondayYmd: string, minutesPerDay: number[]): {
     return {
       date,
       weekKey: weekKeyOf(date),
-      code: mins >= 420 ? "P" : mins >= 300 ? "H/D" : "A",
-      dayValue: mins >= 420 ? 1 : mins >= 300 ? 0.5 : 0,
+      code: mins >= 450 ? "P" : mins >= 270 ? "H/D" : "A",
+      dayValue: mins >= 450 ? 1 : mins >= 270 ? 0.5 : 0,
       workedMinutes: mins,
       late: false,
       leftEarly: false,
@@ -233,6 +236,60 @@ describe("Test 5 — balances never cross the month boundary", () => {
   it("only that month's days are counted", () => {
     expect(august.weeks.every((w) => w.month === "2025-08")).toBe(true);
     expect(september.totalActualMinutes).toBe(52 * 60);
+  });
+});
+
+describe("§4–§6 — the signed weekly carry, the spec's own ladder", () => {
+  // Week 1: 58h against 54h → +4h. Week 2's EFFECTIVE target is therefore 50h.
+  // Week 2 works exactly 50h → square. (Spec §5 / §23.)
+  it("a +4h surplus lowers next week's effective target to 50h", () => {
+    const w1 = weekDays("2025-08-04", [580, 580, 580, 580, 580, 580]); // 58h
+    const w2 = weekDays("2025-08-11", [500, 500, 500, 500, 500, 500]); // 50h
+    const res = reconcileMonth([...w1, ...w2], { month: "2025-08", ...FT_OPTS });
+
+    expect(res.weeks[0]!.surplusMinutes).toBe(4 * 60);
+    expect(res.weeks[0]!.closingBalanceMinutes).toBe(4 * 60);
+    expect(res.weeks[1]!.carryInMinutes).toBe(4 * 60);
+    expect(res.weeks[1]!.effectiveTargetMinutes).toBe(50 * 60);
+    expect(res.weeks[1]!.requirementSatisfied).toBe(true);
+    expect(res.weeks[1]!.deficitMinutes).toBe(0);
+    expect(res.weeks[1]!.closingBalanceMinutes).toBe(0);
+  });
+
+  // Week 1: 50h against 54h → −4h. Week 2's effective target RISES to 58h —
+  // the deficit carries too (spec §6), it is not forgotten.
+  it("a −4h deficit raises next week's effective target to 58h", () => {
+    const w1 = weekDays("2025-08-04", [500, 500, 500, 500, 500, 500]); // 50h
+    const w2 = weekDays("2025-08-11", [560, 560, 560, 560, 560, 560]); // 56h
+    const res = reconcileMonth([...w1, ...w2], { month: "2025-08", ...FT_OPTS });
+
+    expect(res.weeks[0]!.deficitMinutes).toBe(4 * 60);
+    expect(res.weeks[0]!.closingBalanceMinutes).toBe(-4 * 60);
+    expect(res.weeks[1]!.carryInMinutes).toBe(-4 * 60);
+    expect(res.weeks[1]!.effectiveTargetMinutes).toBe(58 * 60);
+    // 56h against an effective 58h → 2h still owed, carried on (spec §6).
+    expect(res.weeks[1]!.requirementSatisfied).toBe(false);
+    expect(res.weeks[1]!.deficitMinutes).toBe(2 * 60);
+    expect(res.weeks[1]!.closingBalanceMinutes).toBe(-2 * 60);
+  });
+
+  it("an effective target is never negative, however large the surplus", () => {
+    const w1 = weekDays("2025-08-04", [1200, 1200, 1200, 1200, 1200, 1200]); // 120h
+    const w2 = weekDays("2025-08-11", [0, 0, 0, 0, 0, 0]);
+    const res = reconcileMonth([...w1, ...w2], { month: "2025-08", ...FT_OPTS });
+    expect(res.weeks[1]!.carryInMinutes).toBe(66 * 60); // 120h − 54h
+    expect(res.weeks[1]!.effectiveTargetMinutes).toBe(0);
+    expect(res.weeks[1]!.requirementSatisfied).toBe(true);
+  });
+
+  it("an August DEFICIT does not follow anyone into September (spec §7)", () => {
+    const aug = weekDays("2025-08-04", [400, 400, 400, 400, 400, 400]); // 40h — short
+    const sep = weekDays("2025-09-01", [540, 540, 540, 540, 540, 540]); // 54h
+    const all = [...aug, ...sep];
+    const september = reconcileMonth(all, { month: "2025-09", ...FT_OPTS });
+    expect(september.weeks[0]!.carryInMinutes).toBe(0);
+    expect(september.weeks[0]!.effectiveTargetMinutes).toBe(54 * 60);
+    expect(september.weeks[0]!.requirementSatisfied).toBe(true);
   });
 });
 
@@ -297,21 +354,21 @@ describe("§6/§7 — a waived week's half-day does not spend a grace slot", () 
 
 describe("§6 — the waiver bar follows the employee's own week", () => {
   const PT_OPTS = {
-    weeklyTargetMinutes: 27 * 60,
-    waiverThresholdMinutes: 27 * 60,
+    weeklyTargetMinutes: 30 * 60,
+    waiverThresholdMinutes: 30 * 60,
     workingDaysPerWeek: 6,
   };
-  // 27h across six 4.5h days.
-  const week = weekDays("2025-08-04", [270, 270, 270, 270, 270, 270]).map((d) => ({
+  // 30h across six 5h days.
+  const week = weekDays("2025-08-04", [300, 300, 300, 300, 300, 300]).map((d) => ({
     ...d,
     code: "P",
     dayValue: 1,
   }));
 
-  it("a part-timer is waived at 27h and is NOT held to 54h", () => {
+  it("an hourly-shift week is waived at 30h and is NOT held to 54h", () => {
     const res = reconcileMonth(week, { month: "2025-08", ...PT_OPTS });
     expect(res.weeks[0]!.deviationsWaived).toBe(true);
-    expect(res.weeks[0]!.weeklyTargetMinutes).toBe(27 * 60);
+    expect(res.weeks[0]!.weeklyTargetMinutes).toBe(30 * 60);
   });
 
   it("the same hours would FAIL a full-timer's bar", () => {
@@ -328,9 +385,9 @@ describe("Test 7 — switching Worker Type immediately changes the rules", () =>
     ORG,
   );
 
-  it("was 4.5h/day and 27h/week", () => {
+  it("was 5h/day and 30h/week", () => {
     expect(asPart.dailyTargetMinutes).toBe(PART_TIME_DAILY_MINUTES);
-    expect(asPart.weeklyTargetMinutes).toBe(27 * 60);
+    expect(asPart.weeklyTargetMinutes).toBe(30 * 60);
   });
 
   it("becomes 9h/day and 54h/week with no stale part-time values", () => {
@@ -339,14 +396,14 @@ describe("Test 7 — switching Worker Type immediately changes the rules", () =>
     expect(asFull.waiverThresholdMinutes).toBe(54 * 60);
   });
 
-  it("a stale part-time weekly target cannot leak into a full-timer", () => {
+  it("a stale hourly-shift weekly target cannot leak into a full-timer", () => {
     // weekly_target_minutes is left behind on the row when the type flips.
     const stale = resolveEffectiveConfig(
       {
         workerType: "full_time",
         attOfficialStart: "10:00:00",
         attOfficialEnd: "19:00:00",
-        weeklyTargetMinutes: 27 * 60,
+        weeklyTargetMinutes: 30 * 60,
       },
       ORG,
     );

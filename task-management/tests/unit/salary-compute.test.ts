@@ -65,23 +65,32 @@ describe("computeSalary", () => {
   });
 });
 
-describe("computeHourlySalary (part-time)", () => {
+describe("computeHourlySalary (hourly shifts)", () => {
   const h = {
     monthlyPayAtTarget: 3500, weeklyTargetHours: 27, daysInMonth: 31,
     ptExempt: true, tdsMonthly: 0, advances: 0, pendingBalanceIn: 0,
   };
   const target = 27 * (31 / 7); // ≈ 119.57h
-  it("target = 27 × days/7; full target → capped at ₹3,500", () => {
+  const rate = 3500 / target;
+  it("pays WHOLE hours only (spec §18): the fractional target hour is not paid", () => {
+    // 119.57h worked → 119 payable hours. The cap therefore only binds when the
+    // whole-hour pay would exceed it — one rule, same as the full-time floor.
     const r = computeHourlySalary({ ...h, workedMinutes: target * 60 });
-    expect(r.targetHours).toBeCloseTo(target, 2);
-    expect(r.gross).toBe(3500);
+    expect(r.workedHours).toBe(Math.floor(target));
+    expect(r.gross).toBeCloseTo(rate * Math.floor(target), 2);
     expect(r.basis).toBe("hourly");
   });
-  it("half the hours → half the pay", () => {
-    const r = computeHourlySalary({ ...h, workedMinutes: (target / 2) * 60 });
-    expect(r.gross).toBeCloseTo(1750, 2);
+  it("53.8h and 53.9h pay the same 53 whole hours", () => {
+    const a = computeHourlySalary({ ...h, workedMinutes: 53.8 * 60 });
+    const b = computeHourlySalary({ ...h, workedMinutes: 53.9 * 60 });
+    expect(a.workedHours).toBe(53);
+    expect(a.gross).toBe(b.gross);
   });
-  it("over target is CAPPED at ₹3,500", () => {
+  it("half the hours → half-ish pay, floored to the whole hour", () => {
+    const r = computeHourlySalary({ ...h, workedMinutes: (target / 2) * 60 });
+    expect(r.gross).toBeCloseTo(rate * Math.floor(target / 2), 2);
+  });
+  it("over target is CAPPED at ₹3,500 when no surplus is earned", () => {
     expect(computeHourlySalary({ ...h, workedMinutes: 300 * 60 }).gross).toBe(3500);
   });
   it("zero hours → zero gross", () => {
@@ -89,7 +98,7 @@ describe("computeHourlySalary (part-time)", () => {
   });
   it("deductions flow into net; non-exempt charges PT", () => {
     const r = computeHourlySalary({ ...h, workedMinutes: target * 60, ptExempt: false, tdsMonthly: 100, advances: 200, pendingBalanceIn: 50 });
-    expect(r.net).toBe(3500 - 200 - 100 - 200 + 50); // 3050
+    expect(r.net).toBeCloseTo(r.gross - 200 - 100 - 200 + 50, 2);
   });
 });
 

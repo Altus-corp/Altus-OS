@@ -149,7 +149,10 @@ describe("payable days → salary (§7, hourly — college shift / part-time)", 
       workedMinutes: 27 * 60 * (30 / 7) - 4.5 * 60,
     });
     expect(oneDayOff.gross).toBeLessThan(full.gross);
-    expect(full.gross).toBe(3500); // capped at target
+    // Whole hours only (spec §18): 115.71h works out to 115 payable hours, so
+    // the gross sits just under the cap — floor(target) × rate.
+    const target = 27 * (30 / 7);
+    expect(full.gross).toBeCloseTo((3500 / target) * Math.floor(target), 2);
   });
 
   it("an hourly shift never gets a paid-leave credit — that is the eligibility rule's job", () => {

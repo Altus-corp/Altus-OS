@@ -10,6 +10,7 @@ import { upsertSalaryProfile } from "@/app/(admin)/admin/salary-profiles/actions
 import type { SalaryProfileRow } from "@/lib/queries/salary";
 import { WORKER_TYPES } from "@/db/enums";
 import { WORKER_TYPE_LABELS, payBasisFor, asWorkerType } from "@/lib/attendance/worker-type";
+import { calendarHourlyRate } from "@/lib/salary/compute";
 
 const inr = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 
@@ -122,12 +123,15 @@ export function SalaryProfileDialog({
   const entityOptions = entities.map((en) => ({ value: en.id, label: en.name }));
   const workerTypeOptions = WORKER_TYPES.map((w) => ({ value: w, label: WORKER_TYPE_LABELS[w] }));
 
-  // Live hourly-rate preview (uses an average 30-day month; the payslip uses the
-  // real calendar days). Pay = min(rate × hours, monthlyPayAtTarget).
-  const previewRate =
-    Number(weeklyTargetHours) > 0
-      ? Number(monthlyPayAtTarget) / (Number(weeklyTargetHours) * (30 / 7))
-      : 0;
+  // Live hourly-rate preview — the SAME canonical derivation the payslip uses
+  // (calendarHourlyRate), against the current calendar month's real day count.
+  const previewNow = new Date();
+  const previewDays = new Date(previewNow.getFullYear(), previewNow.getMonth() + 1, 0).getDate();
+  const previewRate = calendarHourlyRate(
+    Number(monthlyPayAtTarget) || 0,
+    Number(weeklyTargetHours) || 0,
+    previewDays,
+  );
 
   return (
     <Dialog.Root open={row !== null} onOpenChange={(o) => { if (!o) onClose(); }}>

@@ -4,7 +4,8 @@ import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { attendanceWeekAck, employees, salaryProfiles } from "@/db/schema";
 import { NOT_JOINED_CODE, getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
-import { asWorkerType, payBasisFor } from "@/lib/attendance/worker-type";
+import { asWorkerType, hourlyMonthlyAnchor, payBasisFor } from "@/lib/attendance/worker-type";
+import { calendarHourlyRate } from "@/lib/salary/compute";
 import { weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
 import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
 import {
@@ -90,17 +91,20 @@ async function payFor(employeeId: string, daysInMonth: number): Promise<WeekLoss
     if (basis === "fixed_fee") return { ...none, basis, dailyTargetMinutes };
 
     if (basis === "hourly") {
-      // Mirrors computeHourlySalary: the hourly rate is the monthly pay spread
-      // over the month's worth of target hours, so a week's shortfall is priced
-      // exactly as the payslip would price it.
-      const monthlyPay = Number(row.monthlyPayAtTarget ?? 0);
+      // THE canonical rate (calendarHourlyRate) with the same monthly anchor the
+      // payslip uses (monthlyPayAtTarget, falling back to CTC/12 only when the
+      // field is genuinely unset), so a week's shortfall is priced exactly as
+      // the payslip would price it.
+      const monthlyPay = hourlyMonthlyAnchor({
+        annualCtc: Number(row.annualCtc ?? 0),
+        monthlyPayAtTarget: Number(row.monthlyPayAtTarget ?? 0),
+      });
       const weeklyTargetMinutes = weeklyTargetMinutesFor(
         row.weeklyTargetHours != null
           ? Number(row.weeklyTargetHours) * 60
           : row.weeklyTargetMinutes,
       );
-      const targetHoursInMonth = (weeklyTargetMinutes / 60) * (daysInMonth / 7);
-      const hourlyRate = targetHoursInMonth > 0 ? monthlyPay / targetHoursInMonth : 0;
+      const hourlyRate = calendarHourlyRate(monthlyPay, weeklyTargetMinutes / 60, daysInMonth);
       return { basis, perDay: 0, hourlyRate, weeklyTargetMinutes, dailyTargetMinutes };
     }
 

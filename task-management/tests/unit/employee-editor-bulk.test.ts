@@ -19,17 +19,17 @@ describe("schedule requirement display", () => {
     expect(targetsFor("full_time")).toEqual({ daily: 540, weekly: 3240 });
   });
 
-  it("shows the part-time requirement as 4.5h/day · 27h/week", () => {
-    expect(requirementFor("hybrid")).toBe("4.5h/day · 27h/week");
-    expect(targetsFor("hybrid")).toEqual({ daily: 270, weekly: 1620 });
+  it("shows the hourly-shift requirement as 5h/day · 30h/week", () => {
+    expect(requirementFor("hybrid")).toBe("5h/day · 30h/week");
+    expect(targetsFor("hybrid")).toEqual({ daily: 300, weekly: 1800 });
   });
 
   /**
    * Afternoon/college shift shares the part-timer's schedule (Sir, 2026-08) —
    * it used to inherit 9h/54h purely by not being `hybrid`.
    */
-  it("puts afternoon/college shift on the SAME 4.5h/27h as part-time", () => {
-    expect(requirementFor("second_half")).toBe("4.5h/day · 27h/week");
+  it("puts afternoon/college shift on the SAME 5h/30h as part-time", () => {
+    expect(requirementFor("second_half")).toBe("5h/day · 30h/week");
     expect(targetsFor("second_half")).toEqual(targetsFor("hybrid"));
   });
 

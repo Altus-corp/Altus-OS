@@ -205,7 +205,7 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
         {/* Compact — base + overtime − deductions = final, always. */}
         <div className="space-y-0.5">
           <Line label="Base Salary" value={inr(m.baseAmount)} />
-          {m.overtimeAmount > 0 && <Line label="Overtime" value={`+ ${inr(m.overtimeAmount)}`} gain />}
+          {m.overtimeAmount > 0 && <Line label="Additional Hours Pay" value={`+ ${inr(m.overtimeAmount)}`} gain />}
           <Line label="Deductions" value={deductions > 0 ? `− ${inr(deductions)}` : inr(0)} deduct={deductions > 0} />
           <div className="my-2 border-t border-solid border-hairline-strong" />
           <div className="flex items-center justify-between rounded-xl bg-surface-soft px-3 py-3">
@@ -230,14 +230,14 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
             <Section title="Hours">
               {requiredHours != null && <Line label="Required Hours" value={hrs(requiredHours)} muted />}
               {workedHours != null && <Line label="Hours Worked" value={hrs(workedHours)} muted />}
-              <Line label="Overtime Hours" value={hrs(m.overtimeHours)} muted />
+              <Line label="Additional Hours" value={hrs(m.overtimeHours)} muted />
               {lessHours != null && <Line label="Less Hours" value={hrs(lessHours)} muted />}
             </Section>
 
             <Section title="Salary">
               <Line label="Monthly Salary / CTC" value={inr(m.monthlyCtc)} muted />
               <Line label="Base Earned" value={inr(m.baseAmount)} muted />
-              {m.overtimeAmount > 0 && <Line label="Overtime Amount" value={`+ ${inr(m.overtimeAmount)}`} gain />}
+              {m.overtimeAmount > 0 && <Line label="Additional Hours Pay" value={`+ ${inr(m.overtimeAmount)}`} gain />}
               <Line
                 label="Attendance Deduction"
                 value={attendanceDeduction > 0 ? `− ${inr(attendanceDeduction)}` : inr(0)}

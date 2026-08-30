@@ -193,7 +193,17 @@ export async function loadMySalaryMonths(
       present: num(r.present),
       absent: num(r.absent),
       halfDay: num(r.halfDay),
-      finalWorkingDays: num(r.finalWorkingDays),
+      // NOT `final_working_days`. That column is a Σ of day VALUES — present +
+      // half/2 + weekly offs + holidays — which is a PAY quantity: 559 of the
+      // 667 stored rows match that formula, only 23 match a plain count. Using
+      // it as the denominator of "worked X of Y days" compares a count against
+      // a weighted sum, so June read "21 of 26.5".
+      //
+      // present + halfDay + absent is the count of days that were expected to
+      // be worked and got graded, by construction — weekly offs, holidays and
+      // pre-joining days are in none of the three. It makes the KPI row
+      // reconcile for the legacy tier exactly as it does for the punch tier.
+      finalWorkingDays: num(r.present) + num(r.halfDay) + num(r.absent),
       daysInMonth: num(r.daysInMonth),
       remarks: r.remarks ?? null,
     });
@@ -223,12 +233,14 @@ export async function loadMySalaryMonths(
       salaryGiven: r.disbursedAmount,
       paid: r.disbursed,
       hourly,
-      // NULL on every run generated before the hours engine landed; the view
-      // simply omits the hours block rather than printing a confident 0h.
-      workedHours: null,
-      targetHours: null,
+      // The engine's frozen figures, read straight off the stored run (0211) —
+      // the view and the payslip therefore show the SAME hours and rate. NULL
+      // on runs generated before the columns existed; the view omits the hours
+      // block rather than printing a confident 0h.
+      workedHours: r.workedHours,
+      targetHours: r.targetHours,
       overtimeHours: r.overtimeHours ?? 0,
-      hourlyRate: null,
+      hourlyRate: r.hourlyRate,
       cells: [],
       weekTargetMinutes: null,
       present: r.payableDays,
@@ -322,6 +334,25 @@ async function withRealAttendance(
     const presentDays = workingDays.filter((d) => d.dayValue >= 1).length;
     const halfDays = workingDays.filter((d) => d.dayValue === 0.5).length;
     const absentDays = workingDays.filter((d) => d.dayValue === 0).length;
+
+    // ── MONTHS THE ENGINE HAS NO RECORD OF ──────────────────────────────
+    // Zero elapsed working days means the punch engine knows nothing about this
+    // month for this person — every day graded "not joined", or the month has
+    // not started. That is NOT the same statement as "they worked none of it",
+    // and overwriting with 0/0/0 turns an absence of evidence into a confident
+    // and wrong claim on their own payslip.
+    //
+    // It is the normal case for anyone whose history predates their app
+    // account. Rutvisha Mehta's employee row was created 2026-08-27, while her
+    // March–August record was imported from the HR sheet on 2026-08-02; the
+    // legacy tier loads those real figures out of `salary_breakup` and this
+    // function was then flattening all six months to zero.
+    //
+    // So keep what the row already carries. `cells` stays empty too: the view
+    // guards on `cells.length > 0` and omits the calendar, which is honest —
+    // drawing 31 "not joined" squares would not be.
+    if (workingDays.length === 0) return m;
+
     return {
       ...m,
       // Same mapping the Attendance page uses, so the two calendars can never

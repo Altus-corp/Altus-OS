@@ -82,6 +82,27 @@ export interface FixedFeeSalaryInput {
 const PT_AMOUNT = 200;
 const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
 
+/**
+ * THE canonical hourly rate for an hourly-paid (shift) worker — the ONE place
+ * this division lives (spec §10). Anchored to the FULL calendar realisation of
+ * the configured weekly target (`weeklyTargetHours × daysInMonth / 7`) so the
+ * rate stays steady through the month whatever the schedule graded: a
+ * schedule-less part-timer has no fixed days to grade Absent, and dividing by
+ * a reconciled target would let a light month price almost like a full one.
+ *
+ * Every surface that shows or spends a shift-worker's rate — payroll
+ * (computeHourlySalary), the Monday week-loss pricing, the admin profile
+ * dialog's preview — must call this, never re-derive it.
+ */
+export function calendarHourlyRate(
+  monthlyAnchor: number,
+  weeklyTargetHours: number,
+  daysInMonth: number,
+): number {
+  const targetHours = weeklyTargetHours * (daysInMonth / 7);
+  return targetHours > 0 ? monthlyAnchor / targetHours : 0;
+}
+
 export function computeSalary(input: SalaryInput): SalaryBreakdown {
   const monthlyCtc = round2(input.annualCtc / 12);
   const perDay = input.daysInMonth > 0 ? monthlyCtc / input.daysInMonth : 0;
@@ -116,11 +137,14 @@ export function computeSalary(input: SalaryInput): SalaryBreakdown {
 export function computeHourlySalary(i: HourlySalaryInput): SalaryBreakdown {
   // Rate is anchored to the FULL calendar target so it stays steady all month.
   const rateTargetHours = i.weeklyTargetHours * (i.daysInMonth / 7);
-  const hourlyRate = rateTargetHours > 0 ? i.monthlyPayAtTarget / rateTargetHours : 0;
-  const workedHours = i.workedMinutes / 60;
+  const hourlyRate = calendarHourlyRate(i.monthlyPayAtTarget, i.weeklyTargetHours, i.daysInMonth);
+  // PAY FOR WHOLE HOURS ONLY (spec §18) — the same floor the full-time engine
+  // applies: 53.8h and 53.9h both pay 53h. The precise figure is still reported.
+  const workedHours = Math.floor(i.workedMinutes / 60);
 
-  // Overtime is worked beyond the EXPECTED hours the Attendance page uses
+  // Surplus hours are worked beyond the EXPECTED hours the Attendance page uses
   // (elapsed working days × daily target), so both surfaces report one number.
+  // Priced at the SAME rate — additional payable hours, never an "OT" premium.
   const expectedHours =
     i.overtimeThresholdHours != null && i.overtimeThresholdHours > 0
       ? i.overtimeThresholdHours
@@ -128,8 +152,8 @@ export function computeHourlySalary(i: HourlySalaryInput): SalaryBreakdown {
   const overtimeHours = i.overtimeEligible ? Math.max(0, workedHours - expectedHours) : 0;
   const overtimeAmount = round2(hourlyRate * overtimeHours);
 
-  // Overtime-eligible staff are paid for every hour worked (base + overtime =
-  // rate × workedHours); the monthly cap only bounds workers who earn none.
+  // Surplus-eligible staff are paid for every whole hour worked (base + surplus
+  // = rate × workedHours); the monthly cap only bounds workers who earn none.
   const gross = i.overtimeEligible
     ? round2(hourlyRate * workedHours)
     : round2(Math.min(hourlyRate * workedHours, i.monthlyPayAtTarget));
