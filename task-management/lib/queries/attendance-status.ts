@@ -1,11 +1,15 @@
 import "server-only";
 import { and, between, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { attendanceLogs, employees, type OrgSettings } from "@/db/schema";
+import { attendanceLogs, employees, salaryProfiles, type OrgSettings } from "@/db/schema";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import { type AttendanceSchedule } from "@/lib/attendance/schedule";
 import { computeDayCode, type DayCodeResult } from "@/lib/attendance/status";
-import { payableDaysByHours, weekKeyOf } from "@/lib/attendance/hours-rule";
+import {
+  payableDaysByHours,
+  profileWeeklyMinutes,
+  weekKeyOf,
+} from "@/lib/attendance/hours-rule";
 import {
   reconcileMonth,
   payableHoursForMonth,
@@ -92,6 +96,17 @@ export interface EmployeeMonthStatus {
   employeeId: string;
   days: DayRow[];
   summary: MonthSummary;
+  /**
+   * What ONE scheduled day is worth for THIS employee, in minutes (9h full-time,
+   * 4.5h for the hourly shifts) — straight off `resolveEffectiveConfig`.
+   *
+   * Published because every consumer of these graded days needs it and none of
+   * them should re-derive it: the hours rule divides worked minutes by it, the
+   * KPI bar prices the target with it, and the reports summarise against it. It
+   * is already resolved here to grade the month; handing it out is what keeps
+   * "9h" from being re-typed as a constant three files away.
+   */
+  dailyTargetMinutes: number;
 }
 
 // ── timezone helpers ────────────────────────────────────────────────────────
@@ -168,6 +183,9 @@ export interface ScheduleEmpColumns {
   attFullDayMinutes?: number | null;
   attHalfDayMinutes?: number | null;
   weeklyTargetMinutes?: number | null;
+  /** `salary_profiles.weekly_target_hours` in minutes — the pay-side fallback
+   *  for a custom weekly target. See lib/attendance/effective-config.ts. */
+  profileWeeklyTargetMinutes?: number | null;
 }
 
 /**
@@ -191,6 +209,22 @@ export function employeeEffectiveConfig(
     attFullDayHours: org?.attFullDayHours ?? null,
     attHalfDayHours: org?.attHalfDayHours ?? null,
   });
+}
+
+/**
+ * Normalise a joined employee+profile row into what the resolver expects.
+ *
+ * `salary_profiles.weekly_target_hours` arrives as a numeric STRING; the
+ * resolver wants minutes. Doing it here — once, at the boundary — is what keeps
+ * every grading call site handed the same shape.
+ */
+export function withProfileTarget<T extends { profileWeeklyTargetHours?: string | null }>(
+  row: T,
+): T & { profileWeeklyTargetMinutes: number | null } {
+  return {
+    ...row,
+    profileWeeklyTargetMinutes: profileWeeklyMinutes(row.profileWeeklyTargetHours),
+  };
 }
 
 /**
@@ -406,6 +440,8 @@ interface EmpSlice {
   attFullDayMinutes: number | null;
   attHalfDayMinutes: number | null;
   weeklyTargetMinutes: number | null;
+  /** From `salary_profiles.weekly_target_hours`, already in minutes. */
+  profileWeeklyTargetMinutes: number | null;
 }
 
 /**
@@ -543,7 +579,7 @@ function gradeMonth(
     dayMinutes,
   );
 
-  return { employeeId: emp.id, days, summary };
+  return { employeeId: emp.id, days, summary, dailyTargetMinutes: dayMinutes };
 }
 
 // ── public API ──────────────────────────────────────────────────────────────
@@ -576,15 +612,26 @@ export async function getEmployeeMonthStatus(
         attFullDayMinutes: employees.attFullDayMinutes,
         attHalfDayMinutes: employees.attHalfDayMinutes,
         weeklyTargetMinutes: employees.weeklyTargetMinutes,
+        // A CUSTOM weekly target set on the PAY side (e.g. 30h rather than the
+        // standard 27h). Left-joined onto the read that was already happening,
+        // so this costs no extra round trip — see the resolver for why the
+        // attendance engine has to see it at all.
+        profileWeeklyTargetHours: salaryProfiles.weeklyTargetHours,
       })
       .from(employees)
+      .leftJoin(salaryProfiles, eq(salaryProfiles.employeeId, employees.id))
       .where(eq(employees.id, employeeId))
       .limit(1)
       .then((r) => r[0]),
   ]);
 
   if (!emp) {
-    return { employeeId, days: [], summary: emptySummary() };
+    return {
+      employeeId,
+      days: [],
+      summary: emptySummary(),
+      dailyTargetMinutes: resolveEffectiveConfig({}).dailyTargetMinutes,
+    };
   }
 
   const tz = emp.timezone || "Asia/Kolkata";
@@ -614,9 +661,10 @@ export async function getEmployeeMonthStatus(
   ]);
 
   const defaults = companyDefaults(org);
-  const sched = employeeSchedule(emp, defaults);
+  const empCfg = withProfileTarget(emp);
+  const sched = employeeSchedule(empCfg, defaults);
   const byDay = foldPunches(rows, tz);
-  return gradeMonth(emp, sched, byDay, year, month, refTodayISO, {
+  return gradeMonth(empCfg, sched, byDay, year, month, refTodayISO, {
     holidaySet,
     leaves,
     converted: compOff.convertedByEmp.get(employeeId) ?? new Set<string>(),
@@ -703,10 +751,14 @@ export async function getMonthDashboard(
         attFullDayMinutes: employees.attFullDayMinutes,
         attHalfDayMinutes: employees.attHalfDayMinutes,
         weeklyTargetMinutes: employees.weeklyTargetMinutes,
+        // Custom weekly target from the pay side — one left-join across the
+        // WHOLE roster, so the batched path stays a single query.
+        profileWeeklyTargetHours: salaryProfiles.weeklyTargetHours,
         department: employees.department,
         managerId: employees.managerId,
       })
       .from(employees)
+      .leftJoin(salaryProfiles, eq(salaryProfiles.employeeId, employees.id))
       .where(eq(employees.isActive, true))
       .orderBy(employees.name),
     db
@@ -768,9 +820,10 @@ export async function getMonthDashboard(
       continue;
     }
     const tz = p.timezone || "Asia/Kolkata";
-    const sched = employeeSchedule(p, defaults);
+    const pCfg = withProfileTarget(p);
+    const sched = employeeSchedule(pCfg, defaults);
     const byDay = foldPunches(rowsByEmp.get(p.id) ?? [], tz);
-    const { summary, days } = gradeMonth(p, sched, byDay, year, month, refTodayISO, {
+    const { summary, days } = gradeMonth(pCfg, sched, byDay, year, month, refTodayISO, {
       holidaySet,
       leaves: leavesByEmp.get(p.id) ?? [],
       converted: compOff.convertedByEmp.get(p.id) ?? new Set<string>(),
@@ -782,7 +835,7 @@ export async function getMonthDashboard(
     // them. Declared holidays and weekly offs are already excluded because
     // neither grades as an ordinary attendance day, so the target falls
     // automatically in a month that contains one.
-    const cfg = employeeEffectiveConfig(p, org);
+    const cfg = employeeEffectiveConfig(pCfg, org);
     const monthKey = monthKeyOf(`${year}-${String(month).padStart(2, "0")}-01`);
     const gradedForPayroll = days
       .filter((d) => d.code !== NOT_JOINED_CODE)

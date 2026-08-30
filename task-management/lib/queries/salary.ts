@@ -12,6 +12,10 @@ import {
 } from "@/db/schema";
 import { type WorkerType, asWorkerType } from "@/lib/attendance/worker-type";
 import { withRetry } from "@/lib/db/with-timeout";
+import {
+  profileWeeklyMinutes,
+  weeklyTargetMinutesFor,
+} from "@/lib/attendance/hours-rule";
 
 /** Same budgets the breakup readers use — one pooler, one class of stall. */
 const RETRY = { attempts: 3, timeoutMs: [6000, 10000, 14000] as number[] };
@@ -78,6 +82,9 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
       workerType: employees.workerType,
       monthlyPayAtTarget: salaryProfiles.monthlyPayAtTarget,
       weeklyTargetHours: salaryProfiles.weeklyTargetHours,
+      // The ATTENDANCE-side custom weekly target. Read here so payroll and
+      // attendance resolve one number rather than two — see the mapper below.
+      employeeWeeklyTargetMinutes: employees.weeklyTargetMinutes,
       monthlyFee: salaryProfiles.monthlyFee,
     })
     .from(employees)
@@ -104,7 +111,17 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
     workerType: asWorkerType(r.workerType),
     monthlyPayAtTarget: r.monthlyPayAtTarget == null ? 3500 : Number(r.monthlyPayAtTarget),
     monthlyPayAtTargetRaw: r.monthlyPayAtTarget == null ? null : Number(r.monthlyPayAtTarget),
-    weeklyTargetHours: r.weeklyTargetHours == null ? 30 : Number(r.weeklyTargetHours),
+    // ── CUSTOM WEEKLY TARGET, RESOLVED THE SAME WAY ATTENDANCE RESOLVES IT ──
+    // The employee column wins, the pay-side column is the fallback, and the
+    // worker-type default (DEFAULT_PART_TIME_WEEK_MINUTES) is the last resort.
+    // This used to read the pay column and then hard-code the default — so an
+    // employee whose custom week was recorded on the ATTENDANCE side was graded
+    // against it and paid against the default. Same week, two numbers, and the
+    // difference came out of their salary.
+    weeklyTargetHours:
+      weeklyTargetMinutesFor(
+        r.employeeWeeklyTargetMinutes ?? profileWeeklyMinutes(r.weeklyTargetHours),
+      ) / 60,
     monthlyFee: r.monthlyFee == null ? 0 : Number(r.monthlyFee),
   }));
 }

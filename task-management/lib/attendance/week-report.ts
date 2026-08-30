@@ -5,7 +5,10 @@ import { db } from "@/lib/db";
 import { attendanceWeekAck, employees, salaryProfiles } from "@/db/schema";
 import { NOT_JOINED_CODE, getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
 import { asWorkerType, payBasisFor } from "@/lib/attendance/worker-type";
-import { weeklyTargetMinutesFor } from "@/lib/attendance/hours-rule";
+import {
+  profileWeeklyMinutes,
+  weeklyTargetMinutesFor,
+} from "@/lib/attendance/hours-rule";
 import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
 import {
   computeWeekLoss,
@@ -85,7 +88,13 @@ async function payFor(employeeId: string, daysInMonth: number): Promise<WeekLoss
     // One attendance day, in minutes, for THIS employee — 9h full-time, 4.5h
     // part-time. Without it a part-timer's complete 27h week divides by 9h and
     // reports a 3-day shortfall that gets priced as real money lost.
-    const dailyTargetMinutes = resolveEffectiveConfig(row).dailyTargetMinutes;
+    const dailyTargetMinutes = resolveEffectiveConfig({
+      ...row,
+      // A custom weekly target divides into a custom DAY (30h ÷ 6 = 5h), so the
+      // resolver needs the pay-side column too or it prices the week against
+      // the 4.5h default.
+      profileWeeklyTargetMinutes: profileWeeklyMinutes(row.weeklyTargetHours),
+    }).dailyTargetMinutes;
 
     if (basis === "fixed_fee") return { ...none, basis, dailyTargetMinutes };
 
@@ -94,10 +103,13 @@ async function payFor(employeeId: string, daysInMonth: number): Promise<WeekLoss
       // over the month's worth of target hours, so a week's shortfall is priced
       // exactly as the payslip would price it.
       const monthlyPay = Number(row.monthlyPayAtTarget ?? 0);
+      // SAME PRECEDENCE AS EVERYWHERE ELSE: the employee column first, the
+      // pay-side column as the fallback, 27h last. It used to be the other way
+      // round here, so a custom weekly target set on the attendance side was
+      // ignored by the Monday money-lost report — which then quoted a figure
+      // the payslip disagreed with.
       const weeklyTargetMinutes = weeklyTargetMinutesFor(
-        row.weeklyTargetHours != null
-          ? Number(row.weeklyTargetHours) * 60
-          : row.weeklyTargetMinutes,
+        row.weeklyTargetMinutes ?? profileWeeklyMinutes(row.weeklyTargetHours),
       );
       const targetHoursInMonth = (weeklyTargetMinutes / 60) * (daysInMonth / 7);
       const hourlyRate = targetHoursInMonth > 0 ? monthlyPay / targetHoursInMonth : 0;

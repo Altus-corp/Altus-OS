@@ -21,6 +21,9 @@ const num = (n: number) =>
   n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
 
 interface Segment {
+  // The PERIOD keys only. `SelfAttendanceSummary` also carries the month labels
+  // now, and `keyof` would happily let a label be indexed here as if it were a
+  // period.
   key: SelfPeriodKey;
   label: string;
   sub: string;

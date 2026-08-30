@@ -20,6 +20,7 @@ import type { DayCodeResult } from "./status";
 import {
   daysFromMinutes,
   isOrdinaryAttendanceDay,
+  FULL_DAY_MINUTES,
   WEEK_TARGET_MINUTES,
 } from "./hours-rule";
 
@@ -56,7 +57,22 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
-export function summarize(days: SummaryDay[], perDayRate: number): AttendanceSummary {
+export function summarize(
+  days: SummaryDay[],
+  perDayRate: number,
+  /**
+   * What ONE day of attendance is worth in minutes FOR THIS EMPLOYEE — the
+   * value `resolveEffectiveConfig` already produces (9h full-time, 4.5h for the
+   * hourly shifts).
+   *
+   * It has to be passed. Without it every caller divided by the full-time 9h,
+   * so a part-timer's complete 27h week scored 3 days out of 6 — a phantom
+   * shortfall that this page showed and the payslip did not, because the salary
+   * engine (`payableDaysByHours`) has always been given the employee's own day.
+   * Defaulted so existing callers compile unchanged, never so they stay wrong.
+   */
+  dayMinutes: number = FULL_DAY_MINUTES,
+): AttendanceSummary {
   // Group the elapsed, non-off days by week so we can test the 54h target.
   const byWeek = new Map<string, SummaryDay[]>();
   for (const d of days) {
@@ -104,7 +120,7 @@ export function summarize(days: SummaryDay[], perDayRate: number): AttendanceSum
       if (d.result.leftEarly && !d.result.lateWaived) earlyDays += 1;
     }
 
-    presentDays += daysFromMinutes(ordinaryMinutes, ordinaryDays);
+    presentDays += daysFromMinutes(ordinaryMinutes, ordinaryDays, dayMinutes);
   }
 
   // The old "every 3 marks costs ½ day" cut is SUBSUMED by the hours rule: a late

@@ -39,6 +39,10 @@ const nthOfMonth = (d: Date) => Math.floor((d.getDate() - 1) / 7) + 1; // 1..5
 const isLastWeekdayOfMonth = (d: Date) =>
   d.getDate() + 7 > new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
 const nthLabel = (d: Date) => (isLastWeekdayOfMonth(d) ? "last" : NTH_WORD[nthOfMonth(d) - 1]!);
+/** RRULE nth (1..4, or -1 for "last") → the word the UI shows. */
+const nthWord = (n: number) => (n === -1 ? "last" : (NTH_WORD[n - 1] ?? String(n)));
+/** "MO" → "Monday". */
+const wdFullOf = (code: string) => WD.find((w) => w.code === code)?.full ?? code;
 const nthRRuleNum = (d: Date) => (isLastWeekdayOfMonth(d) ? -1 : nthOfMonth(d));
 function ymd(d: Date) {
   const p = (n: number) => String(n).padStart(2, "0");
@@ -48,20 +52,48 @@ function ymd(d: Date) {
 type Freq = "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY";
 type EndsType = "never" | "until" | "count";
 
-interface Draft {
+/** Weekday POSITION within a month. -1 is RRULE's "last". */
+const NTH_OPTIONS = [
+  { value: 1, label: "First" },
+  { value: 2, label: "Second" },
+  { value: 3, label: "Third" },
+  { value: 4, label: "Fourth" },
+  { value: -1, label: "Last" },
+] as const;
+
+/** 1 → "1st", 2 → "2nd", 23 → "23rd". */
+function ordinal(n: number): string {
+  const rem100 = n % 100;
+  if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
+  return `${n}${["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+}
+
+const MONTH_DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+
+/** Monday → Sunday, the order a human reads a week in. All seven, always. */
+const WEEK_ORDER = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"] as const;
+
+export interface Draft {
   freq: Freq;
   interval: number;
   byday: string[]; // weekly list
   monthlyMode: "day" | "weekday";
+  /** MONTHLY "day of month" mode — 1..31, chosen explicitly (not from the anchor). */
+  monthDay: number;
+  /** MONTHLY "weekday position" mode — 1..4 or -1 (last). */
+  monthNth: number;
+  /** MONTHLY "weekday position" mode — any of the seven days, Mon…Sun included. */
+  monthWeekday: string;
   endsType: EndsType;
   until: string | null;
   count: number | null;
 }
 
-function parseRule(rule: string | null): Draft | null {
+export function parseRule(rule: string | null): Draft | null {
   if (!rule) return null;
   const d: Draft = {
     freq: "DAILY", interval: 1, byday: [], monthlyMode: "day",
+    monthDay: 1, monthNth: 1, monthWeekday: "MO",
     endsType: "never", until: null, count: null,
   };
   let sawFreq = false;
@@ -79,13 +111,21 @@ function parseRule(rule: string | null): Draft | null {
       const n = Number(val); if (Number.isInteger(n) && n >= 1) d.interval = n;
     } else if (key === "BYDAY") {
       const toks = val.split(",").filter(Boolean);
-      if (toks.length === 1 && /^-?\d+[A-Z]{2}$/i.test(toks[0]!)) {
+      const m = toks.length === 1 ? toks[0]!.match(/^(-?\d+)([A-Z]{2})$/i) : null;
+      if (m) {
+        // "2MO" / "-1FR" — a monthly weekday POSITION. Keep both halves so the
+        // picker reopens on the rule that is actually stored rather than
+        // silently re-deriving it from the task's date.
         d.monthlyMode = "weekday";
+        d.monthNth = Number(m[1]);
+        d.monthWeekday = m[2]!.toUpperCase();
       } else {
         d.byday = toks.map((t) => t.toUpperCase());
       }
     } else if (key === "BYMONTHDAY") {
+      const n = Number(val);
       d.monthlyMode = "day";
+      if (Number.isInteger(n) && n >= 1 && n <= 31) d.monthDay = n;
     } else if (key === "UNTIL") {
       const m = val.match(/^(\d{4})-?(\d{2})-?(\d{2})/);
       if (m) { d.until = `${m[1]}-${m[2]}-${m[3]}`; d.endsType = "until"; }
@@ -97,7 +137,7 @@ function parseRule(rule: string | null): Draft | null {
 }
 
 /** Build an RRULE string from a draft + the task's anchor date. */
-function buildRule(d: Draft, anchor: Date): string {
+export function buildRule(d: Draft, anchor: Date): string {
   const segs = [`FREQ=${d.freq}`];
   if (d.interval > 1) segs.push(`INTERVAL=${d.interval}`);
   if (d.freq === "WEEKLY") {
@@ -106,9 +146,11 @@ function buildRule(d: Draft, anchor: Date): string {
   }
   if (d.freq === "MONTHLY") {
     if (d.monthlyMode === "weekday") {
-      segs.push(`BYDAY=${nthRRuleNum(anchor)}${wdCode(anchor)}`);
+      segs.push(`BYDAY=${d.monthNth}${d.monthWeekday}`);
     } else {
-      segs.push(`BYMONTHDAY=${anchor.getDate()}`);
+      // A day the month may not have (29/30/31) is skipped for that month by the
+      // generator rather than rolled into the next one — see lib/recurrence/rrule.ts.
+      segs.push(`BYMONTHDAY=${d.monthDay}`);
     }
   }
   if (d.endsType === "until" && d.until) segs.push(`UNTIL=${d.until}`);
@@ -116,7 +158,8 @@ function buildRule(d: Draft, anchor: Date): string {
   return segs.join(";");
 }
 
-type PresetKey = "none" | "daily" | "weekly" | "monthly" | "yearly" | "weekday" | "custom";
+type PresetKey =
+  | "none" | "daily" | "weekly" | "monthlyDay" | "monthly" | "yearly" | "weekday" | "custom";
 
 /** Which preset (if any) the current rule maps to for this anchor. */
 function detectPreset(rule: string | null, anchor: Date): PresetKey {
@@ -131,14 +174,23 @@ function detectPreset(rule: string | null, anchor: Date): PresetKey {
     return "custom";
   }
   if (d.freq === "MONTHLY") {
-    return d.monthlyMode === "weekday" ? "monthly" : "custom";
+    // A preset only when the rule still says what the preset would say for THIS
+    // anchor. "Monthly on the 15th" against a task dated the 3rd is a deliberate
+    // custom choice and must reopen the custom dialog, not be relabelled.
+    if (d.monthlyMode === "weekday") {
+      return d.monthNth === nthRRuleNum(anchor) && d.monthWeekday === wdCode(anchor)
+        ? "monthly"
+        : "custom";
+    }
+    return d.monthDay === anchor.getDate() ? "monthlyDay" : "custom";
   }
   if (d.freq === "YEARLY") return "yearly";
   return "custom";
 }
 
 const FREQ_OF_PRESET: Record<Exclude<PresetKey, "none" | "custom">, TaskRecurrence> = {
-  daily: "daily", weekly: "weekly", monthly: "monthly", yearly: "yearly", weekday: "weekly",
+  daily: "daily", weekly: "weekly", monthlyDay: "monthly", monthly: "monthly",
+  yearly: "yearly", weekday: "weekly",
 };
 
 interface Props {
@@ -156,6 +208,7 @@ export function RecurrenceControl({ anchor, recurrence, recurrenceRule, onChange
     { key: "none", label: "Does not repeat" },
     { key: "daily", label: "Daily" },
     { key: "weekly", label: `Weekly on ${wdFull(anchor)}` },
+    { key: "monthlyDay", label: `Monthly on the ${ordinal(anchor.getDate())}` },
     { key: "monthly", label: `Monthly on the ${nthLabel(anchor)} ${wdFull(anchor)}` },
     { key: "yearly", label: `Annually on ${MONTHS[anchor.getMonth()]} ${anchor.getDate()}` },
     { key: "weekday", label: "Every weekday (Monday to Friday)" },
@@ -168,6 +221,7 @@ export function RecurrenceControl({ anchor, recurrence, recurrenceRule, onChange
     const rule =
       key === "daily" ? "FREQ=DAILY"
       : key === "weekly" ? `FREQ=WEEKLY;BYDAY=${wdCode(anchor)}`
+      : key === "monthlyDay" ? `FREQ=MONTHLY;BYMONTHDAY=${anchor.getDate()}`
       : key === "monthly" ? `FREQ=MONTHLY;BYDAY=${nthRRuleNum(anchor)}${wdCode(anchor)}`
       : key === "weekday" ? "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
       : "FREQ=YEARLY";
@@ -239,8 +293,8 @@ function humanSummary(rule: string | null, anchor: Date): string | null {
   }
   if (d.freq === "MONTHLY") {
     s += d.monthlyMode === "weekday"
-      ? ` on the ${nthLabel(anchor)} ${wdFull(anchor)}`
-      : ` on day ${anchor.getDate()}`;
+      ? ` on the ${nthWord(d.monthNth)} ${wdFullOf(d.monthWeekday)}`
+      : ` on the ${ordinal(d.monthDay)}`;
   }
   if (d.endsType === "until" && d.until) s += `, until ${d.until}`;
   if (d.endsType === "count" && d.count) s += `, ${d.count} times`;
@@ -346,19 +400,65 @@ function CustomDialog({
             </div>
           )}
 
-          {/* Monthly → day-of-month vs nth weekday */}
+          {/* Monthly → day-of-month vs weekday position. Compact by design: the
+              row for the mode that ISN'T selected is never rendered, so Daily
+              and Weekly carry no monthly controls at all. */}
           {draft.freq === "MONTHLY" && (
             <div className="mb-5">
-              <Select
-                value={draft.monthlyMode}
-                onValueChange={(v) => patch({ monthlyMode: v as "day" | "weekday" })}
-                options={[
-                  { value: "day", label: `Monthly on day ${anchor.getDate()}` },
-                  { value: "weekday", label: `Monthly on the ${nthLabel(anchor)} ${wdFull(anchor)}` },
-                ]}
-                contentClassName="z-[130]"
-              />
+              <p className="text-[13.5px] font-semibold text-ink-soft mb-2">Repeat on</p>
+              <div className="flex flex-col gap-2.5">
+                <label className="inline-flex items-center gap-2.5 text-[14.5px] text-ink-strong cursor-pointer">
+                  <input
+                    type="radio"
+                    name="monthly-mode"
+                    checked={draft.monthlyMode === "day"}
+                    onChange={() => patch({ monthlyMode: "day" })}
+                    style={{ accentColor: "var(--color-altus-red)" }}
+                  />
+                  Day of month
+                  <Select
+                    value={String(draft.monthDay)}
+                    onValueChange={(v) => patch({ monthlyMode: "day", monthDay: Number(v) })}
+                    options={MONTH_DAYS.map((n) => ({ value: String(n), label: ordinal(n) }))}
+                    className="w-auto min-w-[6rem]"
+                    contentClassName="z-[130]"
+                  />
+                </label>
 
+                <label className="inline-flex flex-wrap items-center gap-2.5 text-[14.5px] text-ink-strong cursor-pointer">
+                  <input
+                    type="radio"
+                    name="monthly-mode"
+                    checked={draft.monthlyMode === "weekday"}
+                    onChange={() => patch({ monthlyMode: "weekday" })}
+                    style={{ accentColor: "var(--color-altus-red)" }}
+                  />
+                  Weekday position
+                  <Select
+                    value={String(draft.monthNth)}
+                    onValueChange={(v) => patch({ monthlyMode: "weekday", monthNth: Number(v) })}
+                    options={NTH_OPTIONS.map((o) => ({ value: String(o.value), label: o.label }))}
+                    className="w-auto min-w-[6.5rem]"
+                    contentClassName="z-[130]"
+                  />
+                  {/* ALL SEVEN DAYS — Monday through Sunday. Never Mon–Fri only. */}
+                  <Select
+                    value={draft.monthWeekday}
+                    onValueChange={(v) => patch({ monthlyMode: "weekday", monthWeekday: v })}
+                    options={WEEK_ORDER.map((c) => ({
+                      value: c,
+                      label: wdFullOf(c),
+                    }))}
+                    className="w-auto min-w-[8rem]"
+                    contentClassName="z-[130]"
+                  />
+                </label>
+              </div>
+              {draft.monthlyMode === "day" && draft.monthDay > 28 && (
+                <p className="mt-2 text-[12.5px] font-medium text-ink-subtle">
+                  Months without {ordinal(draft.monthDay)} are skipped — no invalid date is created.
+                </p>
+              )}
             </div>
           )}
 
@@ -453,6 +553,14 @@ function seed(rule: string | null, anchor: Date): Draft {
   if (parsed) {
     // Default weekly selection to the anchor weekday when none stored.
     if (parsed.freq === "WEEKLY" && parsed.byday.length === 0) parsed.byday = [wdCode(anchor)];
+    // A rule that stored only ONE monthly mode leaves the other's controls
+    // un-seeded; anchor them so switching mode in the dialog shows a sensible
+    // starting value instead of "the 1st / First Monday".
+    if (parsed.monthlyMode === "weekday") parsed.monthDay = anchor.getDate();
+    else {
+      parsed.monthNth = nthRRuleNum(anchor);
+      parsed.monthWeekday = wdCode(anchor);
+    }
     return parsed;
   }
   return {
@@ -460,6 +568,9 @@ function seed(rule: string | null, anchor: Date): Draft {
     interval: 1,
     byday: [wdCode(anchor)],
     monthlyMode: "day",
+    monthDay: anchor.getDate(),
+    monthNth: nthRRuleNum(anchor),
+    monthWeekday: wdCode(anchor),
     endsType: "never",
     until: null,
     count: null,

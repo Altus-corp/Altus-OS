@@ -78,7 +78,26 @@ export interface EmployeeConfigInput {
   attEarlyBefore?: string | null;
   attFullDayMinutes?: number | null;
   attHalfDayMinutes?: number | null;
+  /** `employees.weekly_target_minutes` — the PRIMARY custom weekly target. */
   weeklyTargetMinutes?: number | null;
+  /**
+   * `salary_profiles.weekly_target_hours`, in MINUTES — the same fact, stored a
+   * second time on the pay side.
+   *
+   * WHY IT IS READ HERE. An hourly employee's weekly target lives in two
+   * columns: the Employee editor writes both, but the Salary Profile dialog
+   * writes only the pay-side one. So an admin who sets "30 hours" while editing
+   * someone's PAY left `employees.weekly_target_minutes` null — and attendance
+   * then graded that person against the 27h default while their payslip priced
+   * 30h. Same person, same week, two different targets.
+   *
+   * Precedence is deliberate and one-directional: the employee column wins,
+   * this is the fallback, and the worker-type default is the last resort. That
+   * keeps ATTENDANCE the source of truth (spec §9) while making a target set
+   * only on the pay side still reach the attendance engine instead of being
+   * silently replaced by 27h.
+   */
+  profileWeeklyTargetMinutes?: number | null;
 }
 
 /** The org_settings columns this resolver reads. */
@@ -231,7 +250,9 @@ export function resolveEffectiveConfig(
   const adminWeekly =
     emp.weeklyTargetMinutes != null && emp.weeklyTargetMinutes > 0
       ? emp.weeklyTargetMinutes
-      : null;
+      : emp.profileWeeklyTargetMinutes != null && emp.profileWeeklyTargetMinutes > 0
+        ? emp.profileWeeklyTargetMinutes
+        : null;
 
   const hourlyShift = isHourlyShift(workerType);
 

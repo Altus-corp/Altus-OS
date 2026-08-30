@@ -3,11 +3,16 @@ import { and, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { employees, remoteWorkRequests, salaryBreakup, salaryProfiles } from "@/db/schema";
 import { weekKeyOf } from "@/lib/attendance/hours-rule";
-import { resolveEffectiveConfig } from "@/lib/attendance/effective-config";
+import {
+  resolveEffectiveConfig,
+  type EffectiveAttendanceConfig,
+} from "@/lib/attendance/effective-config";
 import { reconcileMonth, monthKeyOf, payableHoursForMonth } from "@/lib/attendance/hour-balance";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import {
   getEmployeeMonthStatus,
+  withProfileTarget,
+  type EmployeeMonthStatus,
   NOT_JOINED_CODE,
   type DayRow,
 } from "@/lib/queries/attendance-status";
@@ -97,6 +102,79 @@ export interface SelfAttendanceSummary {
   last3Months: SelfPeriod;
   /** The employee's daily hours target, for rendering "x h / y h" honestly. */
   dailyTargetHours: number;
+
+  // ── WHICH MONTH THESE NUMBERS DESCRIBE ───────────────────────────────────
+  // The tiles could once say only "this month" because the anchor was always
+  // today. It is now whatever month the Attendance page's selector is on, so
+  // the labels have to travel with the numbers — a tile reading "This Month"
+  // over June's figures is worse than no tile at all.
+  /** yyyy-mm the `thisMonth` tile describes. */
+  month: string;
+  /** "August 2026". */
+  monthLabel: string;
+  /** yyyy-mm the `lastMonth` tile describes (the month before `month`). */
+  prevMonth: string;
+  prevMonthLabel: string;
+  /** "3 months to Aug 2026" — what `last3Months` actually spans. */
+  trailingLabel: string;
+  /** Is `month` the live month? False => the week period is not inside it. */
+  isCurrentMonth: boolean;
+}
+
+/**
+ * The summary PLUS the graded month it was built from and the config it was
+ * graded with.
+ *
+ * The Attendance page needs all three, and reading the month twice (once here,
+ * once for the calendar) is four duplicate queries on the app's hottest page —
+ * the punch rows, the holiday set, the approved leaves and the comp-off maps.
+ * The loader hands its own copies back instead.
+ */
+export interface SelfAttendanceResult {
+  summary: SelfAttendanceSummary;
+  /** The anchor month, already graded. Reuse it; do not re-read it. */
+  monthStatus: EmployeeMonthStatus;
+  /** This employee's resolved schedule — including a CUSTOM weekly target. */
+  config: EffectiveAttendanceConfig;
+}
+
+/** "2026-08" -> "August 2026". */
+function monthLabelOf(ym: string): string {
+  const [y, m] = ym.split("-").map(Number) as [number, number];
+  return new Intl.DateTimeFormat("en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, 1)));
+}
+
+/** "2026-08" -> "Aug 2026" — the short form the trailing-window label uses. */
+function shortMonthLabelOf(ym: string): string {
+  const [y, m] = ym.split("-").map(Number) as [number, number];
+  return new Intl.DateTimeFormat("en-IN", {
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(y, m - 1, 1)));
+}
+
+/** A "YYYY-MM" the caller can be trusted with, or null. */
+export function parseMonthKey(v: string | null | undefined): string | null {
+  if (!v || !/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) return null;
+  const year = Number(v.slice(0, 4));
+  return year >= 2000 && year <= 2100 ? v : null;
+}
+
+export interface SelfAttendanceOptions {
+  /**
+   * The month the Attendance page's selector is on, "YYYY-MM". Defaults to the
+   * live month, which is exactly what every caller got before this existed.
+   *
+   * A FUTURE month is clamped back to the live one: there is no attendance to
+   * report for a month that has not happened, and a hand-typed `?month=2031-04`
+   * must not produce a page of confident zeroes.
+   */
+  month?: string | null;
 }
 
 /** (year, month 1-12) shifted back `n` calendar months, wrap-safe. */
@@ -252,9 +330,33 @@ function lastDayOfMonth(year: number, month: number): string {
 
 export async function getSelfAttendanceSummary(
   employeeId: string,
+  opts: SelfAttendanceOptions = {},
 ): Promise<SelfAttendanceSummary> {
-  const todayIso = istYmd(new Date());
-  const [curYear, curMonth] = todayIso.split("-").map(Number) as [number, number];
+  return (await loadSelfAttendance(employeeId, opts)).summary;
+}
+
+export async function loadSelfAttendance(
+  employeeId: string,
+  opts: SelfAttendanceOptions = {},
+): Promise<SelfAttendanceResult> {
+  const today = istYmd(new Date());
+  const liveMonthKey = today.slice(0, 7);
+
+  // ── THE ANCHOR ───────────────────────────────────────────────────────────
+  // Everything below is relative to this month rather than to "now", which is
+  // the whole of the historical-month feature: the same code path serves August
+  // and serves June, so the two can never be computed differently.
+  const requested = parseMonthKey(opts.month);
+  const anchorMonth = requested && requested <= liveMonthKey ? requested : liveMonthKey;
+  const isCurrentMonth = anchorMonth === liveMonthKey;
+
+  const [curYear, curMonth] = anchorMonth.split("-").map(Number) as [number, number];
+
+  // The reference day the month is graded against. For the live month that is
+  // today (so future days stay ungraded); for a past month it is that month's
+  // last day — the SAME convention `lastMonth` has always been graded with, so
+  // browsing to June shows precisely the numbers June's own tiles showed.
+  const todayIso = isCurrentMonth ? today : lastDayOfMonth(curYear, curMonth);
 
   const lastYear = curMonth === 1 ? curYear - 1 : curYear;
   const lastMonthNum = curMonth === 1 ? 12 : curMonth - 1;
@@ -287,8 +389,14 @@ export async function getSelfAttendanceSummary(
         attFullDayMinutes: employees.attFullDayMinutes,
         attHalfDayMinutes: employees.attHalfDayMinutes,
         weeklyTargetMinutes: employees.weeklyTargetMinutes,
+        // A CUSTOM weekly target set on the PAY side (e.g. 36h rather than the
+        // standard week). Joined onto the read that was already happening, so
+        // it costs no extra round trip — and without it this bar grades against
+        // the default while the payslip prices the custom figure.
+        profileWeeklyTargetHours: salaryProfiles.weeklyTargetHours,
       })
       .from(employees)
+      .leftJoin(salaryProfiles, eq(salaryProfiles.employeeId, employees.id))
       .where(eq(employees.id, employeeId))
       .limit(1)
       .then((r) => r[0] ?? null),
@@ -328,7 +436,7 @@ export async function getSelfAttendanceSummary(
   // resolver knows the real daily target for every archetype, so the KPI bar and
   // the payslip can never disagree about what a day is worth.
   const org = await getOrgSettings().catch(() => null);
-  const cfg = resolveEffectiveConfig(emp ?? {}, {
+  const cfg = resolveEffectiveConfig(emp ? withProfileTarget(emp) : {}, {
     attLateAfter: org?.attLateAfter ?? null,
     attEarlyBefore: org?.attEarlyBefore ?? null,
     attFullDayHours: org?.attFullDayHours ?? null,
@@ -463,7 +571,7 @@ export async function getSelfAttendanceSummary(
 
   // ── This month ──
   const thisMonth = enrich(
-    summarize(thisMonthStatus.days.map((d) => toSummaryDay(d, todayIso)), thisMonthRate),
+    summarize(thisMonthStatus.days.map((d) => toSummaryDay(d, todayIso)), thisMonthRate, cfg.dailyTargetMinutes),
     thisMonthStatus.days,
     todayIso,
     dailyTargetHours,
@@ -476,7 +584,7 @@ export async function getSelfAttendanceSummary(
 
   // ── Last month ──
   const lastMonth = enrich(
-    summarize(lastMonthStatus.days.map((d) => toSummaryDay(d, todayIso)), lastMonthRate),
+    summarize(lastMonthStatus.days.map((d) => toSummaryDay(d, todayIso)), lastMonthRate, cfg.dailyTargetMinutes),
     lastMonthStatus.days,
     todayIso,
     dailyTargetHours,
@@ -489,7 +597,11 @@ export async function getSelfAttendanceSummary(
 
   // ── This week (Mon → today) — may straddle last & this month, so draw the
   //    week's days from BOTH loaded statuses. Reduction uses this month's rate. ──
-  const weekStart = currentWeekStart();
+  // For the live month this is the week in progress. For a past month there is
+  // no "current" week inside it, so we take that month's LAST week — an honest
+  // figure rather than a stale one — and the page hides the tab anyway
+  // (`isCurrentMonth` is false), so it is never presented as "this week".
+  const weekStart = isCurrentMonth ? currentWeekStart() : mondayOf(todayIso);
   // The WHOLE week (Mon–Sun) sets the target; only elapsed days are graded. A
   // week's target must not shrink as the week goes on, or Monday reads "0h / 9h".
   const weekEnd = addDays(weekStart, 6);
@@ -498,7 +610,7 @@ export async function getSelfAttendanceSummary(
   );
   const weekRows = allWeekRows.filter((d) => d.logDate <= todayIso);
   const thisWeek = enrich(
-    summarize(weekRows.map((d) => toSummaryDay(d, todayIso)), thisMonthRate),
+    summarize(weekRows.map((d) => toSummaryDay(d, todayIso)), thisMonthRate, cfg.dailyTargetMinutes),
     allWeekRows,
     todayIso,
     dailyTargetHours,
@@ -517,7 +629,7 @@ export async function getSelfAttendanceSummary(
   //    per-day divisor barely moves month to month). ──
   const last3Rows = [...m2Status.days, ...lastMonthStatus.days, ...thisMonthStatus.days];
   const last3Months = enrich(
-    summarize(last3Rows.map((d) => toSummaryDay(d, todayIso)), thisMonthRate),
+    summarize(last3Rows.map((d) => toSummaryDay(d, todayIso)), thisMonthRate, cfg.dailyTargetMinutes),
     last3Rows,
     todayIso,
     dailyTargetHours,
@@ -539,5 +651,24 @@ export async function getSelfAttendanceSummary(
   lastMonth.salaryReduced = lastSalaryLost;
   last3Months.salaryReduced = curSalaryLost + lastSalaryLost + m2SalaryLost;
 
-  return { thisWeek, thisMonth, lastMonth, last3Months, dailyTargetHours };
+  const prevMonthKey = `${lastYear}-${String(lastMonthNum).padStart(2, "0")}`;
+  return {
+    summary: {
+      thisWeek,
+      thisMonth,
+      lastMonth,
+      last3Months,
+      dailyTargetHours,
+      month: anchorMonth,
+      monthLabel: monthLabelOf(anchorMonth),
+      prevMonth: prevMonthKey,
+      prevMonthLabel: monthLabelOf(prevMonthKey),
+      trailingLabel: `3 months to ${shortMonthLabelOf(anchorMonth)}`,
+      isCurrentMonth,
+    },
+    // Handed back so the caller renders the calendar and the weekly
+    // reconciliation from THESE graded days instead of loading the month again.
+    monthStatus: thisMonthStatus,
+    config: cfg,
+  };
 }

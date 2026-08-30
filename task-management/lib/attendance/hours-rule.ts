@@ -75,6 +75,28 @@ export function weeklyTargetMinutesFor(minutes: number | null | undefined): numb
   return minutes != null && minutes > 0 ? minutes : DEFAULT_PART_TIME_WEEK_MINUTES;
 }
 
+/**
+ * `salary_profiles.weekly_target_hours` → minutes.
+ *
+ * Postgres hands a `numeric` back as a STRING, and "30.00" is not a number
+ * until somebody says so. Doing that conversion in one function is what stops
+ * `Number(row.weeklyTargetHours) * 60` being written four different ways with
+ * four different null checks — one of which will eventually be `Number(null)`,
+ * i.e. a target of zero, i.e. a divide-by-zero hourly rate.
+ *
+ * Returns null (not a default) when there is nothing stored: the caller decides
+ * what an absent value means, because the two sides want different answers —
+ * the resolver falls through to the employee column, the reports fall through
+ * to the worker-type default.
+ */
+export function profileWeeklyMinutes(
+  weeklyTargetHours: string | number | null | undefined,
+): number | null {
+  if (weeklyTargetHours == null) return null;
+  const n = typeof weeklyTargetHours === "number" ? weeklyTargetHours : Number(weeklyTargetHours);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 60) : null;
+}
+
 /** One graded day, as the rule needs to see it. */
 export interface HoursRuleDay {
   /** Monday-anchored week bucket, yyyy-mm-dd. */

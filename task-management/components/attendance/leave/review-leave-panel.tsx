@@ -295,7 +295,8 @@ export function ReviewLeavePanel({
                   value={note}
                   onChange={(e) => setNote(e.target.value)}
                   maxLength={1000}
-                  placeholder="Shared with the employee"
+                  /* §19 — say what to write and show one, not just who reads it. */
+                  placeholder="e.g. Approved — please hand over the GST filing to Riya"
                   className={LEAVE_INPUT_CLASS}
                   style={LEAVE_INPUT_RING}
                 />

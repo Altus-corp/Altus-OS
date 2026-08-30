@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, lte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { attendanceLogs, employees } from "@/db/schema";
 
@@ -50,6 +50,16 @@ function foldByDay(rows: RawPunch[]): DayPunches[] {
 export async function listMyAttendance(
   employeeId: string,
   sinceDate: string,
+  /**
+   * Inclusive upper bound, "YYYY-MM-DD". Omitted means "up to whenever", which
+   * is what the live view wants (a rolling recent window ending today).
+   *
+   * The attendance page passes one when it is showing a HISTORICAL month, so
+   * the read is bounded to that month instead of dragging back everything from
+   * the month's first day to the present — the difference between one month of
+   * rows and every row since.
+   */
+  untilDate?: string,
 ): Promise<DayPunches[]> {
   const rows = await db
     .select({
@@ -65,6 +75,7 @@ export async function listMyAttendance(
       and(
         eq(attendanceLogs.employeeId, employeeId),
         gte(attendanceLogs.logDate, sinceDate),
+        ...(untilDate ? [lte(attendanceLogs.logDate, untilDate)] : []),
       ),
     )
     .orderBy(desc(attendanceLogs.logDate));

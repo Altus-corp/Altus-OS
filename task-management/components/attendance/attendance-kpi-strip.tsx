@@ -53,12 +53,24 @@ const BLUE = "#1d4ed8";
 const TEAL = "#0f766e";
 const SLATE = "#475569";
 
-const PERIODS: { key: SelfPeriodKey; label: string }[] = [
-  { key: "thisWeek", label: "This Week" },
-  { key: "thisMonth", label: "This Month" },
-  { key: "lastMonth", label: "Last Month" },
-  { key: "last3Months", label: "Last 3 Months" },
-];
+/**
+ * The period toggle, built FROM the data rather than hard-coded.
+ *
+ * The bar used to say "This Month / Last Month" because the anchor was always
+ * today. It is now whatever month the page's selector is on, so the labels come
+ * off the summary — and the week tab disappears entirely when the selected
+ * month is not the live one, because "this week" is not inside June.
+ */
+function periodsFor(data: SelfAttendanceSummary): { key: SelfPeriodKey; label: string }[] {
+  const monthTabs: { key: SelfPeriodKey; label: string }[] = [
+    { key: "thisMonth", label: data.isCurrentMonth ? "This Month" : data.monthLabel },
+    { key: "lastMonth", label: data.isCurrentMonth ? "Last Month" : data.prevMonthLabel },
+    { key: "last3Months", label: data.isCurrentMonth ? "Last 3 Months" : data.trailingLabel },
+  ];
+  return data.isCurrentMonth
+    ? [{ key: "thisWeek", label: "This Week" }, ...monthTabs]
+    : monthTabs;
+}
 
 const h = (n: number) => `${Math.round(n * 10) / 10}h`;
 /** Always carries its sign — "+6.9h" / "−6.9h". A bare "6.9h" is ambiguous. */
@@ -89,8 +101,15 @@ export function AttendanceKpiStrip({
   data: SelfAttendanceSummary;
   title?: string;
 }) {
-  const [period, setPeriod] = React.useState<SelfPeriodKey>("thisWeek");
-  const s: SelfPeriod = data[period];
+  const periods = periodsFor(data);
+  const defaultPeriod: SelfPeriodKey = data.isCurrentMonth ? "thisWeek" : "thisMonth";
+  const [period, setPeriod] = React.useState<SelfPeriodKey>(defaultPeriod);
+  // Changing month can remove the tab that was selected (the week tab only
+  // exists on the live month). Fall back rather than render an absent period.
+  const active: SelfPeriodKey = periods.some((p) => p.key === period)
+    ? period
+    : defaultPeriod;
+  const s: SelfPeriod = data[active];
   const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
   const workedAhead = s.requiredElapsedHours <= 0 || s.workedHours >= s.requiredElapsedHours;
@@ -256,15 +275,15 @@ export function AttendanceKpiStrip({
           {title}
         </h2>
         <div className="inline-flex rounded-chip border border-hairline bg-surface-soft p-0.5">
-          {PERIODS.map((p) => (
+          {periods.map((p) => (
             <button
               key={p.key}
               type="button"
               onClick={() => setPeriod(p.key)}
-              aria-pressed={period === p.key}
+              aria-pressed={active === p.key}
               className="rounded-[9px] px-2.5 py-1 text-[11.5px] font-bold transition-colors"
               style={
-                period === p.key
+                active === p.key
                   ? { background: "linear-gradient(135deg,#E10600,#A80400)", color: "#fff" }
                   : { color: "var(--color-ink-muted)" }
               }
