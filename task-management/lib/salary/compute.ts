@@ -56,13 +56,22 @@ export interface HourlySalaryInput {
    */
   overtimeEligible?: boolean;
   /**
-   * The hours the employee was EXPECTED to work in the period — elapsed working
-   * days × daily target, holidays/weekly-offs excluded — the SAME "required
-   * hours" the Attendance page measures its plus-minus/overtime against.
-   * Overtime is hours worked beyond THIS, so the two surfaces show one number.
-   * Falls back to the full calendar target (weeklyTargetHours × daysInMonth/7)
-   * when unknown. The hourly RATE still divides by the calendar target so it
-   * stays steady through the month; only the overtime split reads this.
+   * The month's ELIGIBLE target hours — the schedule-derived requirement with
+   * holidays and weekly offs already removed (`payroll.monthlyTargetHours`,
+   * the same figure the full-time engine divides by). When present, the RATE
+   * divides by THIS and the surplus is measured beyond it, so completing the
+   * eligible month pays the FULL monthly figure: a holiday raises the rate
+   * instead of silently shaving the base (spec §12/§16 — "predefined holidays
+   * must not create artificial missing-hour deficits"). Before this input the
+   * rate divided by the raw calendar target, and an employee who cleared every
+   * eligible hour of a holiday-shortened month was told their "base earned"
+   * was less than their salary.
+   */
+  eligibleTargetHours?: number | null;
+  /**
+   * Fallback surplus threshold when `eligibleTargetHours` is absent — the
+   * elapsed "required hours" the Attendance page shows. Only the surplus split
+   * reads it; the rate then divides by the calendar target.
    */
   overtimeThresholdHours?: number;
   ptExempt: boolean;
@@ -135,20 +144,36 @@ export function computeSalary(input: SalaryInput): SalaryBreakdown {
  * paid in full. Without overtime eligibility the cap stands.
  */
 export function computeHourlySalary(i: HourlySalaryInput): SalaryBreakdown {
-  // Rate is anchored to the FULL calendar target so it stays steady all month.
-  const rateTargetHours = i.weeklyTargetHours * (i.daysInMonth / 7);
-  const hourlyRate = calendarHourlyRate(i.monthlyPayAtTarget, i.weeklyTargetHours, i.daysInMonth);
+  const calendarTarget = i.weeklyTargetHours * (i.daysInMonth / 7);
+
+  // THE ELIGIBLE TARGET IS THE DENOMINATOR when the month has one — mirroring
+  // computeScheduleHourlySalary, where a holiday-shrunk target RAISES the rate
+  // so a complete month still pays the full figure. GUARD: a degenerate
+  // reconciled target (sparse grading — the "schedule-less part-timer" whose
+  // absent days never grade) must not explode the rate, so anything under half
+  // the calendar realisation falls back to the calendar target.
+  const eligible =
+    i.eligibleTargetHours != null &&
+    i.eligibleTargetHours >= calendarTarget * 0.5 &&
+    i.eligibleTargetHours > 0
+      ? i.eligibleTargetHours
+      : null;
+  const rateTargetHours = eligible ?? calendarTarget;
+  const hourlyRate = rateTargetHours > 0 ? i.monthlyPayAtTarget / rateTargetHours : 0;
   // PAY FOR WHOLE HOURS ONLY (spec §18) — the same floor the full-time engine
   // applies: 53.8h and 53.9h both pay 53h. The precise figure is still reported.
   const workedHours = Math.floor(i.workedMinutes / 60);
 
-  // Surplus hours are worked beyond the EXPECTED hours the Attendance page uses
-  // (elapsed working days × daily target), so both surfaces report one number.
-  // Priced at the SAME rate — additional payable hours, never an "OT" premium.
+  // Surplus hours are worked beyond the eligible target (or, without one, the
+  // elapsed expected hours the Attendance page shows). Priced at the SAME
+  // rate — additional payable hours, never an "OT" premium. With the eligible
+  // target, base = rate × min(worked, target) tops out at EXACTLY the monthly
+  // figure the moment the month is complete.
   const expectedHours =
-    i.overtimeThresholdHours != null && i.overtimeThresholdHours > 0
+    eligible ??
+    (i.overtimeThresholdHours != null && i.overtimeThresholdHours > 0
       ? i.overtimeThresholdHours
-      : rateTargetHours;
+      : rateTargetHours);
   const overtimeHours = i.overtimeEligible ? Math.max(0, workedHours - expectedHours) : 0;
   const overtimeAmount = round2(hourlyRate * overtimeHours);
 

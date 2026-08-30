@@ -83,13 +83,13 @@ export interface MonthInputRow {
 /** Route a MonthInputRow to the correct pure pay function by its basis. */
 export function computeForRow(r: MonthInputRow): SalaryBreakdown {
   // ── HOURLY PAY — everyone but a full-timer (Sir, 2026-08) ─────────────────
-  // Pay is `min(hourlyRate × hoursWorked, monthlyAnchor)`, where the rate is
-  // anchored to a STABLE calendar target — weeklyTargetHours × daysInMonth/7 —
-  // NOT the schedule-reconciled monthly target. That distinction is the whole
-  // fix: a schedule-less part-timer has no fixed days to grade as Absent, so the
-  // reconciled target collapses to just the days they attended and the rate
-  // explodes (a light month then pays almost the full monthly figure). The
-  // calendar target keeps the rate steady, so 27 hours is priced as 27 hours.
+  // The rate divides by the month's ELIGIBLE target (holidays and weekly offs
+  // removed — the same figure the full-time engine divides by), so an hourly
+  // shift that clears every eligible hour of a holiday-shortened month is paid
+  // the FULL monthly figure, with surplus beyond that target paid on top at
+  // the same rate. computeHourlySalary itself guards the degenerate case
+  // (a sparsely-graded month falls back to the calendar target so the rate
+  // cannot explode) — see the guard inside it.
   if (r.payBasis === "hourly") {
     return computeHourlySalary({
       monthlyPayAtTarget: hourlyMonthlyAnchor({
@@ -99,9 +99,11 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
       weeklyTargetHours: r.hourlyProfile.weeklyTargetHours,
       daysInMonth: r.daysInMonth,
       workedMinutes: r.workedMinutes,
-      // Interns / hourly shifts are paid for hours worked beyond expected too —
-      // measured against the SAME required hours the Attendance page uses.
+      // Interns / hourly shifts are paid for hours worked beyond the eligible
+      // target too — the same requirement attendance graded for the month.
       overtimeEligible: earnsOvertime(r.workerType),
+      eligibleTargetHours:
+        r.payroll && r.payroll.monthlyTargetHours > 0 ? r.payroll.monthlyTargetHours : null,
       overtimeThresholdHours: r.overtimeThresholdHours,
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
