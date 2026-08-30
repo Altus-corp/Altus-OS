@@ -101,6 +101,8 @@ export async function refreshOpenMonthRun(
       payType: row.payBasis,
       workedHours: b.workedHours != null ? b.workedHours.toFixed(2) : null,
       hourlyRate: b.hourlyRate != null ? b.hourlyRate.toFixed(2) : null,
+      // The month's required hours, frozen with the pay they measured (0211).
+      targetHours: b.targetHours != null ? b.targetHours.toFixed(2) : null,
       overtimeHours: (b.overtimeHours ?? 0).toFixed(2),
       overtimeAmount: (b.overtimeAmount ?? 0).toFixed(2),
     };

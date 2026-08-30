@@ -96,6 +96,8 @@ export async function generateSalary(input: unknown): Promise<ActionResult<{ gen
         payType: row.payBasis,
         workedHours: b.workedHours != null ? b.workedHours.toFixed(2) : null,
         hourlyRate: b.hourlyRate != null ? b.hourlyRate.toFixed(2) : null,
+        // The month's required hours, frozen with the pay they measured (0211).
+        targetHours: b.targetHours != null ? b.targetHours.toFixed(2) : null,
         // Frozen at issue time (0191). Defaults to "0" so a worker type that
         // earns no overtime records an explicit zero rather than a null the
         // payslip would have to interpret.
@@ -215,6 +217,8 @@ export async function generateSalaryAll(
         payType: row.payBasis,
         workedHours: b.workedHours != null ? b.workedHours.toFixed(2) : null,
         hourlyRate: b.hourlyRate != null ? b.hourlyRate.toFixed(2) : null,
+        // The month's required hours, frozen with the pay they measured (0211).
+        targetHours: b.targetHours != null ? b.targetHours.toFixed(2) : null,
         // Frozen at issue time (0191). Defaults to "0" so a worker type that
         // earns no overtime records an explicit zero rather than a null the
         // payslip would have to interpret.
@@ -228,6 +232,17 @@ export async function generateSalaryAll(
       // Best-effort: count the failure (e.g. a race created the row between our
       // snapshot and insert → unique conflict) and keep going.
       failed += 1;
+      if (!firstError) firstError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  // Mirror into `salary_breakup` exactly as generateSalary does — the /salary
+  // page (and the mobile API) read the breakup, so without this a bulk-generated
+  // month would show My Salary one number and Accounts another.
+  if (created > 0) {
+    try {
+      await syncBreakupFromApp(month);
+    } catch (err: unknown) {
       if (!firstError) firstError = err instanceof Error ? err.message : String(err);
     }
   }

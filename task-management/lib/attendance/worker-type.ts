@@ -48,19 +48,21 @@ export function payBasisFor(w: WorkerType): PayBasis {
 
 /**
  * The monthly figure that anchors an HOURLY worker's rate and cap:
- * `hourlyRate = anchor ÷ (weeklyTargetHours × daysInMonth/7)`, pay capped at the
- * anchor. A part-timer (hybrid) is anchored to their agreed monthly_pay_at_target;
- * the half-day shift staff (first/second_half) carry a CTC instead, so they
- * anchor to CTC/12. Kept beside `payBasisFor` so "which figure anchors this
- * person's pay" stays one branch point rather than a rule copied into payroll.
+ * `hourlyRate = anchor ÷ (weeklyTargetHours × daysInMonth/7)`.
+ *
+ * SINGLE SOURCE = the salary profile's "Monthly pay at target" (Sir, 2026-08).
+ * That is the field the Admin Panel shows and the admin edits for EVERY hourly
+ * worker — part-time, first-half and second-half alike — so it must be what
+ * drives base pay. `monthlyPayAtTarget` therefore wins whenever it is set. Only
+ * when it is genuinely UNSET (0/null — the legacy college/afternoon-shift rows
+ * that still carry their salary as an Annual CTC) does it fall back to CTC/12,
+ * so nobody's pay drops before the admin moves the figure into the field.
  */
 export function hourlyMonthlyAnchor(
-  w: WorkerType,
   p: { annualCtc: number; monthlyPayAtTarget: number },
 ): number {
-  const ctcMonthly = p.annualCtc > 0 ? p.annualCtc / 12 : 0;
-  if (w === "hybrid") return p.monthlyPayAtTarget > 0 ? p.monthlyPayAtTarget : ctcMonthly;
-  return ctcMonthly > 0 ? ctcMonthly : p.monthlyPayAtTarget;
+  if (p.monthlyPayAtTarget > 0) return p.monthlyPayAtTarget;
+  return p.annualCtc > 0 ? p.annualCtc / 12 : 0;
 }
 
 /** part-time → hours target, project → work sessions, else day grading. */

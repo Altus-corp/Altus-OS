@@ -34,6 +34,9 @@ export interface MySalaryMonth {
   /** Earnings before overtime. `baseAmount + overtimeAmount === gross`. */
   baseAmount: number;
   overtimeAmount: number;
+  /** Server-computed attendance reduction (₹0 for hourly staff). Same figure the
+   *  Attendance KPI shows — never re-derived in the browser. */
+  attendanceDeduction: number;
   gross: number;
   pt: number;
   advance: number;
@@ -105,10 +108,11 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
   // Post-gross deductions net of any carried balance — pt + advance − pending.
   // Defined as gross − final so the compact card always reconciles exactly.
   const deductions = Math.round((m.gross - m.finalPayment) * 100) / 100;
-  // The attendance-driven reduction of base pay — the "Salary Lost" the
-  // Attendance KPI now shows too. It is already inside `baseAmount`; shown here
-  // only to make CTC → Base legible.
-  const attendanceDeduction = Math.max(0, Math.round((m.monthlyCtc - m.baseAmount) * 100) / 100);
+  // The attendance-driven reduction of base pay — the SAME "Salary Lost" the
+  // Attendance KPI shows. Computed server-side (see MySalaryMonth.attendanceDeduction:
+  // ₹0 for hourly staff, monthly shortfall for a full-timer) so the browser never
+  // re-derives it and the two surfaces can never disagree.
+  const attendanceDeduction = Math.round(m.attendanceDeduction * 100) / 100;
   // Signed: pending carried in, minus PT and advance taken out.
   const otherAdjustments = Math.round((m.previousPending - m.pt - m.advance) * 100) / 100;
 
@@ -201,7 +205,7 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
         {/* Compact — base + overtime − deductions = final, always. */}
         <div className="space-y-0.5">
           <Line label="Base Salary" value={inr(m.baseAmount)} />
-          {m.overtimeAmount > 0 && <Line label="Overtime" value={`+ ${inr(m.overtimeAmount)}`} gain />}
+          {m.overtimeAmount > 0 && <Line label="Additional Hours Pay" value={`+ ${inr(m.overtimeAmount)}`} gain />}
           <Line label="Deductions" value={deductions > 0 ? `− ${inr(deductions)}` : inr(0)} deduct={deductions > 0} />
           <div className="my-2 border-t border-solid border-hairline-strong" />
           <div className="flex items-center justify-between rounded-xl bg-surface-soft px-3 py-3">
@@ -226,14 +230,14 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
             <Section title="Hours">
               {requiredHours != null && <Line label="Required Hours" value={hrs(requiredHours)} muted />}
               {workedHours != null && <Line label="Hours Worked" value={hrs(workedHours)} muted />}
-              <Line label="Overtime Hours" value={hrs(m.overtimeHours)} muted />
+              <Line label="Additional Hours" value={hrs(m.overtimeHours)} muted />
               {lessHours != null && <Line label="Less Hours" value={hrs(lessHours)} muted />}
             </Section>
 
             <Section title="Salary">
               <Line label="Monthly Salary / CTC" value={inr(m.monthlyCtc)} muted />
               <Line label="Base Earned" value={inr(m.baseAmount)} muted />
-              {m.overtimeAmount > 0 && <Line label="Overtime Amount" value={`+ ${inr(m.overtimeAmount)}`} gain />}
+              {m.overtimeAmount > 0 && <Line label="Additional Hours Pay" value={`+ ${inr(m.overtimeAmount)}`} gain />}
               <Line
                 label="Attendance Deduction"
                 value={attendanceDeduction > 0 ? `− ${inr(attendanceDeduction)}` : inr(0)}

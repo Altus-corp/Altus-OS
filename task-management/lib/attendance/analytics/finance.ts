@@ -27,7 +27,8 @@ import { isMonthFrozen } from "@/lib/reports/attendance-freeze";
  *     absence      = absentDays        × perDay
  *     half-day     = halfDay × 0.5      × perDay
  *     unpaid-leave = unpaidLeave (LWP)  × perDay
- *     late-penalty = floor(late / 3) × 0.5 × perDay   (Sir's 3-marks rule)
+ *     late-penalty = 0 — RETIRED (the hours rule prices a short day; payroll
+ *                    sets applyLate = false, so this projection matches it)
  *     total lost   = Σ of the four
  *
  * Money is exposed as integer rupees (no paise) — this is an executive/finance
@@ -169,7 +170,11 @@ export async function loadFinanceAttendanceAnalytics(
     const halfDays = s.halfDay;
     const unpaidLeaveDays = s.unpaidLeave;
     const lateMarks = s.late; // un-waived
-    const latePenaltyDays = Math.floor(lateMarks / 3) * 0.5;
+    // RETIRED RULE — payroll no longer deducts for late marks (the hours rule
+    // already prices a short day; see generate.ts `applyLate = false`). This
+    // projection must not show a deduction the payslip will never make, so the
+    // bucket is pinned to zero. Marks themselves are still counted and shown.
+    const latePenaltyDays = 0;
 
     const annualCtc = ctcByEmp.get(r.employeeId);
     const hasSalaryProfile = annualCtc != null;

@@ -10,7 +10,12 @@ import {
   type RemoteWorkStatus,
 } from "@/db/enums";
 import { canApproveRemoteWork } from "@/lib/auth/attendance-permissions";
-import { expandRecurrence } from "./recurrence";
+import {
+  expandRecurrence,
+  type MonthlyPattern,
+  type RecurrenceEnd,
+  type RecurrenceUnit,
+} from "./recurrence";
 import { ALL_DAY_END, ALL_DAY_START } from "./remote-work-constants";
 
 // Re-exported so server callers have one import for the whole feature. The
@@ -179,6 +184,13 @@ export interface RemoteWorkInput {
   repeatUntil?: string | null;
   /** Weekdays 0–6, for `recurrence: "custom"`. */
   weekdays?: readonly number[] | null;
+  /** The calendar-style pattern extensions — see lib/attendance/recurrence. All
+   *  optional; a caller that omits them gets the original 0209 behavior. */
+  interval?: number | null;
+  unit?: RecurrenceUnit | null;
+  monthly?: MonthlyPattern | null;
+  end?: RecurrenceEnd | null;
+  count?: number | null;
 }
 
 export interface RemoteWorkRequestResult {
@@ -222,6 +234,11 @@ export async function requestRemoteWork(
     mode,
     repeatUntil: input.repeatUntil ?? null,
     weekdays: input.weekdays ?? null,
+    interval: input.interval ?? null,
+    unit: input.unit ?? null,
+    monthly: input.monthly ?? null,
+    end: input.end ?? null,
+    count: input.count ?? null,
   });
   if (!expanded.ok) return expanded;
   const dates = expanded.dates;

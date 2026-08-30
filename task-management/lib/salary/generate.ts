@@ -48,6 +48,13 @@ export interface MonthInputRow {
   workerType: WorkerType;
   payBasis: PayBasis;
   workedMinutes: number; // actual worked minutes this month (hourly basis)
+  /**
+   * Expected hours = elapsed working days × daily target (holidays/offs excluded)
+   * — the SAME "required hours" the Attendance page measures overtime against.
+   * Overtime pay is worked beyond this. Present only for app-graded months (it
+   * comes from the live grader); absent months fall back to the calendar target.
+   */
+  overtimeThresholdHours?: number;
   hourlyProfile: { monthlyPayAtTarget: number; weeklyTargetHours: number };
   feeProfile: { monthlyFee: number };
   /**
@@ -76,24 +83,28 @@ export interface MonthInputRow {
 /** Route a MonthInputRow to the correct pure pay function by its basis. */
 export function computeForRow(r: MonthInputRow): SalaryBreakdown {
   // ── HOURLY PAY — everyone but a full-timer (Sir, 2026-08) ─────────────────
-  // Pay is `min(hourlyRate × hoursWorked, monthlyAnchor)`, where the rate is
-  // anchored to a STABLE calendar target — weeklyTargetHours × daysInMonth/7 —
-  // NOT the schedule-reconciled monthly target. That distinction is the whole
-  // fix: a schedule-less part-timer has no fixed days to grade as Absent, so the
-  // reconciled target collapses to just the days they attended and the rate
-  // explodes (a light month then pays almost the full monthly figure). The
-  // calendar target keeps the rate steady, so 27 hours is priced as 27 hours.
+  // The rate divides by the month's ELIGIBLE target (holidays and weekly offs
+  // removed — the same figure the full-time engine divides by), so an hourly
+  // shift that clears every eligible hour of a holiday-shortened month is paid
+  // the FULL monthly figure, with surplus beyond that target paid on top at
+  // the same rate. computeHourlySalary itself guards the degenerate case
+  // (a sparsely-graded month falls back to the calendar target so the rate
+  // cannot explode) — see the guard inside it.
   if (r.payBasis === "hourly") {
     return computeHourlySalary({
-      monthlyPayAtTarget: hourlyMonthlyAnchor(r.workerType, {
+      monthlyPayAtTarget: hourlyMonthlyAnchor({
         annualCtc: r.annualCtc,
         monthlyPayAtTarget: r.hourlyProfile.monthlyPayAtTarget,
       }),
       weeklyTargetHours: r.hourlyProfile.weeklyTargetHours,
       daysInMonth: r.daysInMonth,
       workedMinutes: r.workedMinutes,
-      // Interns / hourly shifts are paid for hours worked beyond target too.
+      // Interns / hourly shifts are paid for hours worked beyond the eligible
+      // target too — the same requirement attendance graded for the month.
       overtimeEligible: earnsOvertime(r.workerType),
+      eligibleTargetHours:
+        r.payroll && r.payroll.monthlyTargetHours > 0 ? r.payroll.monthlyTargetHours : null,
+      overtimeThresholdHours: r.overtimeThresholdHours,
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
       advances: r.input.advances,
@@ -180,11 +191,20 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
    * already-paid history never moves.
    */
   let payrollFor: (id: string) => MonthInputRow["payroll"] = () => undefined;
+  // Expected (required) hours per employee — elapsed working days × daily target,
+  // the SAME figure the Attendance page's plus-minus/overtime reads. Overtime pay
+  // is worked beyond this, so My Salary and Attendance report one number.
+  let otThresholdFor: (id: string) => number | undefined = () => undefined;
   if (month >= "2026-08") {
     const dash = await getMonthDashboard(y, m, today);
     const byId = new Map(dash.map((r) => [r.employeeId, r.summary]));
     const payrollById = new Map(dash.map((r) => [r.employeeId, r.payroll]));
     payableFor = (id) => ({ payableDays: byId.get(id)?.payableDays ?? 0, late: byId.get(id)?.late ?? 0, workedMinutes: byId.get(id)?.totalWorkedMinutes ?? 0 });
+    otThresholdFor = (id) => {
+      const pr = payrollById.get(id);
+      if (!pr) return undefined;
+      return pr.requiredElapsedMinutes / 60;
+    };
     payrollFor = (id) => {
       const pr = payrollById.get(id);
       if (!pr) return undefined;
@@ -225,7 +245,7 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
     ]);
     // "hasProfile" = there's enough pay config to compute for THIS basis.
     const hasProfile =
-      payBasis === "hourly" ? hourlyMonthlyAnchor(p.workerType, { annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTarget }) > 0
+      payBasis === "hourly" ? hourlyMonthlyAnchor({ annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0 }) > 0
       : payBasis === "fixed_fee" ? p.monthlyFee > 0
       : p.annualCtc > 0;
     rows.push({
@@ -250,7 +270,10 @@ export async function assembleMonthInputs(month: string): Promise<MonthInputRow[
       workerType: p.workerType,
       payBasis,
       workedMinutes,
-      hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTarget, weeklyTargetHours: p.weeklyTargetHours },
+      overtimeThresholdHours: otThresholdFor(p.employeeId),
+      // RAW pay-at-target (null → 0) so the anchor can fall back to CTC/12 only
+      // when it is genuinely unset — the admin's set value always wins.
+      hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0, weeklyTargetHours: p.weeklyTargetHours },
       feeProfile: { monthlyFee: p.monthlyFee },
     });
   }

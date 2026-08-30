@@ -34,20 +34,25 @@ export const WORKING_DAYS_PER_WEEK = 6;
 /** Daily target hours by worker type. Weekly target = target × 6. */
 export const FULL_TIME_DAILY_MINUTES = 9 * 60; // 9h  → 54h/week
 /** The hourly-shift day — part-time AND afternoon/college shift (Sir, 2026-08). */
-export const PART_TIME_DAILY_MINUTES = 4.5 * 60; // 4.5h → 27h/week
+export const PART_TIME_DAILY_MINUTES = 5 * 60; // 5h → 30h/week
 
 /**
  * Day-grade cutoffs, expressed as a FRACTION of that employee's own daily
- * target rather than as absolute hours. This is what stops a part-timer from
- * inheriting full-time rules: the same two ratios produce 7h/5h against a 9h
- * target and 3.5h/2.5h against a 4.5h target.
+ * target rather than as absolute hours, so a custom schedule scales instead of
+ * inheriting a 9-hour day's absolutes.
  *
  *   ≥ FULL_DAY_RATIO × target → Full Day (P)
  *   ≥ HALF_DAY_RATIO × target → Half Day (H/D)
  *   below that                → Absent   (A)
+ *
+ * Sir, 2026-08: against the standard 9h full-time day these are EXACTLY
+ * 7.5h and 4.5h — 7.5–9h is a Full Day, 4.5–7.5h a Half Day, under 4.5h
+ * Absent. (7.4h is a half day; 4.4h is absent. NOT "anything under 9h is a
+ * half day".) Hourly shifts never read these — their whole shift is the day
+ * (see the hourlyShift branch below).
  */
-export const FULL_DAY_RATIO = 7 / 9;
-export const HALF_DAY_RATIO = 5 / 9;
+export const FULL_DAY_RATIO = 7.5 / 9;
+export const HALF_DAY_RATIO = 4.5 / 9;
 
 /**
  * Punctuality grace when an employee has an official start but no explicit
@@ -144,12 +149,6 @@ function normClock(v: string | null | undefined): string | null {
   const [h, m] = t.split(":");
   if (h == null || m == null) return null;
   return `${h.padStart(2, "0")}:${m.padStart(2, "0")}`;
-}
-
-function numOrNull(v: string | number | null | undefined): number | null {
-  if (v == null) return null;
-  const n = typeof v === "number" ? v : Number(v);
-  return Number.isFinite(n) ? n : null;
 }
 
 /** The default daily target for a worker type, before per-employee overrides. */
@@ -252,21 +251,22 @@ export function resolveEffectiveConfig(
       : defaultDailyMinutesFor(workerType);
 
   // ── Day-grade cutoffs ────────────────────────────────────────────────────
-  // afternoon_shift keeps its own explicit per-employee minutes (and the org
-  // full/half hours as fallback) — its grading is deliberately untouched.
   let fullDayMinutes: number;
   let halfDayMinutes: number;
 
-  if (workerType === "second_half" || workerType === "first_half") {
-    const orgFull = numOrNull(org.attFullDayHours);
-    const orgHalf = numOrNull(org.attHalfDayHours);
-    fullDayMinutes =
-      emp.attFullDayMinutes ?? (orgFull != null ? orgFull * 60 : FULL_TIME_DAILY_MINUTES);
-    halfDayMinutes =
-      emp.attHalfDayMinutes ?? (orgHalf != null ? orgHalf * 60 : 5 * 60);
+  if (hourlyShift) {
+    // COLLEGE / AFTERNOON SHIFT + PART-TIME (Sir, 2026-08): a full shift IS the
+    // day — ≥ their own daily target → Full Day (P), below it → Absent (A), with
+    // NO hours-based half-day tier. (A forgotten punch is still graded H/D
+    // upstream in computeDayCode; that rule is worker-type-agnostic by design.)
+    // Grading these against a 9h full-day used to mean a college-shift person who
+    // worked their entire 5h shift was mis-coded a half-day and never a full one.
+    fullDayMinutes = emp.attFullDayMinutes ?? Math.round(dailyTargetMinutes);
+    halfDayMinutes = emp.attHalfDayMinutes ?? Math.round(dailyTargetMinutes);
   } else {
-    // full_time / part_time / project_remote — ratios of their OWN target, so
-    // neither type can ever inherit the other's absolute hours.
+    // full_time / project_remote — ratios of their OWN target (≥7.5h Full,
+    // ≥4.5h Half against a 9h day), so neither type inherits the other's
+    // absolute hours.
     fullDayMinutes = emp.attFullDayMinutes ?? Math.round(dailyTargetMinutes * FULL_DAY_RATIO);
     halfDayMinutes = emp.attHalfDayMinutes ?? Math.round(dailyTargetMinutes * HALF_DAY_RATIO);
   }

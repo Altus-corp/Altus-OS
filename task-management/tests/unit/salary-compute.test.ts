@@ -65,23 +65,32 @@ describe("computeSalary", () => {
   });
 });
 
-describe("computeHourlySalary (part-time)", () => {
+describe("computeHourlySalary (hourly shifts)", () => {
   const h = {
     monthlyPayAtTarget: 3500, weeklyTargetHours: 27, daysInMonth: 31,
     ptExempt: true, tdsMonthly: 0, advances: 0, pendingBalanceIn: 0,
   };
   const target = 27 * (31 / 7); // ≈ 119.57h
-  it("target = 27 × days/7; full target → capped at ₹3,500", () => {
+  const rate = 3500 / target;
+  it("pays WHOLE hours only (spec §18): the fractional target hour is not paid", () => {
+    // 119.57h worked → 119 payable hours. The cap therefore only binds when the
+    // whole-hour pay would exceed it — one rule, same as the full-time floor.
     const r = computeHourlySalary({ ...h, workedMinutes: target * 60 });
-    expect(r.targetHours).toBeCloseTo(target, 2);
-    expect(r.gross).toBe(3500);
+    expect(r.workedHours).toBe(Math.floor(target));
+    expect(r.gross).toBeCloseTo(rate * Math.floor(target), 2);
     expect(r.basis).toBe("hourly");
   });
-  it("half the hours → half the pay", () => {
-    const r = computeHourlySalary({ ...h, workedMinutes: (target / 2) * 60 });
-    expect(r.gross).toBeCloseTo(1750, 2);
+  it("53.8h and 53.9h pay the same 53 whole hours", () => {
+    const a = computeHourlySalary({ ...h, workedMinutes: 53.8 * 60 });
+    const b = computeHourlySalary({ ...h, workedMinutes: 53.9 * 60 });
+    expect(a.workedHours).toBe(53);
+    expect(a.gross).toBe(b.gross);
   });
-  it("over target is CAPPED at ₹3,500", () => {
+  it("half the hours → half-ish pay, floored to the whole hour", () => {
+    const r = computeHourlySalary({ ...h, workedMinutes: (target / 2) * 60 });
+    expect(r.gross).toBeCloseTo(rate * Math.floor(target / 2), 2);
+  });
+  it("over target is CAPPED at ₹3,500 when no surplus is earned", () => {
     expect(computeHourlySalary({ ...h, workedMinutes: 300 * 60 }).gross).toBe(3500);
   });
   it("zero hours → zero gross", () => {
@@ -89,7 +98,67 @@ describe("computeHourlySalary (part-time)", () => {
   });
   it("deductions flow into net; non-exempt charges PT", () => {
     const r = computeHourlySalary({ ...h, workedMinutes: target * 60, ptExempt: false, tdsMonthly: 100, advances: 200, pendingBalanceIn: 50 });
-    expect(r.net).toBe(3500 - 200 - 100 - 200 + 50); // 3050
+    expect(r.net).toBeCloseTo(r.gross - 200 - 100 - 200 + 50, 2);
+  });
+});
+
+describe("computeHourlySalary — the ELIGIBLE monthly target anchors the rate", () => {
+  // A 31-day month whose eligible calendar is 125h (25 working days × 5h):
+  // holidays and weekly offs already removed, exactly like the full-time
+  // engine's monthlyTargetHours. Salary ₹3,500 at target.
+  const h = {
+    monthlyPayAtTarget: 3500, weeklyTargetHours: 30, daysInMonth: 31,
+    eligibleTargetHours: 125, overtimeEligible: true,
+    ptExempt: true, tdsMonthly: 0, advances: 0, pendingBalanceIn: 0,
+  };
+  const rate = 3500 / 125; // ₹28/h — NOT 3500 ÷ (30 × 31/7)
+
+  it("the rate divides by the eligible target, not the raw calendar", () => {
+    const r = computeHourlySalary({ ...h, workedMinutes: 125 * 60 });
+    expect(r.hourlyRate).toBeCloseTo(rate, 2);
+    expect(r.targetHours).toBe(125);
+  });
+
+  it("completing the eligible month pays EXACTLY the full monthly figure", () => {
+    const r = computeHourlySalary({ ...h, workedMinutes: 125 * 60 });
+    expect(r.gross).toBeCloseTo(3500, 2);
+    expect(r.overtimeHours).toBe(0);
+  });
+
+  it("surplus beyond the eligible target is additional pay at the SAME rate — base stays the full salary", () => {
+    // 174h worked of a 125h month: base = 125 × rate = ₹3,500, plus 49h × rate.
+    const r = computeHourlySalary({ ...h, workedMinutes: 174 * 60 });
+    expect(r.overtimeHours).toBe(49);
+    expect(r.overtimeAmount).toBeCloseTo(49 * rate, 2);
+    expect(r.gross - (r.overtimeAmount ?? 0)).toBeCloseTo(3500, 2);
+    expect(r.gross).toBeCloseTo(174 * rate, 2);
+  });
+
+  it("a short month deducts only the missing eligible hours", () => {
+    const r = computeHourlySalary({ ...h, workedMinutes: 120 * 60 });
+    expect(r.gross).toBeCloseTo(3500 - 5 * rate, 2);
+  });
+
+  it("a holiday-shrunk target RAISES the rate — the holiday costs nothing", () => {
+    const normal = computeHourlySalary({ ...h, workedMinutes: 125 * 60 });
+    const shrunk = computeHourlySalary({
+      ...h, eligibleTargetHours: 120, workedMinutes: 120 * 60,
+    });
+    expect(shrunk.hourlyRate ?? 0).toBeGreaterThan(normal.hourlyRate ?? 0);
+    expect(shrunk.gross).toBeCloseTo(3500, 2);
+  });
+
+  it("a degenerate eligible target (sparse grading) falls back to the calendar rate", () => {
+    // 20h "eligible" against a ~133h calendar month would price ₹175/h and pay
+    // the full figure for three days of work — the guard refuses it.
+    const r = computeHourlySalary({ ...h, eligibleTargetHours: 20, workedMinutes: 60 * 60 });
+    expect(r.hourlyRate).toBeCloseTo(3500 / (30 * (31 / 7)), 2);
+  });
+
+  it("without surplus eligibility the cap still lands on the monthly figure", () => {
+    const r = computeHourlySalary({ ...h, overtimeEligible: false, workedMinutes: 174 * 60 });
+    expect(r.gross).toBe(3500);
+    expect(r.overtimeHours).toBe(0);
   });
 });
 

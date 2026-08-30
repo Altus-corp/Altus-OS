@@ -37,7 +37,7 @@ const BASE = {
 
 describe("the hourly-shift category — one schedule for both", () => {
   it("gives afternoon/college shift the SAME day as part-time", () => {
-    expect(defaultDailyMinutesFor("second_half")).toBe(4.5 * 60);
+    expect(defaultDailyMinutesFor("second_half")).toBe(5 * 60);
     expect(defaultDailyMinutesFor("second_half")).toBe(
       defaultDailyMinutesFor("hybrid"),
     );
@@ -48,11 +48,11 @@ describe("the hourly-shift category — one schedule for both", () => {
     expect(defaultDailyMinutesFor("project_remote")).toBe(9 * 60);
   });
 
-  it("resolves a 27h week for BOTH hourly shifts, with no target set", () => {
+  it("resolves a 30h week for BOTH hourly shifts, with no target set", () => {
     for (const workerType of ["hybrid", "second_half"] as const) {
       const cfg = resolveEffectiveConfig({ workerType }, {});
-      expect(cfg.dailyTargetMinutes).toBe(4.5 * 60);
-      expect(cfg.weeklyTargetMinutes).toBe(27 * 60);
+      expect(cfg.dailyTargetMinutes).toBe(5 * 60);
+      expect(cfg.weeklyTargetMinutes).toBe(30 * 60);
     }
   });
 
