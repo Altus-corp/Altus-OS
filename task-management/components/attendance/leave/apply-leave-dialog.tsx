@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertCircle, Check, X } from "lucide-react";
+import { AlertCircle, Check, Mic, X } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import {
   LEAVE_KIND_LABELS,
@@ -13,6 +13,7 @@ import {
 } from "@/db/enums";
 import { leaveDays } from "@/lib/attendance/leave-cycle";
 import { requestLeave } from "@/app/(app)/attendance/leave/actions";
+import { useDictation } from "@/components/ui/use-dictation";
 import {
   LEAVE_INPUT_CLASS,
   LEAVE_INPUT_RING,
@@ -27,6 +28,34 @@ type Portion = "full" | "half";
 const GREEN = "#15803d";
 const RED = "#b91c1c";
 const SLATE = "#475569";
+
+/**
+ * The office-phone answers, in the order the row shows them: NA first, then the
+ * Yes / No pair the other two rows carry. Yes and No therefore sit in the same
+ * two positions on all three rows, and only this row has anything to its left.
+ *
+ * "NA" is THIS form's wording. The review panel still spells out "Not
+ * applicable" from the shared enum labels, where the reader is reading one
+ * request rather than scanning a strip of buttons. The stored VALUES are the
+ * OFFICE_PHONE_AVAILABILITY enum's, untouched — the annotation below makes a
+ * typo in one a compile error rather than a row that silently stores nothing.
+ */
+const OFFICE_PHONE_OPTIONS: readonly { value: OfficePhoneAvailability; label: string }[] = [
+  { value: "na", label: "NA" },
+  { value: "yes", label: OFFICE_PHONE_AVAILABILITY_LABELS.yes },
+  { value: "no", label: OFFICE_PHONE_AVAILABILITY_LABELS.no },
+];
+
+/**
+ * The Leave Duration ground. A step darker than the `surface-soft` the rest of
+ * the form uses, with the stronger hairline, so the block holding the Full /
+ * Half decisions is findable at a glance instead of dissolving into the card.
+ * Same radius and same padding — only the contrast moved.
+ */
+const DURATION_BOX = {
+  background: "var(--color-surface-track)",
+  border: "1px solid var(--color-hairline-strong)",
+} as const;
 
 export interface ApplyLeaveDialogProps {
   today: string;
@@ -95,6 +124,20 @@ export function ApplyLeaveDialog({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
+  /**
+   * Voice typing for the reason box — the same Web Speech hook the rest of the
+   * app dictates with. Finalised phrases are appended to `reason` as they are
+   * spoken, so the textarea stays the single source of the text and typing and
+   * dictating mix freely. Where the browser has no Speech API `supported` is
+   * false, the mic is not rendered at all, and the field is exactly what it was.
+   * The slice keeps a long dictation inside the same 1000-character limit the
+   * textarea enforces on typing.
+   */
+  const dictation = useDictation({
+    value: reason,
+    onChange: (v) => setReason(v.slice(0, 1000)),
+  });
+
   const singleDay = startDate === endDate;
   const startHalfDay = startPortion === "half";
   // On a one-day leave both pickers name the same day, so the END one is hidden
@@ -117,6 +160,7 @@ export function ApplyLeaveDialog({
     setEndDate(today);
     setStartPortion("full");
     setEndPortion("full");
+    dictation.stop();
     setReason("");
     setPersonalPhone("");
     setOfficePhone("");
@@ -361,16 +405,46 @@ export function ApplyLeaveDialog({
                 )}
 
                 <LeaveField label="Leave Reason" hint="optional" htmlFor="leave-reason">
-                  <textarea
-                    id="leave-reason"
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                    maxLength={1000}
-                    rows={3}
-                    placeholder="e.g. Family function in Surat"
-                    className={`${LEAVE_INPUT_CLASS} resize-y`}
-                    style={LEAVE_INPUT_RING}
-                  />
+                  <div className="relative">
+                    <textarea
+                      id="leave-reason"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      maxLength={1000}
+                      rows={3}
+                      placeholder="e.g. Family function in Surat"
+                      /* pr-10 is the same 40px the app's other dictatable fields
+                         reserve, so a long line never runs under the mic. */
+                      className={`${LEAVE_INPUT_CLASS} resize-y pr-10`}
+                      style={LEAVE_INPUT_RING}
+                    />
+                    {dictation.supported && (
+                      <button
+                        type="button"
+                        onClick={dictation.toggle}
+                        aria-pressed={dictation.recording}
+                        aria-label={
+                          dictation.recording ? "Stop dictation" : "Dictate the leave reason"
+                        }
+                        title={dictation.recording ? "Stop dictation" : "Dictate"}
+                        /* Top-right, not bottom-right: the browser draws the
+                           resize grip in the bottom corner, and this is where the
+                           app's other dictatable textareas put their mic. */
+                        className={`absolute right-1.5 top-1.5 grid size-7 place-items-center rounded-md transition-colors ${
+                          dictation.recording
+                            ? "animate-pulse text-white"
+                            : "text-ink-muted hover:bg-surface-soft hover:text-ink-strong"
+                        }`}
+                        style={
+                          dictation.recording
+                            ? { background: "var(--color-altus-red)" }
+                            : undefined
+                        }
+                      >
+                        <Mic size={14} strokeWidth={2.3} aria-hidden />
+                      </button>
+                    )}
+                  </div>
                 </LeaveField>
 
                 <fieldset className="space-y-2.5">
@@ -390,10 +464,7 @@ export function ApplyLeaveDialog({
                     label="Available on office phone"
                     value={officePhone}
                     onChange={setOfficePhone}
-                    options={(["yes", "no", "na"] as const).map((v) => ({
-                      value: v,
-                      label: OFFICE_PHONE_AVAILABILITY_LABELS[v],
-                    }))}
+                    options={OFFICE_PHONE_OPTIONS}
                   />
                   <ChoiceRow
                     label="Computer & internet access"
@@ -515,7 +586,7 @@ function DurationByDate({
     return (
       <div
         className="rounded-lg px-3 py-2 text-[12.5px] text-ink-subtle"
-        style={{ background: "var(--color-surface-soft)", border: "1px solid var(--color-hairline)" }}
+        style={DURATION_BOX}
       >
         Pick a valid date range.
       </div>
@@ -540,8 +611,10 @@ function DurationByDate({
 
   return (
     <div
-      className="space-y-1 rounded-lg p-1.5"
-      style={{ background: "var(--color-surface-soft)", border: "1px solid var(--color-hairline)" }}
+      /* A rule between the dates instead of a gap: the rows read as a list you
+         scan down, and the block is no taller for it. */
+      className="divide-y divide-[color:var(--color-hairline-strong)] rounded-lg p-1.5"
+      style={DURATION_BOX}
     >
       <DateRow iso={first} editable portion={startPortion} onChange={setStartPortion} halfLabel="2nd half" />
 
@@ -555,7 +628,7 @@ function DurationByDate({
 
       <DateRow iso={last} editable portion={endPortion} onChange={setEndPortion} halfLabel="1st half" />
 
-      <p className="px-1.5 pt-0.5 text-[11px] text-ink-subtle">
+      <p className="px-1.5 pt-1.5 text-[11px] text-ink-subtle">
         Half-days apply to the first and last day of the range.
       </p>
     </div>
@@ -578,7 +651,7 @@ function DateRow({
   halfLabel?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 px-1 py-0.5">
+    <div className="flex items-center justify-between gap-2 px-1.5 py-1">
       <span className="text-[12.5px] font-medium tabular-nums text-ink-strong">
         {prettyDate(iso)}
       </span>
@@ -627,7 +700,10 @@ function FullHalfToggle({
       className={`grid grid-cols-2 gap-1 rounded-lg ${compact ? "p-0.5" : "p-1"}`}
       style={{
         background: "var(--color-surface-card)",
-        border: "1px solid var(--color-hairline)",
+        // The standalone (single-day) toggle IS the Leave Duration box, so it
+        // takes the same stronger hairline the range list's container does. The
+        // compact ones sit INSIDE that box and stay quiet.
+        border: `1px solid var(--color-hairline${compact ? "" : "-strong"})`,
         minWidth: compact ? 152 : undefined,
       }}
     >
@@ -684,7 +760,7 @@ function ChoiceRow({
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-[12.5px] text-ink-soft">{label}</span>
-      <div role="radiogroup" aria-label={label} className="inline-flex gap-1.5">
+      <div role="radiogroup" aria-label={label} className="inline-flex shrink-0 gap-1.5">
         {options.map((o) => {
           const active = value === o.value;
           const tone = o.value === "yes" ? GREEN : o.value === "no" ? RED : SLATE;
@@ -695,9 +771,13 @@ function ChoiceRow({
               role="radio"
               aria-checked={active}
               onClick={() => onChange(active ? "" : o.value)}
-              className="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors"
-              style={
-                active
+              className="inline-flex items-center justify-center gap-1 rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors"
+              /* One width for every answer on every row, so Yes and No line up
+                 down the three rows, and picking one — which adds a tick — does
+                 not re-flow the strip under the cursor. */
+              style={{
+                minWidth: 58,
+                ...(active
                   ? {
                       background: `color-mix(in srgb, ${tone} 13%, transparent)`,
                       border: `1px solid color-mix(in srgb, ${tone} 45%, transparent)`,
@@ -707,8 +787,8 @@ function ChoiceRow({
                       background: "var(--color-surface-soft)",
                       border: "1px solid var(--color-hairline)",
                       color: "var(--color-ink-subtle)",
-                    }
-              }
+                    }),
+              }}
             >
               {active && <Check size={11} strokeWidth={3} />}
               {o.label}
