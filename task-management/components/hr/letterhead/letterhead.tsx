@@ -190,7 +190,32 @@ const LETTERHEAD_CSS = `
   /* Zero page margins — otherwise the browser's own print margin pushes the
      header banner down and insets both strips from the paper edge. */
   @page{size:A4 portrait;margin:0;}
-  html,body{background:#fff;margin:0;padding:0;}
+  html,body{
+    background:#fff;margin:0;padding:0;
+    -webkit-print-color-adjust:exact;print-color-adjust:exact;
+  }
+  /* ── Print ONLY the document ────────────────────────────────────────────
+     window.print() on a letter page prints the whole app shell too: the left
+     rail, the sticky top bar and the module dock all render, and PageShell's
+     pt-8 + fluid gutter inset the sheet — which is what left the white band
+     above the red banner and the gaps down both sides. Hide the chrome (the
+     same selector set focus-mode collapses in globals.css) and flatten every
+     wrapper BETWEEN <body> and the sheet, so the page box starts at the
+     letterhead. Scoped with :has(.alh-page) so only letterhead documents
+     (letters + HR policies) print this way — every other page is untouched. */
+  body:has(.alh-page) .sidebar-rail,
+  body:has(.alh-page) aside.hr-rail,
+  body:has(.alh-page) .app-topbar,
+  body:has(.alh-page) header.header-light,
+  body:has(.alh-page) .module-footer{display:none !important;}
+  /* :has(.alh-page) matches every ANCESTOR of the sheet — html, body, the
+     chrome columns, PageShell, .alw-wrap, .alw-stage — and nothing inside it,
+     so one rule zeroes the whole chain without naming each anonymous wrapper. */
+  :has(.alh-page){
+    margin:0 !important;padding:0 !important;
+    max-width:none !important;width:auto !important;
+    background:#fff !important;
+  }
   .alh-page{
     box-shadow:none;border-radius:0;margin:0;padding:0;
     width:auto;min-height:auto;max-width:none;overflow:visible;
