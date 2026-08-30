@@ -29,6 +29,7 @@ import {
   type LetterSignature,
   type LetterSignatory,
   collectFields,
+  hasBodyDateField,
   initialValues,
   signatoryOf,
   tableRowVisible,
@@ -83,6 +84,8 @@ export interface LetterRosterOption {
   id: string;
   name: string;
   designation: string;
+  /** Their email on file — pre-fills the "Send Email" composer's To field. */
+  email?: string;
   /** The employee's paying entity (from their salary profile) as an EntityId —
    *  picking them auto-selects the matching letterhead. Null → keep the default. */
   payingEntity?: EntityId | null;
@@ -139,6 +142,10 @@ export function LetterEditor({
   const [issuing, setIssuing] = useState(false);
   const [issued, setIssued] = useState(false);
   const [emailing, setEmailing] = useState(false);
+  // The "Send Email" composer (toolbar → modal). `null` = closed; otherwise the
+  // editable To / Subject / Message the sender is about to dispatch.
+  const [compose, setCompose] = useState<null | { to: string; subject: string; message: string }>(null);
+  const [sending, setSending] = useState(false);
   // The mandatory Print-Preview gate. "issue" or "email" → the confirm button in
   // the modal runs the matching action; null → the modal is closed.
   const [previewMode, setPreviewMode] = useState<null | "issue" | "email">(null);
@@ -381,6 +388,12 @@ export function LetterEditor({
 
   const today = useMemo(() => formatDate(new Date()), []);
 
+  // Letters that carry their own editable `Date:` row in the body (Intern
+  // Appointment, Confirmation, F&F…) must NOT also get the chrome's top-right
+  // date stamp — it rendered the date twice. The body field stays the single,
+  // editable source of the letter's date.
+  const showHeaderDate = useMemo(() => !hasBodyDateField(template), [template]);
+
   const recipientName = (values.candidateName ?? values.name ?? "").trim();
   const recipientEmail = (values.candidateEmail ?? values.email ?? "").trim();
 
@@ -498,6 +511,82 @@ export function LetterEditor({
       fireToast({ message: "Could not email the PDF.", type: "error" });
     } finally {
       setEmailing(false);
+    }
+  }
+
+  /** Toolbar → "Send Email": open the composer, pre-filled from the letter. The
+   *  To is the attached employee's email on file, else the candidate email typed
+   *  on the letter; the subject follows "<Letter title> - <Recipient>". */
+  function openCompose() {
+    if (!isAdmin) return;
+    const attached = employeeId ? roster.find((r) => r.id === employeeId) : undefined;
+    const name = (attached?.name ?? recipientName).trim();
+    setCompose({
+      to: (attached?.email ?? recipientEmail).trim(),
+      subject: name ? `${template.title} - ${name}` : template.title,
+      message: "",
+    });
+  }
+
+  /** Send the composed email: render the letter server-side and dispatch it as a
+   *  PDF attachment to the typed recipient. */
+  async function sendComposedEmail() {
+    if (!compose) return;
+    const to = compose.to.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+      fireToast({ message: "Enter a valid recipient email address.", type: "error" });
+      return;
+    }
+    if (!compose.subject.trim()) {
+      fireToast({ message: "Add a subject line.", type: "error" });
+      return;
+    }
+    setSending(true);
+    try {
+      const payload = usingRich
+        ? {
+            key: template.key,
+            entity,
+            gender,
+            contentKind: "rich" as const,
+            bodyHtml: currentRichHtml(),
+            to,
+            subject: compose.subject.trim(),
+            message: compose.message.trim() || undefined,
+            employeeId: employeeId || undefined,
+            candidateName: employeeId ? undefined : recipientName || undefined,
+          }
+        : {
+            key: template.key,
+            entity,
+            gender,
+            values,
+            date: today,
+            to,
+            subject: compose.subject.trim(),
+            message: compose.message.trim() || undefined,
+            employeeId: employeeId || undefined,
+            candidateName: employeeId ? undefined : recipientName || undefined,
+            signatureImage: sigImage ?? undefined,
+          };
+      const r = await fetch("/api/hr/send-letter-email", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const res = (await r.json().catch(() => ({ ok: false }))) as
+        | { ok: true; to?: string }
+        | { ok: false; error?: string };
+      if (!res.ok) {
+        fireToast({ message: res.error ?? "Could not send the email.", type: "error" });
+        return;
+      }
+      setCompose(null);
+      fireToast({ message: `Letter emailed to ${res.to ?? to} (HR copied).` });
+    } catch {
+      fireToast({ message: "Could not send the email.", type: "error" });
+    } finally {
+      setSending(false);
     }
   }
 
@@ -652,6 +741,18 @@ export function LetterEditor({
             <button
               type="button"
               className="alw-btn alw-btn-primary"
+              onClick={openCompose}
+              disabled={sending}
+              title="Email this letter as a PDF attachment"
+            >
+              {sending ? <Loader2 size={15} className="alw-spin" /> : <Mail size={15} strokeWidth={2.2} />}
+              {sending ? "Sending…" : "Send Email"}
+            </button>
+          )}
+          {isAdmin && (
+            <button
+              type="button"
+              className="alw-btn alw-btn-primary"
               onClick={requestIssue}
               disabled={issuing || issued}
             >
@@ -722,7 +823,7 @@ export function LetterEditor({
           </div>
           <div className="alw-stage">
             <Letterhead entity={entity}>
-              <div className="alw-date">{today}</div>
+              {showHeaderDate && <div className="alw-date">{today}</div>}
               <div className="alw-rich-preview" dangerouslySetInnerHTML={{ __html: savedRichHtml }} />
             </Letterhead>
           </div>
@@ -730,10 +831,21 @@ export function LetterEditor({
       ) : (
         <div className="alw-stage">
           <Letterhead entity={entity}>
-            <div className="alw-date">{today}</div>
+            {showHeaderDate && <div className="alw-date">{today}</div>}
             {renderBlocks(template.blocks, ctx)}
           </Letterhead>
         </div>
+      )}
+
+      {/* ── "Send Email" composer ────────────────────────────────────── */}
+      {compose && (
+        <SendEmailModal
+          draft={compose}
+          onChange={(patch) => setCompose((c) => (c ? { ...c, ...patch } : c))}
+          busy={sending}
+          onCancel={() => setCompose(null)}
+          onSend={sendComposedEmail}
+        />
       )}
 
       {/* ── Mandatory Print-Preview gate (Issue / Email) ─────────────── */}
@@ -747,7 +859,7 @@ export function LetterEditor({
           attachedEmployee={Boolean(employeeId)}
         >
           <Letterhead entity={entity}>
-            <div className="alw-date">{today}</div>
+            {showHeaderDate && <div className="alw-date">{today}</div>}
             {usingRich ? (
               <div
                 className="alw-rich-preview"
@@ -902,6 +1014,136 @@ function CtcCalculator({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* "Send Email" composer — recipient / subject / optional message        */
+/* ------------------------------------------------------------------ */
+
+/**
+ * The toolbar's Send Email popover. Pre-filled by the caller from the letter
+ * (recipient's email on file, "<Letter title> - <Recipient>" subject); every
+ * field stays editable. Confirming renders the letter server-side and mails it
+ * as a PDF attachment. Esc cancels, the backdrop click cancels, the To field
+ * autofocuses, and body scroll is locked while it's open — same behaviour as the
+ * print-preview gate below.
+ */
+function SendEmailModal({
+  draft,
+  onChange,
+  busy,
+  onSend,
+  onCancel,
+}: {
+  draft: { to: string; subject: string; message: string };
+  onChange: (patch: Partial<{ to: string; subject: string; message: string }>) => void;
+  busy: boolean;
+  onSend: () => void | Promise<void>;
+  onCancel: () => void;
+}) {
+  const toRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    toRef.current?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [busy, onCancel]);
+
+  return (
+    <div
+      className="alw-modal-backdrop no-print"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onCancel();
+      }}
+    >
+      <form
+        className="alw-modal alw-modal-compose"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Send this letter by email"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) void onSend();
+        }}
+      >
+        <div className="alw-modal-head">
+          <div>
+            <p className="alw-modal-title">Send this letter by email</p>
+            <p className="alw-modal-sub">
+              The letter is attached as a PDF, exactly as it exports. The HR desk is copied.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="alw-modal-x"
+            onClick={onCancel}
+            disabled={busy}
+            aria-label="Close the email composer"
+          >
+            <X size={18} strokeWidth={2.4} />
+          </button>
+        </div>
+
+        <div className="alw-modal-body alw-compose-body">
+          <label className="alw-compose-field">
+            <span>To</span>
+            <input
+              ref={toRef}
+              type="email"
+              required
+              value={draft.to}
+              onChange={(e) => onChange({ to: e.target.value })}
+              placeholder="name@example.com"
+              disabled={busy}
+            />
+          </label>
+          <label className="alw-compose-field">
+            <span>Subject</span>
+            <input
+              type="text"
+              required
+              value={draft.subject}
+              onChange={(e) => onChange({ subject: e.target.value })}
+              placeholder="Subject line"
+              disabled={busy}
+            />
+          </label>
+          <label className="alw-compose-field">
+            <span>Message (optional)</span>
+            <textarea
+              rows={5}
+              value={draft.message}
+              onChange={(e) => onChange({ message: e.target.value })}
+              placeholder="A short note to go above the standard email body. Leave blank to send the standard text."
+              disabled={busy}
+            />
+          </label>
+        </div>
+
+        <div className="alw-modal-foot">
+          <button type="button" className="alw-btn alw-btn-ghost" onClick={onCancel} disabled={busy}>
+            <ArrowLeft size={15} strokeWidth={2.2} /> Cancel
+          </button>
+          <button type="submit" className="alw-btn alw-btn-primary" disabled={busy}>
+            {busy ? <Loader2 size={15} className="alw-spin" /> : <Mail size={15} strokeWidth={2.2} />}
+            {busy ? "Sending…" : "Send email"}
+          </button>
+        </div>
+      </form>
     </div>
   );
 }
@@ -1716,6 +1958,24 @@ const EDITOR_CSS = `
   padding:14px 20px;border-top:1px solid var(--color-hairline, #e2e8f0);
   background:var(--color-surface, #fff);
 }
+
+/* ── "Send Email" composer (narrower than the A4 preview modal) ──── */
+.alw-modal-compose{width:min(560px,100%);}
+.alw-compose-body{display:flex;flex-direction:column;gap:14px;background:var(--color-surface, #fff);}
+.alw-compose-field{display:flex;flex-direction:column;gap:6px;}
+.alw-compose-field>span{
+  font-size:11.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;
+  color:var(--color-ink-muted, #64748b);
+}
+.alw-compose-field input,.alw-compose-field textarea{
+  width:100%;padding:9px 11px;border-radius:8px;
+  border:1px solid var(--color-hairline-strong, #cbd5e1);
+  background:#fff;color:var(--color-ink-strong, #0f172a);
+  font:inherit;font-size:14px;line-height:1.5;outline:none;
+}
+.alw-compose-field textarea{resize:vertical;min-height:96px;}
+.alw-compose-field input:focus,.alw-compose-field textarea:focus{border-color:${RED};}
+.alw-compose-field input:disabled,.alw-compose-field textarea:disabled{opacity:.6;}
 
 /* "Edit freely" HTML rendered read-only inside the preview modal. */
 .alw-rich-preview{font-size:15px;line-height:1.72;color:var(--color-ink-strong,#0f172a);}

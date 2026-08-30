@@ -104,7 +104,13 @@ async function LetterEditorLoader({
       loadLetterCandidates().catch(() => []),
       listActiveDepartments().catch(() => []),
     ]);
-    roster = rows.map((r) => ({ id: r.id, name: r.name, designation: r.designation, payingEntity: r.payingEntity }));
+    roster = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      email: r.email,
+      designation: r.designation,
+      payingEntity: r.payingEntity,
+    }));
     candidates = cands.map((c) => ({ id: c.id, name: c.name, gender: c.gender }));
     departments = depts.map((d) => d.name).filter(Boolean);
   }

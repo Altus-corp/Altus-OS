@@ -38,6 +38,10 @@ export async function sendLetterPdfEmail(args: {
   entityName: string;
   pdf: Buffer;
   filename: string;
+  /** Overrides the default "<title> — <entity>" subject (the composer's field). */
+  subject?: string;
+  /** Optional free-text note from the sender, shown above the standard body. */
+  message?: string;
 }): Promise<{ ok: boolean; skipped?: boolean }> {
   try {
     const resend = getResend();
@@ -45,7 +49,17 @@ export async function sendLetterPdfEmail(args: {
 
     const firstName = args.recipientName?.trim().split(/\s+/)[0];
     const greeting = firstName ? `Hi ${esc(firstName)},` : "Hello,";
+    // The sender's optional note, kept as authored — escaped, with blank lines
+    // turned into paragraphs so a multi-line message doesn't collapse to one run.
+    const note = (args.message ?? "").trim();
+    const noteHtml = note
+      ? note
+          .split(/\n{2,}/)
+          .map((para) => `<p style="font-size:14px;margin:0 0 14px">${esc(para).replace(/\n/g, "<br />")}</p>`)
+          .join("")
+      : "";
     const inner = `<p style="font-size:14px;margin:0 0 14px">${greeting}</p>
+      ${noteHtml}
       <p style="font-size:14px;margin:0 0 14px">Please find attached your <b>${esc(args.letterTitle)}</b> from <b>${esc(args.entityName)}</b>. The document is attached to this email as a PDF.</p>
       <p style="font-size:12.5px;color:#666;margin-top:10px">Kindly review the attached letter and reach out to the HR team for any questions.</p>`;
 
@@ -56,7 +70,7 @@ export async function sendLetterPdfEmail(args: {
       from: FROM,
       to: args.to,
       ...(cc ? { cc } : {}),
-      subject: clampSubject(`${args.letterTitle} — ${args.entityName}`),
+      subject: clampSubject(args.subject?.trim() || `${args.letterTitle} — ${args.entityName}`),
       html: shell(args.letterTitle, args.entityName, inner),
       attachments: [{ filename: args.filename, content: args.pdf }],
       ...companyBcc(),

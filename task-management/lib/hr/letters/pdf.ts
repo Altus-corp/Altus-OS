@@ -12,6 +12,7 @@ import {
   type Block,
   type LetterSignatory,
   type Span,
+  hasBodyDateField,
   resolveSpans,
   signatoryOf,
   tableRowVisible,
@@ -148,13 +149,18 @@ export async function renderLetterPdf(input: RenderLetterInput): Promise<Buffer>
     if (doc.y + need > bottom()) doc.addPage();
   };
 
-  /* ---- Letter date, right-aligned at the top of the body ---- */
-  doc
-    .font("Helvetica")
-    .fontSize(10)
-    .fillColor(INK_MUTED)
-    .text(letterDate, left, doc.y, { width, align: "right", lineBreak: false });
-  doc.y += 22;
+  /* ---- Letter date, right-aligned at the top of the body ----
+     Skipped for templates that print their own editable `Date:` row in the
+     body (Intern Appointment, Confirmation, F&F…) — stamping it here too
+     printed the date twice. Matches the on-screen editor. */
+  if (!hasBodyDateField(input.template)) {
+    doc
+      .font("Helvetica")
+      .fontSize(10)
+      .fillColor(INK_MUTED)
+      .text(letterDate, left, doc.y, { width, align: "right", lineBreak: false });
+    doc.y += 22;
+  }
 
   /* ---- Body blocks ---- */
   const signatory = signatoryOf(input.template);

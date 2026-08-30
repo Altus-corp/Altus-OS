@@ -524,3 +524,16 @@ export function signatoryOf(template: LetterTemplate): LetterSignatory {
   if (template.key === "ctc-breakup" || template.key === "appointment") return "director";
   return "hr";
 }
+
+/**
+ * True when the template prints its OWN date inside the body (an editable
+ * `date` field, e.g. the Intern Appointment Letter's `Date: [ … ]` row).
+ *
+ * The letter chrome stamps a formatted date at the top-right of every letter;
+ * for these templates that duplicated the body's date on screen and in the PDF,
+ * so both the editor and the PDF renderer suppress the top-right stamp here and
+ * let the editable field be the single source of the letter's date.
+ */
+export function hasBodyDateField(template: LetterTemplate): boolean {
+  return collectFields(template).some((spec) => spec.id === "date");
+}

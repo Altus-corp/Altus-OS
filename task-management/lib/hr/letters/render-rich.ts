@@ -233,20 +233,22 @@ function escAttr(s: string): string {
  */
 const LETTERHEAD_CSS = `
 *{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-@page{size:A4;margin:0;}
+@page{size:A4 portrait;margin:0;}
 html,body{margin:0;padding:0;background:#ffffff;}
 .alh-page{
   position:relative;
   width:794px;
   min-height:1123px;
-  margin:0 auto;
+  margin:0 auto;padding:0;
   background:#ffffff;
   color:#111114;
   overflow:hidden;
 }
-/* Header + footer artwork — crisp, full-width, natural aspect. Fixed so they
-   repeat on every printed page (matches letterhead.tsx @media print). */
-.alh-art{position:fixed;left:0;width:794px;height:auto;display:block;z-index:0;pointer-events:none;}
+/* Header + footer artwork — crisp, edge-to-edge, natural aspect. Fixed so they
+   repeat on every printed page (matches letterhead.tsx @media print). The strips
+   are cropped to their ink (see letterhead.tsx), so left:0/top:0 really is the
+   paper edge — no white gutter above or beside the banner. */
+.alh-art{position:fixed;left:0;width:794px;height:auto;margin:0;padding:0;display:block;z-index:0;pointer-events:none;}
 .alh-art-top{top:0;}
 .alh-art-bottom{bottom:0;}
 /* Per-entity logo swap (non-Altus): white cover wipes the baked-in Altus logo…

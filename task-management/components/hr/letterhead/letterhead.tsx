@@ -2,9 +2,17 @@
  * <Letterhead> — the reusable, multi-entity Altus letterhead frame.
  *
  * Uses the CLEAN master letterhead strips (public/letterhead/altus-header.png,
- * 1008×225, and altus-footer.png, 1018×92) as crisp <img> layers — the angular
+ * 995×219, and altus-footer.png, 995×92) as crisp <img> layers — the angular
  * red ribbon + logo on top, the contact line + red address bar on the bottom.
  * The middle stays white for the letter/policy body.
+ *
+ * ── Edge-flush artwork ──────────────────────────────────────────────────────
+ * The strips are cropped to their INK: no white gutter baked into the top or
+ * sides, so `top:0 / left:0 / width:100%` really does put the red ribbon on the
+ * page edge on screen, in browser print AND in the exported PDF. The untouched
+ * originals (which carried a ~7px top and ~11px left white margin, and rendered
+ * as a visible gap above the banner) are kept in public/letterhead/_source/.
+ * Re-crop from there if the art is ever re-exported with gutters again.
  *
  * ── Repeating on EVERY printed page ─────────────────────────────────────────
  * The body sits inside a single-column <table> whose <thead>/<tfoot> are EMPTY
@@ -107,7 +115,7 @@ export function Letterhead({ entity, children, className }: LetterheadProps) {
   );
 }
 
-/* Header strip renders ~177px tall at 794px page width; footer ~72px. The logo in
+/* Header strip renders ~174px tall at 794px page width; footer ~73px. The logo in
  * the strip sits in the top-left ~140px; the red ribbon only starts past that, so
  * the white cover (for non-Altus entities) never touches the ribbon. */
 const LETTERHEAD_CSS = `
@@ -116,7 +124,8 @@ const LETTERHEAD_CSS = `
   width:794px;
   max-width:100%;
   min-height:1123px;
-  margin:0 auto;
+  /* No page padding — the header/footer strips are pinned to these edges. */
+  margin:0 auto;padding:0;
   background:#ffffff;
   color:#111114;
   box-shadow:0 30px 80px -34px rgba(15,23,42,.35);
@@ -124,8 +133,13 @@ const LETTERHEAD_CSS = `
   /* Flat document sheet — no curved/cut-off corners on the letter surface. */
   border-radius:0;
 }
-/* Header + footer artwork — crisp, full-width, natural aspect */
-.alh-art{position:absolute;left:0;width:100%;height:auto;display:block;z-index:0;pointer-events:none;}
+/* Header + footer artwork — crisp, edge-to-edge, natural aspect. The explicit
+ * zero margin/padding + left:0/right:0 keep the strips flush even if a parent
+ * ever introduces inline-image spacing or its own inset. */
+.alh-art{
+  position:absolute;left:0;right:0;width:100%;height:auto;
+  margin:0;padding:0;display:block;z-index:0;pointer-events:none;
+}
 .alh-art-top{top:0;}
 .alh-art-bottom{bottom:0;}
 /* Code-rendered HR contact line — sits just above the baked footer strip. */
@@ -173,14 +187,16 @@ const LETTERHEAD_CSS = `
 /* Print / PDF — pin header + footer to every printed page; the thead/tfoot
  * spacers keep the body from ever overlapping them. */
 @media print{
-  @page{size:A4;margin:0;}
-  html,body{background:#fff;margin:0;}
+  /* Zero page margins — otherwise the browser's own print margin pushes the
+     header banner down and insets both strips from the paper edge. */
+  @page{size:A4 portrait;margin:0;}
+  html,body{background:#fff;margin:0;padding:0;}
   .alh-page{
-    box-shadow:none;border-radius:0;margin:0;
+    box-shadow:none;border-radius:0;margin:0;padding:0;
     width:auto;min-height:auto;max-width:none;overflow:visible;
   }
-  .alh-art-top{position:fixed;top:0;}
-  .alh-art-bottom{position:fixed;bottom:0;}
+  .alh-art-top{position:fixed;top:0;left:0;right:0;width:100%;}
+  .alh-art-bottom{position:fixed;bottom:0;left:0;right:0;width:100%;}
   .alh-footer-contact{position:fixed;bottom:78px;}
   .alh-frame{width:100%;}
   .alh-art,.alh-logo-cover,.alh-logo,.alh-footer-contact{
