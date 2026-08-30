@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, getTableName, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { dbErrorMessage, logDbError } from "@/lib/db/error";
 import type { PgTable } from "drizzle-orm/pg-core";
@@ -363,18 +363,52 @@ export async function deleteCompOff(input: {
  * One transaction: it all goes, or none of it does.
  */
 export async function wipeAllAttendance(): Promise<
-  ActionResult<{ deleted: Record<string, number> }>
+  ActionResult<{ deleted: Record<string, number>; skipped: string[] }>
 > {
   const me = await requireSuperAdmin();
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
 
   const deleted: Record<string, number> = {};
+  const skipped: string[] = [];
   try {
     await db.transaction(async (tx) => {
-      // postgres.js hands back a RowList carrying `.count`; keep the pg-style
-      // `rowCount` fallback so the tally survives a driver swap.
       const wipe = async (label: string, table: PgTable) => {
+        const name = getTableName(table);
+
+        // ASK BEFORE DELETING.
+        //
+        // In Postgres a failed statement poisons the WHOLE transaction: one
+        // table this database has never heard of and the other five deletes
+        // roll back with it. So a schema that is one migration behind does not
+        // cost you that table — it costs you the entire reset, with no way to
+        // clear anything at all.
+        //
+        // That is not hypothetical. `attendance_week_ack` (migration 0189,
+        // 2026-08-21) was never applied to production, and on 2026-08-30 it
+        // made this whole function impossible to run:
+        //
+        //     relation "attendance_week_ack" does not exist [42P01]
+        //
+        // A table that does not exist holds no records, so stepping over it
+        // serves this function's contract — "no attendance record survives" —
+        // exactly as well as deleting from it would have.
+        const probe = (await tx.execute(
+          sql`select to_regclass(${`public.${name}`}) is not null as present`,
+        )) as unknown as Array<{ present: boolean }>;
+
+        if (!probe[0]?.present) {
+          // NEVER SILENTLY. A missing table means this database is behind the
+          // migrations in this tree, and every OTHER reader of these tables
+          // fails open (see `hasAcknowledged`), so nothing else will ever
+          // mention it. This return value is the only place it surfaces.
+          skipped.push(name);
+          deleted[label] = 0;
+          return;
+        }
+
+        // postgres.js hands back a RowList carrying `.count`; keep the pg-style
+        // `rowCount` fallback so the tally survives a driver swap.
         const res = (await tx.delete(table)) as unknown as {
           count?: number;
           rowCount?: number;
@@ -403,8 +437,10 @@ export async function wipeAllAttendance(): Promise<
       employeeId: me.id,
       actorId: me.id,
       eventType: "attendance_wiped_all",
-      fromValue: deleted,
-      note: `Super-admin wiped ALL attendance records: ${JSON.stringify(deleted)}`,
+      fromValue: { deleted, skipped },
+      note:
+        `Super-admin wiped ALL attendance records: ${JSON.stringify(deleted)}` +
+        (skipped.length ? ` · absent from this database: ${skipped.join(", ")}` : ""),
     });
   } catch (err) {
     console.error("[attendance/dashboard] wipe audit write failed", err);
@@ -413,5 +449,5 @@ export async function wipeAllAttendance(): Promise<
   revalidatePath(PATH);
   revalidatePath("/attendance");
   revalidatePath("/attendance/insights");
-  return { ok: true, deleted };
+  return { ok: true, deleted, skipped };
 }
