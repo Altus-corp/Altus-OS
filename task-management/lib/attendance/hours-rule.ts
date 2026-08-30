@@ -62,14 +62,14 @@ export function daysFromMinutes(
 }
 
 /**
- * PART-TIME weekly hours target. A part-timer is paid hourly against a weekly
- * target (₹3500 at 27h by default — see lib/queries/salary.ts), so the target is
- * what their pay is prorated against. `employees.weekly_target_minutes` is
- * nullable and has no DB default, so resolve it HERE rather than at each call
- * site: an unset value means the standard 27-hour week, never zero hours (which
- * would make the hourly rate divide by zero).
+ * PART-TIME / COLLEGE-SHIFT weekly hours target — 30h (5h × 6 days), Sir 2026-08.
+ * A part-timer is paid hourly against this weekly target, so it is what their pay
+ * is prorated against. `employees.weekly_target_minutes` is nullable and has no
+ * DB default, so resolve it HERE rather than at each call site: an unset value
+ * means the standard 30-hour week, never zero hours (which would make the hourly
+ * rate divide by zero).
  */
-export const DEFAULT_PART_TIME_WEEK_MINUTES = 27 * 60;
+export const DEFAULT_PART_TIME_WEEK_MINUTES = 30 * 60;
 
 export function weeklyTargetMinutesFor(minutes: number | null | undefined): number {
   return minutes != null && minutes > 0 ? minutes : DEFAULT_PART_TIME_WEEK_MINUTES;

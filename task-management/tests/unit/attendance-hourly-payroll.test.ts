@@ -278,6 +278,59 @@ describe("§16 — 53.8 payable hours pays 53, not 53.8 or 54", () => {
 
 /* ── §16 part-time never sees a 54-hour target ───────────────────────────── */
 
+describe("§9 — a short week repaid later in the month costs nothing", () => {
+  // Spec §9/§23: 50h then 58h. Week 1 is 4h short, week 2 repays it exactly.
+  // Under the old per-week cap week 2's extra hours were thrown away and the
+  // month paid 104h of 108h; the month-level net pays all 108h.
+  const w1 = week("2026-08-03", [500, 500, 500, 500, 500, 500]); // 50h
+  const w2 = week("2026-08-10", [580, 580, 580, 580, 580, 580]); // 58h
+
+  it("50h + 58h against 54h + 54h pays the full month", () => {
+    const r = reconcileMonth([...w1, ...w2], { month: "2026-08", ...FT_OPTS });
+    const p = payableHoursForMonth([...w1, ...w2], r, 540);
+    expect(r.totalTargetMinutes).toBe(108 * 60);
+    expect(p.payableMinutesRaw).toBe(108 * 60);
+
+    const pay = computeScheduleHourlySalary({
+      monthlySalary: 40000,
+      monthlyTargetHours: p.targetMinutes / 60,
+      payableHoursRaw: p.payableMinutesRaw / 60,
+      chargeableHalfDays: 0,
+      dailyTargetHours: 9,
+      ptExempt: true,
+      tdsMonthly: 0,
+      advances: 0,
+      pendingBalanceIn: 0,
+    });
+    expect(pay.gross).toBe(40000);
+  });
+
+  it("the same repayment works in the other order (58h then 50h)", () => {
+    const a = week("2026-08-03", [580, 580, 580, 580, 580, 580]);
+    const b = week("2026-08-10", [500, 500, 500, 500, 500, 500]);
+    const r = reconcileMonth([...a, ...b], { month: "2026-08", ...FT_OPTS });
+    const p = payableHoursForMonth([...a, ...b], r, 540);
+    expect(p.payableMinutesRaw).toBe(108 * 60);
+  });
+
+  it("an UNREPAID shortfall still deducts — only the missing hours", () => {
+    const a = week("2026-08-03", [500, 500, 500, 500, 500, 500]); // 50h
+    const b = week("2026-08-10", [540, 540, 540, 540, 540, 540]); // 54h
+    const r = reconcileMonth([...a, ...b], { month: "2026-08", ...FT_OPTS });
+    const p = payableHoursForMonth([...a, ...b], r, 540);
+    expect(p.payableMinutesRaw).toBe(104 * 60); // 4h short, priced by the engine
+  });
+
+  it("month-end surplus never inflates pay (spec §14/§15)", () => {
+    const a = week("2026-08-03", [580, 580, 580, 580, 580, 580]); // 58h
+    const b = week("2026-08-10", [580, 580, 580, 580, 580, 580]); // 58h
+    const r = reconcileMonth([...a, ...b], { month: "2026-08", ...FT_OPTS });
+    const p = payableHoursForMonth([...a, ...b], r, 540);
+    expect(p.payableMinutesRaw).toBe(108 * 60); // capped at the month's target
+    expect(p.netSurplusMinutes).toBe(8 * 60); // reported, never full-time money
+  });
+});
+
 describe("§16 — Full-Time vs Part-Time targets stay separate", () => {
   it("full-time resolves 9h/day and 54h/week", () => {
     const cfg = resolveEffectiveConfig({
@@ -289,14 +342,14 @@ describe("§16 — Full-Time vs Part-Time targets stay separate", () => {
     expect(cfg.weeklyTargetMinutes).toBe(54 * 60);
   });
 
-  it("part-time resolves 4.5h/day and 27h/week", () => {
+  it("an hourly shift resolves 5h/day and 30h/week", () => {
     const cfg = resolveEffectiveConfig({
       workerType: "hybrid",
       attOfficialStart: "10:00",
-      attOfficialEnd: "14:30",
+      attOfficialEnd: "15:00",
     });
-    expect(cfg.dailyTargetMinutes).toBe(4.5 * 60);
-    expect(cfg.weeklyTargetMinutes).toBe(27 * 60);
+    expect(cfg.dailyTargetMinutes).toBe(5 * 60);
+    expect(cfg.weeklyTargetMinutes).toBe(30 * 60);
     expect(cfg.weeklyTargetMinutes).not.toBe(54 * 60);
   });
 });

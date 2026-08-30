@@ -42,8 +42,11 @@ export interface SalaryProfileRow {
   // are read only for their basis (hourly → payAtTarget/weeklyTargetHours;
   // fixed_fee → monthlyFee). `weeklyTargetMinutes` is the part-time hours target.
   workerType: WorkerType;
-  monthlyPayAtTarget: number;   // hourly: ₹ at full target (default 3500)
-  weeklyTargetHours: number;    // hourly: default 27
+  monthlyPayAtTarget: number;   // hourly: ₹ at full target (default 3500 for display)
+  /** The RAW admin-set value, null when never set — lets the pay engine tell
+   *  "unset" from an explicit 3500 and fall back to CTC/12 only when truly unset. */
+  monthlyPayAtTargetRaw: number | null;
+  weeklyTargetHours: number;    // hourly: default 30 (5h × 6 days)
   monthlyFee: number;           // fixed_fee retainer
 }
 
@@ -100,7 +103,8 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
     probationEnd: toISODate(r.probationEnd),
     workerType: asWorkerType(r.workerType),
     monthlyPayAtTarget: r.monthlyPayAtTarget == null ? 3500 : Number(r.monthlyPayAtTarget),
-    weeklyTargetHours: r.weeklyTargetHours == null ? 27 : Number(r.weeklyTargetHours),
+    monthlyPayAtTargetRaw: r.monthlyPayAtTarget == null ? null : Number(r.monthlyPayAtTarget),
+    weeklyTargetHours: r.weeklyTargetHours == null ? 30 : Number(r.weeklyTargetHours),
     monthlyFee: r.monthlyFee == null ? 0 : Number(r.monthlyFee),
   }));
 }
@@ -212,7 +216,13 @@ export interface SalaryRunRow {
   netPayable: number;
   disbursed: boolean;
   disbursedAmount: number | null;
-  /** Hours paid beyond target, and the ₹ for them (0 for most worker types). */
+  /** The hours engine's frozen figures (0177/0191/0211). NULL on rows generated
+   *  before each column existed — render as unknown, never as 0. */
+  workedHours: number | null;
+  hourlyRate: number | null;
+  targetHours: number | null;
+  /** Additional hours paid beyond the expected hours, and the ₹ for them —
+   *  same rate, no premium (0 for every non-hourly worker type). */
   overtimeHours: number;
   overtimeAmount: number;
   source: string;
@@ -238,6 +248,9 @@ function mapRun(r: {
   advances: string;
   pendingBalanceIn: string;
   netPayable: string;
+  workedHours?: string | null;
+  hourlyRate?: string | null;
+  targetHours?: string | null;
   overtimeHours?: string | null;
   overtimeAmount?: string | null;
   disbursed: boolean;
@@ -266,6 +279,9 @@ function mapRun(r: {
     netPayable: Number(r.netPayable),
     disbursed: r.disbursed,
     disbursedAmount: r.disbursedAmount == null ? null : Number(r.disbursedAmount),
+    workedHours: r.workedHours == null ? null : Number(r.workedHours),
+    hourlyRate: r.hourlyRate == null ? null : Number(r.hourlyRate),
+    targetHours: r.targetHours == null ? null : Number(r.targetHours),
     overtimeHours: Number(r.overtimeHours ?? 0),
     overtimeAmount: Number(r.overtimeAmount ?? 0),
     source: r.source,
@@ -292,6 +308,9 @@ const RUN_SELECT = {
   advances: salaryRuns.advances,
   pendingBalanceIn: salaryRuns.pendingBalanceIn,
   netPayable: salaryRuns.netPayable,
+  workedHours: salaryRuns.workedHours,
+  hourlyRate: salaryRuns.hourlyRate,
+  targetHours: salaryRuns.targetHours,
   overtimeHours: salaryRuns.overtimeHours,
   overtimeAmount: salaryRuns.overtimeAmount,
   disbursed: salaryRuns.disbursed,

@@ -47,6 +47,30 @@ const RequestSchema = z.object({
   recurrence: z.enum(RECURRENCE_MODES).optional(),
   repeatUntil: DateSchema.nullable().optional(),
   weekdays: z.array(z.number().int().min(0).max(6)).optional(),
+  // Calendar-style repeat extensions (all optional — absent means the original
+  // 0209 behavior). Validated again in lib/attendance/recurrence; these bounds
+  // just refuse garbage before it gets that far.
+  interval: z.number().int().min(1).max(99).optional(),
+  unit: z.enum(["day", "week", "month"]).optional(),
+  monthly: z
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("day"), day: z.number().int().min(1).max(31) }),
+      z.object({
+        kind: z.literal("weekday"),
+        ordinal: z.union([
+          z.literal(1),
+          z.literal(2),
+          z.literal(3),
+          z.literal(4),
+          z.literal(-1),
+        ]),
+        weekday: z.number().int().min(0).max(6),
+      }),
+    ])
+    .nullable()
+    .optional(),
+  end: z.enum(["until", "count", "never"]).optional(),
+  count: z.number().int().min(1).max(60).optional(),
 });
 
 /**

@@ -53,8 +53,8 @@ const attendancePolicy: PolicyDoc = {
     heading(
       "Half-Day Criteria",
       ul(
-        "If an employee completes less than 9 working hours on any working day, the day shall be treated as a Half Day.",
-        "If an employee completes less than 5 working hours, the day shall also be treated as Absent, unless otherwise approved by Management.",
+        "An employee who completes at least 7.5 working hours on a working day is credited a Full Day. From 4.5 up to 7.5 hours the day shall be treated as a Half Day; below 4.5 hours the day is treated as Absent.",
+        "If an employee completes less than 4.5 working hours, the day shall be treated as Absent, unless otherwise approved by Management.",
         "Any exception due to official duty, approved leave, or management approval must be documented.",
       ),
     ),

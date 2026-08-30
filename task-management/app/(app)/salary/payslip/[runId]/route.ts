@@ -316,10 +316,14 @@ async function renderPayslip(
   /** "2h" not "2.00h"; "1.5h" keeps its half. */
   const trimHours = (h: number): string =>
     Number.isInteger(h) ? String(h) : String(Math.round(h * 100) / 100);
-  // Back out the rate actually used, so the line always reconciles to the money
-  // on it even if the stored rate is ever absent on an older run.
-  const overtimeRate =
-    run.overtimeHours > 0 ? run.overtimeAmount / run.overtimeHours : 0;
+  // The stored canonical rate (0211 single-source), backing out of the money
+  // only for older runs generated before the column carried it.
+  const additionalRate =
+    run.hourlyRate != null && run.hourlyRate > 0
+      ? run.hourlyRate
+      : run.overtimeHours > 0
+        ? run.overtimeAmount / run.overtimeHours
+        : 0;
 
   type Line = {
     label: string;
@@ -337,14 +341,15 @@ async function renderPayslip(
       label: "Late deduction",
       value: `${run.lateDeductionDays} day${run.lateDeductionDays === 1 ? "" : "s"}`,
     },
-    // Overtime is shown ONLY when it was earned, so a full-timer's slip is not
-    // cluttered with a permanent "Overtime — ₹0" line. The hours are printed
-    // beside the money because the request was to show BOTH: how much extra was
-    // worked, and what it paid.
+    // Additional hours — surplus beyond the expected hours, paid at the SAME
+    // hourly rate (there is no overtime premium in this firm — spec §13). Shown
+    // ONLY when earned, so a full-timer's slip is not cluttered with a
+    // permanent ₹0 line; the hours are printed beside the money so the line
+    // shows BOTH how much extra was worked and what it paid.
     ...(run.overtimeHours > 0
       ? [
           {
-            label: `Overtime (${trimHours(run.overtimeHours)}h @ ${inr(overtimeRate)}/h)`,
+            label: `Additional hours (${trimHours(run.overtimeHours)}h @ ${inr(additionalRate)}/h)`,
             value: "+ " + inr(run.overtimeAmount),
           } satisfies Line,
         ]

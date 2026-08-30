@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import { payBasisFor, gradingModeFor, asWorkerType } from "@/lib/attendance/worker-type";
 
 describe("worker-type resolver", () => {
-  it("maps pay basis", () => {
+  it("maps pay basis — ONLY a full-timer is on monthly CTC (Sir, 2026-08)", () => {
     expect(payBasisFor("full_time")).toBe("monthly_ctc");
-    expect(payBasisFor("second_half")).toBe("monthly_ctc");
+    expect(payBasisFor("first_half")).toBe("hourly");
+    expect(payBasisFor("second_half")).toBe("hourly");
     expect(payBasisFor("hybrid")).toBe("hourly");
     expect(payBasisFor("project_remote")).toBe("fixed_fee");
   });

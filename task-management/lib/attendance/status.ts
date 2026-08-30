@@ -138,7 +138,7 @@ export function computeDayCode(
 
   // THREE-TIER day rule. The cutoffs come from the employee's own resolved
   // config (lib/attendance/effective-config.ts), which derives them as ratios of
-  // that person's daily target — so a full-timer grades at 7h/5h against a 9h
+  // that person's daily target — so a full-timer grades at 7.5h/4.5h against a 9h
   // day and a part-timer at 3.5h/2.5h against a 4.5h day. Neither can ever
   // inherit the other's absolute hours.
   //
