@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { dbErrorMessage, logDbError } from "@/lib/db/error";
 import type { PgTable } from "drizzle-orm/pg-core";
 import {
   attendanceDisciplineNotes,
@@ -388,8 +389,11 @@ export async function wipeAllAttendance(): Promise<
       await wipe("monthFreezes", attendanceMonthFreeze);
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: `DB: ${msg}` };
+    // `dbErrorMessage` and not `err.message`: drizzle's wrapper message is only
+    // ever "Failed query: <sql> params:", which names the table the wipe died
+    // on and hides why. The reason lives on `.cause`. See lib/db/error.ts.
+    logDbError("attendance/dashboard wipeAllAttendance", err);
+    return { ok: false, error: `DB: ${dbErrorMessage(err)}` };
   }
 
   // Audit against the actor's own record — the wipe is company-wide, so there
