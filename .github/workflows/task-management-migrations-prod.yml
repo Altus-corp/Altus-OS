@@ -1,0 +1,95 @@
+name: task-management — migrate production database
+
+# WHY THIS FILE LIVES AT THE REPO ROOT.
+#
+# It used to sit at `task-management/.github/workflows/migrations-prod.yml`.
+# GitHub only reads workflows from `.github/workflows/` at the ROOT of the
+# repository, so that copy was never registered and never ran — not once:
+#
+#     gh run list --workflow=migrations-prod.yml
+#     → HTTP 404: workflow not found on the default branch
+#
+# It looked like a working deploy path in code review and was inert in reality.
+# Production drifted behind the migrations in this tree for as long as it
+# existed, and the first symptom was migration 0189's table going missing:
+# wiping attendance died on `relation "attendance_week_ack" does not exist`
+# while every other reader of that table swallowed the error and carried on.
+#
+# The second reason it could not have worked: its apply step was `pnpm
+# db:migrate`, which is `tsx --env-file=.env.local …`. `.env.local` is
+# gitignored, so it is absent from a CI checkout and Node exits on a missing
+# --env-file before the script starts. `db:migrate:ci` is the same script
+# taking DATABASE_URL from the real environment instead.
+
+on:
+  workflow_dispatch:
+
+# Two migration runs against one database at the same time is how you get a
+# half-applied schema. Never cancel one in flight — it may be mid-statement.
+concurrency:
+  group: task-management-migrations-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    defaults:
+      run:
+        working-directory: task-management
+    env:
+      DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+
+    steps:
+      # BRANCH GUARD, FIRST STEP.
+      #
+      # This workflow is `workflow_dispatch`, and the Run workflow dialog lets
+      # you pick ANY branch. `actions/checkout` then checks out that ref, so
+      # the apply step would push whatever migration SQL exists on a feature
+      # branch straight to the PRODUCTION database — including files that have
+      # not been reviewed and may never merge. A migration is not a deploy: you
+      # cannot roll it back by redeploying.
+      #
+      # Runs before checkout so it costs nothing and cannot be reached around.
+      - name: Refuse to migrate production from a non-main ref
+        working-directory: .
+        if: github.ref_name != 'main'
+        run: |
+          echo "::error::Production migrations may only run from 'main'. This run targets '${{ github.ref_name }}'."
+          exit 1
+
+      # Fail here, loudly, rather than three steps later with "DATABASE_URL not
+      # set" from inside the script — the fix is a repo setting, not a code bug,
+      # and the error should say so.
+      - name: Require the PROD_DATABASE_URL secret
+        working-directory: .
+        run: |
+          if [ -z "${DATABASE_URL}" ]; then
+            echo "::error::PROD_DATABASE_URL is not set. Add it under Settings → Secrets and variables → Actions (repo secret, or the 'production' environment)."
+            exit 1
+          fi
+          echo "PROD_DATABASE_URL is present."
+
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: task-management/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+
+      # Print the pending set BEFORE touching anything. The run log is then a
+      # record of what this migration actually changed, which is the first
+      # thing anyone wants when a schema question comes up months later.
+      - name: List pending migrations (dry run)
+        run: pnpm db:migrate:ci:dry
+
+      - name: Apply pending migrations
+        run: pnpm db:migrate:ci

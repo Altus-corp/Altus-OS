@@ -18,6 +18,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file=.env.local scripts/apply-all-migrations.ts --apply",
     "db:migrate:dry": "tsx --env-file=.env.local scripts/apply-all-migrations.ts",
+    "db:migrate:ci": "tsx scripts/apply-all-migrations.ts --apply",
+    "db:migrate:ci:dry": "tsx scripts/apply-all-migrations.ts",
     "db:studio": "node --env-file=.env.local node_modules/drizzle-kit/bin.cjs studio",
     "seed": "tsx --env-file=.env.local scripts/seed.ts",
     "seed:reset": "tsx --env-file=.env.local scripts/seed-reset.ts",
