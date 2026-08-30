@@ -188,6 +188,96 @@ describe("generateOccurrences", () => {
   });
 });
 
+/* ────────────────────────────────────────────────────────────────────────────
+   §14 validation matrix — the recurrence cases the spec names explicitly.
+   Daily / Weekly Monday / Weekly Sunday / Monthly 1st / 15th / 31st /
+   First Monday / Last Friday / February edge cases.
+   ──────────────────────────────────────────────────────────────────────────── */
+describe("§14 recurrence matrix", () => {
+  it("Weekly on SUNDAY is honoured like any other weekday", () => {
+    // Anchor Mon 2026-06-01; the rule asks for Sundays only.
+    const r = parseRRule("FREQ=WEEKLY;BYDAY=SU")!;
+    expect(r.byDay).toEqual(["SU"]);
+    const out = generateOccurrences(r, utc(2026, 6, 1), utc(2026, 6, 30));
+    expect(out).toEqual(["2026-06-07", "2026-06-14", "2026-06-21", "2026-06-28"]);
+  });
+
+  it("Weekly on SATURDAY is honoured too (no Mon–Fri hard-coding)", () => {
+    const r = parseRRule("FREQ=WEEKLY;BYDAY=SA")!;
+    const out = generateOccurrences(r, utc(2026, 6, 1), utc(2026, 6, 30));
+    expect(out).toEqual(["2026-06-06", "2026-06-13", "2026-06-20", "2026-06-27"]);
+  });
+
+  it("Monthly on the 1st", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYMONTHDAY=1")!;
+    const out = generateOccurrences(r, utc(2026, 6, 1), utc(2026, 9, 30));
+    expect(out).toEqual(["2026-07-01", "2026-08-01", "2026-09-01"]);
+  });
+
+  it("Monthly on the 15th, anchored on a date that is NOT the 15th", () => {
+    // The picker can now emit BYMONTHDAY=15 for a task dated the 30th; the
+    // anchor must not drag the series back to its own day-of-month.
+    const r = parseRRule("FREQ=MONTHLY;BYMONTHDAY=15")!;
+    const out = generateOccurrences(r, utc(2026, 8, 30), utc(2026, 11, 30));
+    expect(out).toEqual(["2026-09-15", "2026-10-15", "2026-11-15"]);
+  });
+
+  it("Monthly on the 31st never invents a 31st that does not exist", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYMONTHDAY=31")!;
+    const out = generateOccurrences(r, utc(2026, 7, 1), utc(2026, 12, 31));
+    // Jul 31, Aug 31, Sep(30) skipped, Oct 31, Nov(30) skipped, Dec 31.
+    expect(out).toEqual(["2026-07-31", "2026-08-31", "2026-10-31", "2026-12-31"]);
+    // And every emitted date really is the 31st of a real month.
+    for (const d of out) expect(d.endsWith("-31")).toBe(true);
+  });
+
+  it("February: day 29 exists in a leap year and is skipped otherwise", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYMONTHDAY=29")!;
+    // 2027 is not a leap year; 2028 is.
+    const out = generateOccurrences(r, utc(2027, 1, 1), utc(2028, 3, 31));
+    expect(out).toContain("2027-01-29");
+    expect(out).not.toContain("2027-02-29");
+    expect(out).toContain("2028-02-29");
+  });
+
+  it("February: day 30 never occurs", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYMONTHDAY=30")!;
+    const out = generateOccurrences(r, utc(2028, 1, 1), utc(2028, 12, 31));
+    expect(out.some((d) => d.startsWith("2028-02"))).toBe(false);
+  });
+
+  it("First Monday of every month, across a February", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYDAY=1MO")!;
+    const out = generateOccurrences(r, utc(2027, 1, 1), utc(2027, 4, 30));
+    expect(out).toEqual(["2027-01-04", "2027-02-01", "2027-03-01", "2027-04-05"]);
+  });
+
+  it("Last Friday of every month, across a leap February", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYDAY=-1FR")!;
+    const out = generateOccurrences(r, utc(2028, 1, 1), utc(2028, 3, 31));
+    expect(out).toEqual(["2028-01-28", "2028-02-25", "2028-03-31"]);
+  });
+
+  it("Fifth <weekday> is skipped in months that have only four", () => {
+    const r = parseRRule("FREQ=MONTHLY;BYDAY=5MO")!;
+    const out = generateOccurrences(r, utc(2026, 1, 1), utc(2026, 6, 30));
+    // Only months with five Mondays qualify.
+    for (const d of out) {
+      const day = Number(d.slice(8));
+      expect(day).toBeGreaterThanOrEqual(29);
+    }
+  });
+
+  it("every weekday position resolves for all seven days", () => {
+    for (const wd of ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]) {
+      const r = parseRRule(`FREQ=MONTHLY;BYDAY=2${wd}`)!;
+      expect(r.monthlyWeekday).toBe(wd);
+      const out = generateOccurrences(r, utc(2026, 1, 1), utc(2026, 6, 30));
+      expect(out.length).toBeGreaterThan(0);
+    }
+  });
+});
+
 describe("ymd", () => {
   it("zero-pads month and day", () => {
     expect(ymd(utc(2026, 1, 9))).toBe("2026-01-09");

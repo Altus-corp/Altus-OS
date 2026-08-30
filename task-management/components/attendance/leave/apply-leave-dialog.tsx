@@ -3,16 +3,64 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertCircle, X } from "lucide-react";
+import {
+  AlertCircle,
+  CalendarDays,
+  CalendarRange,
+  Info,
+  Leaf,
+  MessageSquareText,
+  Send,
+} from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import { LEAVE_KIND_LABELS, type LeaveKind } from "@/db/enums";
 import { requestLeave } from "@/app/(app)/attendance/leave/actions";
+import { dayCountLabel } from "./leave-ui";
 import {
-  LEAVE_INPUT_CLASS,
-  LEAVE_INPUT_RING,
-  LeaveField,
-  dayCountLabel,
-} from "./leave-ui";
+  DialogFooter,
+  DialogHead,
+  Field,
+  FieldRow,
+  FIELD_CLASS,
+  FIELD_RING,
+  GHOST_BTN,
+  GHOST_BTN_RING,
+  Notice,
+  PRIMARY_BTN,
+  PRIMARY_BTN_STYLE,
+  SectionHeading,
+  Segmented,
+  StaticValue,
+  SummaryRow,
+  TEXTAREA_CLASS,
+} from "../request-ui";
+
+/**
+ * APPLY FOR LEAVE — compact redesign (spec §18/§19/§20).
+ *
+ * ── RULES UNCHANGED ────────────────────────────────────────────────────────
+ * Every rule this dialog enforces is the one it enforced before: which kinds
+ * this employee may request (resolved server-side from their worker type by
+ * lib/attendance/leave-eligibility), the inclusive day count, the paid-balance
+ * over-request guard mirrored from the server action, and the unpaid-leave
+ * consequence note. `requestLeave` is still the boundary and still re-checks
+ * all of it. Nothing below decides anything about leave.
+ *
+ * ── WHAT CHANGED ───────────────────────────────────────────────────────────
+ * A 420px single column of stacked full-width blocks becomes a 640px TWO-COLUMN
+ * form: LEAVE DETAILS on the left (what you are taking and when), REQUEST
+ * DETAILS on the right (why, and what happens next). Shared field atoms from
+ * ../request-ui give it the same input height, radius, focus ring and footer as
+ * Remote Work, and the whole thing is meaningfully shorter — the reason box is
+ * two rows instead of an open-ended resizer, the type field is a stated line
+ * rather than a disabled-looking box, and the footer carries the consequence
+ * note that used to be a separate stacked paragraph.
+ *
+ * The fields the mock shows but this build does not have — leave category,
+ * per-day half-day duration, and the "while you're away" contact answers —
+ * are deliberately absent: they do not exist in `leave_requests`, and inventing
+ * inputs that go nowhere would be worse than the layout being one row shorter.
+ */
 
 /** Inclusive calendar-day count between two YYYY-MM-DD strings (UTC-safe). */
 function inclusiveDays(start: string, end: string): number | null {
@@ -62,6 +110,7 @@ export function ApplyLeaveDialog({
   // BEFORE submitting rather than after. The server is still the boundary.
   const overBalance =
     kind === "paid" && days != null && paidEligible && days > paidRemaining;
+  const badRange = days == null && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate);
 
   function reset() {
     setKind(allowedKinds[0] ?? "unpaid");
@@ -102,6 +151,8 @@ export function ApplyLeaveDialog({
     });
   }
 
+  const showAlert = Boolean(error) || overBalance;
+
   return (
     <Dialog.Root
       open={open}
@@ -111,214 +162,173 @@ export function ApplyLeaveDialog({
       }}
     >
       <Dialog.Trigger asChild>
-        <button
-          type="button"
-          className="wg-btn rounded-lg px-4 py-2 text-[13.5px] font-semibold text-white"
-          style={{
-            background: "linear-gradient(135deg, #E10600, #A80400)",
-            boxShadow: "0 3px 12px -6px rgba(225,6,0,0.55)",
-          }}
-        >
-          + Apply Leave
+        <button type="button" className={PRIMARY_BTN} style={PRIMARY_BTN_STYLE}>
+          <Leaf size={13} strokeWidth={2.5} />
+          Apply Leave
         </button>
       </Dialog.Trigger>
 
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-[90] bg-black/30" />
+        <Dialog.Overlay
+          className="fixed inset-0 z-[90]"
+          style={{ background: "rgba(15,23,42,0.5)", backdropFilter: "blur(3px)" }}
+        />
         <Dialog.Content
-          className="fixed left-1/2 top-1/2 z-[100] max-h-[calc(100dvh-32px)] w-full max-w-[420px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[16px] bg-surface-card p-5"
+          className="fixed left-1/2 top-1/2 z-[100] flex max-h-[calc(100dvh-32px)] w-full max-w-[640px] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-[16px] bg-surface-card"
           style={{
-            border: "1px solid var(--color-hairline)",
-            boxShadow: "0 24px 60px -30px rgba(15,23,42,0.5)",
+            boxShadow: "0 28px 70px -34px rgba(15,23,42,0.55), inset 0 0 0 1px var(--color-hairline)",
           }}
+          aria-describedby={undefined}
         >
-          <div className="mb-4 flex items-start justify-between gap-3">
-            <div>
-              <Dialog.Title
-                className="text-ink-strong"
-                style={{
-                  fontFamily: "var(--font-display), system-ui, sans-serif",
-                  fontWeight: 800,
-                  fontSize: 19,
-                  letterSpacing: "-0.02em",
-                }}
-              >
-                Apply for Leave
-              </Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-[12.5px] text-ink-subtle">
-                Your manager or an admin will review this request.
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <button
-                type="button"
-                aria-label="Close"
-                className="grid size-7 shrink-0 place-items-center rounded-md text-ink-subtle transition-colors hover:text-ink-strong"
-                style={{ border: "1px solid var(--color-hairline)" }}
-              >
-                <X size={14} strokeWidth={2.6} />
-              </button>
-            </Dialog.Close>
-          </div>
+          <Dialog.Title className="sr-only">Apply for Leave</Dialog.Title>
 
-          <form onSubmit={onSubmit} className="space-y-3.5">
-            <LeaveField label="Leave Type">
-              {allowedKinds.length === 1 ? (
-                <div
-                  className="rounded-lg px-3 py-2 text-[14px] font-medium text-ink-strong"
-                  style={{
-                    background: "var(--color-surface-soft)",
-                    border: "1px solid var(--color-hairline)",
-                  }}
-                >
-                  {LEAVE_KIND_LABELS[allowedKinds[0]!]}
-                  <span className="ml-1.5 text-[12px] font-normal text-ink-subtle">
-                    (the only type available to you)
-                  </span>
+          <DialogHead
+            icon={Leaf}
+            title="Apply for Leave"
+            subtitle="Your manager or an admin will review this request."
+            closeAsChild={(btn) => <Dialog.Close asChild>{btn}</Dialog.Close>}
+          />
+
+          <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col">
+            <div className="grid min-h-0 flex-1 grid-cols-2 gap-x-5 gap-y-3 overflow-y-auto px-4 pb-3 max-[560px]:grid-cols-1">
+              {/* ── LEAVE DETAILS ─────────────────────────────────────────── */}
+              <section className="min-w-0">
+                <SectionHeading icon={CalendarRange} label="Leave details" />
+
+                <div className="flex flex-col gap-2.5">
+                  <Field label="Leave type">
+                    {allowedKinds.length === 1 ? (
+                      // A stated fact, not a disabled input pretending to be a
+                      // choice — the shape the spec asked for.
+                      <div className="flex items-baseline gap-1.5">
+                        <StaticValue icon={Leaf}>
+                          {LEAVE_KIND_LABELS[allowedKinds[0]!]}
+                        </StaticValue>
+                      </div>
+                    ) : (
+                      <Segmented
+                        ariaLabel="Leave type"
+                        value={kind}
+                        onChange={setKind}
+                        options={allowedKinds.map((k) => ({
+                          value: k,
+                          label: LEAVE_KIND_LABELS[k],
+                        }))}
+                      />
+                    )}
+                    {allowedKinds.length === 1 && (
+                      <p className="mt-1 text-[10.5px] font-medium text-ink-subtle">
+                        The only type available to you.
+                      </p>
+                    )}
+                  </Field>
+
+                  <FieldRow>
+                    <Field label="From date" htmlFor="leave-start" required>
+                      <input
+                        id="leave-start"
+                        required
+                        type="date"
+                        value={startDate}
+                        onChange={(e) => {
+                          setStartDate(e.target.value);
+                          if (endDate < e.target.value) setEndDate(e.target.value);
+                        }}
+                        className={`${FIELD_CLASS} tabular-nums`}
+                        style={FIELD_RING}
+                      />
+                    </Field>
+                    <Field label="To date" htmlFor="leave-end" required>
+                      <input
+                        id="leave-end"
+                        required
+                        type="date"
+                        value={endDate}
+                        min={startDate}
+                        onChange={(e) => setEndDate(e.target.value)}
+                        className={`${FIELD_CLASS} tabular-nums`}
+                        style={FIELD_RING}
+                      />
+                    </Field>
+                  </FieldRow>
+
+                  <SummaryRow
+                    icon={CalendarDays}
+                    label="Total days"
+                    value={days == null ? "—" : dayCountLabel(days)}
+                  />
+
+                  {paidEligible && (
+                    <p className="text-[10.5px] font-medium text-ink-subtle">
+                      Paid balance this period:{" "}
+                      <span className="font-bold tabular-nums text-ink-soft">
+                        {dayCountLabel(paidRemaining)}
+                      </span>{" "}
+                      remaining.
+                    </p>
+                  )}
                 </div>
-              ) : (
-                <div
-                  role="radiogroup"
-                  aria-label="Leave type"
-                  className="grid grid-cols-2 gap-1 rounded-lg p-1"
-                  style={{
-                    background: "var(--color-surface-soft)",
-                    border: "1px solid var(--color-hairline)",
-                  }}
-                >
-                  {allowedKinds.map((k) => {
-                    const active = kind === k;
-                    return (
-                      <button
-                        key={k}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => setKind(k)}
-                        className="rounded-md px-3 py-1.5 text-[13.5px] font-semibold transition-colors"
-                        style={
-                          active
-                            ? {
-                                background: "var(--color-surface-card)",
-                                color: "var(--color-ink-strong)",
-                                boxShadow: "0 1px 3px rgba(15,23,42,0.12)",
-                              }
-                            : { background: "transparent", color: "var(--color-ink-subtle)" }
-                        }
-                      >
-                        {LEAVE_KIND_LABELS[k]}
-                      </button>
-                    );
-                  })}
+              </section>
+
+              {/* ── REQUEST DETAILS ───────────────────────────────────────── */}
+              <section className="min-w-0">
+                <SectionHeading icon={MessageSquareText} label="Request details" tone="#0f766e" />
+
+                <div className="flex flex-col gap-2.5">
+                  <Field label="Leave reason" hint="(optional)" htmlFor="leave-reason">
+                    <textarea
+                      id="leave-reason"
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      maxLength={1000}
+                      rows={3}
+                      /* §19 — a realistic example, never something that could be
+                         mistaken for a value already filled in. */
+                      placeholder="e.g. Family function in Surat — back on Monday"
+                      className={TEXTAREA_CLASS}
+                      style={FIELD_RING}
+                    />
+                  </Field>
+
+                  {kind === "unpaid" && (
+                    <Notice icon={Info}>
+                      Approved unpaid leave marks these dates Absent, and the applicable
+                      salary is deducted.
+                    </Notice>
+                  )}
+
+                  {showAlert && (
+                    <Notice icon={AlertCircle} tone="error">
+                      {error ??
+                        `You have ${paidRemaining} paid ${paidRemaining === 1 ? "day" : "days"} left this period.`}
+                    </Notice>
+                  )}
+
+                  {badRange && !showAlert && (
+                    <Notice icon={AlertCircle} tone="error">
+                      The end date is before the start date.
+                    </Notice>
+                  )}
                 </div>
-              )}
-            </LeaveField>
-
-            <div className="grid grid-cols-2 gap-3">
-              <LeaveField label="From Date" htmlFor="leave-start">
-                <input
-                  id="leave-start"
-                  required
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    if (endDate < e.target.value) setEndDate(e.target.value);
-                  }}
-                  className={`${LEAVE_INPUT_CLASS} tabular-nums`}
-                  style={LEAVE_INPUT_RING}
-                />
-              </LeaveField>
-              <LeaveField label="To Date" htmlFor="leave-end">
-                <input
-                  id="leave-end"
-                  required
-                  type="date"
-                  value={endDate}
-                  min={startDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className={`${LEAVE_INPUT_CLASS} tabular-nums`}
-                  style={LEAVE_INPUT_RING}
-                />
-              </LeaveField>
+              </section>
             </div>
 
-            <div
-              className="flex items-center justify-between rounded-lg px-3 py-2"
-              style={{
-                background: "var(--color-surface-soft)",
-                border: "1px solid var(--color-hairline)",
-              }}
-            >
-              <span className="text-[12.5px] font-semibold text-ink-soft">
-                Total Days
-              </span>
-              <span
-                className="text-[14px] font-bold tabular-nums text-ink-strong"
-                aria-live="polite"
-              >
-                {days == null ? "—" : dayCountLabel(days)}
-              </span>
-            </div>
-
-            <LeaveField label="Reason" hint="optional" htmlFor="leave-reason">
-              <textarea
-                id="leave-reason"
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                maxLength={1000}
-                rows={2}
-                placeholder="e.g. Family function"
-                className={`${LEAVE_INPUT_CLASS} resize-y`}
-                style={LEAVE_INPUT_RING}
-              />
-            </LeaveField>
-
-            {kind === "unpaid" && (
-              <p className="text-[12px] text-ink-subtle">
-                Approved unpaid leave marks these dates Absent and the applicable
-                salary is deducted.
-              </p>
-            )}
-
-            {(error || overBalance) && (
-              <div
-                role="alert"
-                className="flex items-start gap-2 rounded-lg px-3 py-2 text-[13px] font-medium"
-                style={{
-                  background: "rgba(225,6,0,0.06)",
-                  color: "#A80400",
-                  border: "1px solid rgba(225,6,0,0.22)",
-                }}
-              >
-                <AlertCircle size={14} strokeWidth={2.4} className="mt-0.5 shrink-0" />
-                {error ??
-                  `You have ${paidRemaining} paid ${paidRemaining === 1 ? "day" : "days"} left this period.`}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
+            <DialogFooter note="Your manager or an admin reviews this request.">
               <Dialog.Close asChild>
-                <button
-                  type="button"
-                  className="wg-btn rounded-lg px-3.5 py-2 text-[13.5px] font-semibold text-ink-soft"
-                  style={{ border: "1px solid var(--color-hairline)" }}
-                >
+                <button type="button" className={GHOST_BTN} style={GHOST_BTN_RING}>
                   Cancel
                 </button>
               </Dialog.Close>
               <button
                 type="submit"
                 disabled={pending || overBalance}
-                className="wg-btn rounded-lg px-4 py-2 text-[13.5px] font-semibold text-white disabled:opacity-50"
-                style={{
-                  background: "linear-gradient(135deg, #E10600, #A80400)",
-                  boxShadow: "0 3px 12px -6px rgba(225,6,0,0.55)",
-                }}
+                className={PRIMARY_BTN}
+                style={PRIMARY_BTN_STYLE}
               >
-                {pending ? "Submitting…" : "Submit Leave Request"}
+                <Send size={13} strokeWidth={2.5} />
+                {pending ? "Submitting…" : "Submit request"}
               </button>
-            </div>
+            </DialogFooter>
           </form>
         </Dialog.Content>
       </Dialog.Portal>

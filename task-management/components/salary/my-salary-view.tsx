@@ -1,20 +1,36 @@
 "use client";
 
 import * as React from "react";
-import { Wallet, CheckCircle2, Clock, CalendarDays, TrendingDown, Receipt, PiggyBank, ChevronRight } from "lucide-react";
+import { Wallet, CheckCircle2, Clock, CalendarDays, TrendingDown, TrendingUp, Receipt, PiggyBank, ChevronRight } from "lucide-react";
 
+/**
+ * Shape assembled server-side by `lib/salary/my-salary.ts`. The money always
+ * comes from the payroll engine; `hourly` only decides how the month is
+ * PRESENTED — hours for the shifts whose pay tracks hours, days for everyone
+ * else.
+ */
 export interface MySalaryMonth {
   month: string; // 'YYYY-MM'
   label: string; // 'July 2026'
   designation: string | null;
   companyName: string | null;
+  /** "live" = computed just now for the open month. */
+  source: "live" | "run" | "legacy";
   monthlyCtc: number;
-  payableAfterLeave: number;
+  /** Earnings before overtime. `baseAmount + overtimeAmount === gross`. */
+  baseAmount: number;
+  overtimeAmount: number;
+  gross: number;
   pt: number;
   advance: number;
   previousPending: number;
   finalPayment: number;
   salaryGiven: number | null;
+  hourly: boolean;
+  workedHours: number | null;
+  targetHours: number | null;
+  overtimeHours: number;
+  hourlyRate: number | null;
   present: number;
   absent: number;
   halfDay: number;
@@ -22,6 +38,11 @@ export interface MySalaryMonth {
   daysInMonth: number;
   paid: boolean;
   remarks: string | null;
+}
+
+/** "4h" not "4.00h"; "1.5h" keeps its half. */
+function hrs(h: number): string {
+  return `${Number.isInteger(h) ? h : Math.round(h * 100) / 100}h`;
 }
 
 function inr(n: number): string {
@@ -129,7 +150,22 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
           </h2>
           <div className="space-y-0.5">
             <Line label="Monthly CTC" value={inr(m.monthlyCtc)} />
-            <Line label="Payable (After Leave/Attendance)" value={inr(m.payableAfterLeave)} muted />
+            {/* The two lines this page exists for. They always sum to gross —
+                `baseAmount` is deliberately gross MINUS overtime, so nothing is
+                counted twice. */}
+            <Line label="Base earned" value={inr(m.baseAmount)} muted />
+            {m.overtimeHours > 0 && (
+              <Line
+                label={
+                  m.hourlyRate
+                    ? `Overtime · ${hrs(m.overtimeHours)} @ ${inr(m.hourlyRate)}/h`
+                    : `Overtime · ${hrs(m.overtimeHours)}`
+                }
+                value={`+ ${inr(m.overtimeAmount)}`}
+                Icon={TrendingUp}
+              />
+            )}
+            {m.overtimeAmount > 0 && <Line label="Gross" value={inr(m.gross)} muted />}
             {m.pt > 0 && <Line label="Professional Tax (PT)" value={`− ${inr(m.pt)}`} deduct Icon={TrendingDown} />}
             {m.advance > 0 && <Line label="Advance Adjusted" value={`− ${inr(m.advance)}`} deduct Icon={TrendingDown} />}
             {m.previousPending !== 0 && (
@@ -151,15 +187,38 @@ export function MySalaryView({ months }: { months: MySalaryMonth[] }) {
           <h2 className="mb-4 flex items-center gap-2 text-[13px] font-black uppercase tracking-[0.07em] text-ink-muted">
             <CalendarDays size={15} className="text-altus-red" /> Attendance
           </h2>
-          <div className="grid grid-cols-2 gap-3">
-            <Stat label="Present" value={m.present} tone="var(--color-green-deep)" />
-            <Stat label="Half days" value={m.halfDay} tone="#b45309" />
-            <Stat label="Absent" value={m.absent} tone="var(--color-altus-red)" />
-            <Stat label="Working days" value={m.finalWorkingDays} tone="var(--color-ink-strong)" />
-          </div>
-          <p className="mt-4 text-[12px] text-ink-subtle">
-            Out of <span className="font-bold text-ink-soft">{m.daysInMonth}</span> days in {m.label}.
-          </p>
+          {/* Hours for the shifts whose pay IS their hours; days for everyone
+              else. Showing a part-timer "working days" hides the only number
+              that actually decides what they are paid. */}
+          {m.hourly && m.workedHours != null ? (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <Stat label="Worked" value={m.workedHours} tone="var(--color-ink-strong)" suffix="h" />
+                <Stat label="Target" value={m.targetHours ?? 0} tone="var(--color-ink-soft)" suffix="h" />
+                <Stat
+                  label="Overtime"
+                  value={m.overtimeHours}
+                  tone={m.overtimeHours > 0 ? "var(--color-green-deep)" : "var(--color-ink-soft)"}
+                  suffix="h"
+                />
+              </div>
+              <p className="mt-4 text-[12px] text-ink-subtle">
+                Hours beyond your target are paid at your hourly rate.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <Stat label="Present" value={m.present} tone="var(--color-green-deep)" />
+                <Stat label="Half days" value={m.halfDay} tone="#b45309" />
+                <Stat label="Absent" value={m.absent} tone="var(--color-altus-red)" />
+                <Stat label="Working days" value={m.finalWorkingDays} tone="var(--color-ink-strong)" />
+              </div>
+              <p className="mt-4 text-[12px] text-ink-subtle">
+                Out of <span className="font-bold text-ink-soft">{m.daysInMonth}</span> days in {m.label}.
+              </p>
+            </>
+          )}
         </div>
       </div>
 
@@ -223,12 +282,24 @@ function Line({
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: number; tone: string }) {
+function Stat({
+  label,
+  value,
+  tone,
+  suffix,
+}: {
+  label: string;
+  value: number;
+  tone: string;
+  /** e.g. "h" — appended for the hours view; omitted for day counts. */
+  suffix?: string;
+}) {
   return (
     <div className="rounded-2xl border border-hairline p-3" style={{ background: "color-mix(in srgb, var(--color-surface-soft) 60%, var(--color-surface-card))" }}>
       <p className="text-[10.5px] font-black uppercase tracking-[0.07em] text-ink-muted">{label}</p>
       <p className="mt-1 text-[24px] font-black leading-none tabular-nums" style={{ color: tone, fontFamily: "var(--font-display), system-ui, sans-serif" }}>
         {value % 1 === 0 ? value : value.toFixed(1)}
+        {suffix ? <span className="text-[15px]">{suffix}</span> : null}
       </p>
     </div>
   );

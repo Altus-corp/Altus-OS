@@ -1,9 +1,10 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { employees } from "@/db/schema";
+import { employees, salaryProfiles } from "@/db/schema";
 import {
   getEmployeeMonthStatus,
+  withProfileTarget,
   NOT_JOINED_CODE,
   type DayRow,
   type MonthSummary,
@@ -203,8 +204,13 @@ export async function loadEmployeeAttendanceAnalytics(
         attFullDayMinutes: employees.attFullDayMinutes,
         attHalfDayMinutes: employees.attHalfDayMinutes,
         weeklyTargetMinutes: employees.weeklyTargetMinutes,
+        // Custom weekly target stored on the pay side — joined onto the read
+        // that was already happening so this dashboard resolves the same
+        // target the grader and the payslip do.
+        profileWeeklyTargetHours: salaryProfiles.weeklyTargetHours,
       })
       .from(employees)
+      .leftJoin(salaryProfiles, eq(salaryProfiles.employeeId, employees.id))
       .where(eq(employees.id, employeeId))
       .limit(1)
       .then((r) => r[0] ?? null),
@@ -217,7 +223,7 @@ export async function loadEmployeeAttendanceAnalytics(
 
   // Resolved through the SAME resolver the grader uses, so the dashboard can
   // never show a target the engine is not actually grading against.
-  const cfg = resolveEffectiveConfig(emp ?? {}, {
+  const cfg = resolveEffectiveConfig(emp ? withProfileTarget(emp) : {}, {
     attLateAfter: org.attLateAfter,
     attEarlyBefore: org.attEarlyBefore,
     attFullDayHours: org.attFullDayHours,

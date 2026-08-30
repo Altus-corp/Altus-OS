@@ -799,7 +799,7 @@ function LeaveCompOffPanel({
               disabled={busy}
               maxLength={500}
               onChange={(e) => setReason(e.target.value)}
-              placeholder="e.g. medical"
+              placeholder="e.g. Medical — hospital appointment"
               className={`${fieldCls} w-full`}
             />
           </label>

@@ -11,6 +11,10 @@ import {
   salaryRuns,
 } from "@/db/schema";
 import { type WorkerType, asWorkerType } from "@/lib/attendance/worker-type";
+import {
+  profileWeeklyMinutes,
+  weeklyTargetMinutesFor,
+} from "@/lib/attendance/hours-rule";
 
 /** Drizzle `date` columns come back as strings (YYYY-MM-DD), but guard for Date. */
 function toISODate(v: string | Date | null): string | null {
@@ -71,6 +75,9 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
       workerType: employees.workerType,
       monthlyPayAtTarget: salaryProfiles.monthlyPayAtTarget,
       weeklyTargetHours: salaryProfiles.weeklyTargetHours,
+      // The ATTENDANCE-side custom weekly target. Read here so payroll and
+      // attendance resolve one number rather than two — see the mapper below.
+      employeeWeeklyTargetMinutes: employees.weeklyTargetMinutes,
       monthlyFee: salaryProfiles.monthlyFee,
     })
     .from(employees)
@@ -96,7 +103,16 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
     probationEnd: toISODate(r.probationEnd),
     workerType: asWorkerType(r.workerType),
     monthlyPayAtTarget: r.monthlyPayAtTarget == null ? 3500 : Number(r.monthlyPayAtTarget),
-    weeklyTargetHours: r.weeklyTargetHours == null ? 27 : Number(r.weeklyTargetHours),
+    // ── CUSTOM WEEKLY TARGET, RESOLVED THE SAME WAY ATTENDANCE RESOLVES IT ──
+    // The employee column wins, the pay-side column is the fallback, 27h is the
+    // last resort. This used to read the pay column and then hard-code 27 —
+    // so a part-timer whose custom 30h week was recorded on the ATTENDANCE side
+    // was graded against 30h and paid against 27h. Same week, two numbers, and
+    // the difference came out of their salary.
+    weeklyTargetHours:
+      weeklyTargetMinutesFor(
+        r.employeeWeeklyTargetMinutes ?? profileWeeklyMinutes(r.weeklyTargetHours),
+      ) / 60,
     monthlyFee: r.monthlyFee == null ? 0 : Number(r.monthlyFee),
   }));
 }
@@ -208,6 +224,9 @@ export interface SalaryRunRow {
   netPayable: number;
   disbursed: boolean;
   disbursedAmount: number | null;
+  /** Hours paid beyond target, and the ₹ for them (0 for most worker types). */
+  overtimeHours: number;
+  overtimeAmount: number;
   source: string;
   createdAt: Date;
 }
@@ -231,6 +250,8 @@ function mapRun(r: {
   advances: string;
   pendingBalanceIn: string;
   netPayable: string;
+  overtimeHours?: string | null;
+  overtimeAmount?: string | null;
   disbursed: boolean;
   disbursedAmount: string | null;
   source: string;
@@ -257,6 +278,8 @@ function mapRun(r: {
     netPayable: Number(r.netPayable),
     disbursed: r.disbursed,
     disbursedAmount: r.disbursedAmount == null ? null : Number(r.disbursedAmount),
+    overtimeHours: Number(r.overtimeHours ?? 0),
+    overtimeAmount: Number(r.overtimeAmount ?? 0),
     source: r.source,
     createdAt: r.createdAt,
   };
@@ -281,6 +304,8 @@ const RUN_SELECT = {
   advances: salaryRuns.advances,
   pendingBalanceIn: salaryRuns.pendingBalanceIn,
   netPayable: salaryRuns.netPayable,
+  overtimeHours: salaryRuns.overtimeHours,
+  overtimeAmount: salaryRuns.overtimeAmount,
   disbursed: salaryRuns.disbursed,
   disbursedAmount: salaryRuns.disbursedAmount,
   source: salaryRuns.source,
@@ -297,6 +322,30 @@ export async function listRunsForMonth(month: string): Promise<SalaryRunRow[]> {
     .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
     .where(eq(salaryRuns.month, month))
     .orderBy(asc(employees.name));
+
+  return rows.map(mapRun);
+}
+
+/**
+ * ONE employee's own salary runs, newest month first.
+ *
+ * The self-service read behind /my-salary. Scoped to a single `employeeId` by
+ * construction — the caller passes their own id and there is no filter to widen,
+ * which is what keeps "an employee can only ever see their own pay" true here
+ * rather than depending on the page remembering to check.
+ *
+ * Same `RUN_SELECT` + `mapRun` as the admin readers, so the figures an employee
+ * sees are the identical row the payslip renders, overtime included.
+ */
+export async function myRuns(employeeId: string): Promise<SalaryRunRow[]> {
+  const rows = await db
+    .select(RUN_SELECT)
+    .from(salaryRuns)
+    .innerJoin(employees, eq(salaryRuns.employeeId, employees.id))
+    .leftJoin(designations, eq(employees.designationId, designations.id))
+    .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
+    .where(eq(salaryRuns.employeeId, employeeId))
+    .orderBy(desc(salaryRuns.month));
 
   return rows.map(mapRun);
 }

@@ -1,6 +1,9 @@
 import { CalendarRange, Clock3, AlarmClock, LogOut, PieChart, IndianRupee } from "lucide-react";
 import type { AttendanceSummary } from "@/lib/attendance/summary";
-import type { SelfAttendanceSummary } from "@/lib/queries/attendance-summary";
+import type {
+  SelfAttendanceSummary,
+  SelfPeriodKey,
+} from "@/lib/queries/attendance-summary";
 
 /**
  * Attendance SELF-VIEW — the personal scorecard Sir asked for on the punch
@@ -21,7 +24,10 @@ const num = (n: number) =>
   n.toLocaleString("en-IN", { minimumFractionDigits: 0, maximumFractionDigits: 1 });
 
 interface Segment {
-  key: keyof SelfAttendanceSummary;
+  // The PERIOD keys only. `SelfAttendanceSummary` also carries the month labels
+  // now, and `keyof` would happily let a label be indexed here as if it were a
+  // period.
+  key: SelfPeriodKey;
   label: string;
   sub: string;
 }

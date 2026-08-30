@@ -93,7 +93,11 @@ export async function weekReportFor(
     weekStart,
     weekEnd: todayIso,
     days: toDayLines(rows, todayIso),
-    totals: toTotals(summarize(rows.map((d) => toSummaryDay(d, todayIso)), rate)),
+    // The employee's OWN day length — a part-timer's week must not be graded
+    // against a full-timer's 9h day (see lib/attendance/summary.ts).
+    totals: toTotals(
+      summarize(rows.map((d) => toSummaryDay(d, todayIso)), rate, thisMonth.dailyTargetMinutes),
+    ),
   };
 }
 
@@ -109,6 +113,12 @@ export async function monthReportFor(
   const rate = perDayRateFor(status.days, monthlyGross);
   return {
     days: toDayLines(status.days, refTodayIso),
-    totals: toTotals(summarize(status.days.map((d) => toSummaryDay(d, refTodayIso)), rate)),
+    totals: toTotals(
+      summarize(
+        status.days.map((d) => toSummaryDay(d, refTodayIso)),
+        rate,
+        status.dailyTargetMinutes,
+      ),
+    ),
   };
 }

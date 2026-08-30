@@ -11,6 +11,7 @@ import {
   MonitorPlay,
   Smartphone,
   CalendarHeart,
+  CalendarRange,
   Eye,
 } from "lucide-react";
 import { DashboardHeader } from "@/components/layout/header";
@@ -34,9 +35,8 @@ import { isSuperAdmin } from "@/lib/auth/super-admin";
 import { hasStartedDay } from "@/lib/queries/daily-checklist";
 import { punchPlanGateOn, goalsCascadeEnabled } from "@/lib/goals/flag";
 import { asWorkerType, isHourlyShift } from "@/lib/attendance/worker-type";
-import { weeklyTargetMinutesFor, weekKeyOf } from "@/lib/attendance/hours-rule";
-import { employeeEffectiveConfig } from "@/lib/queries/attendance-status";
-import { reconcileMonth, monthKeyOf } from "@/lib/attendance/hour-balance";
+import { weekKeyOf } from "@/lib/attendance/hours-rule";
+import { reconcileMonth } from "@/lib/attendance/hour-balance";
 import { ScheduleSummary } from "@/components/attendance/schedule-summary";
 import { PartTimeWeekCard } from "@/components/attendance/part-time-week-card";
 import {
@@ -49,8 +49,8 @@ import {
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import { listEmployeeOptions, getEmployeeRecord } from "@/lib/queries/employees";
 import { AttendanceViewingSelect } from "@/components/attendance/attendance-viewing-select";
-import { getSelfAttendanceSummary } from "@/lib/queries/attendance-summary";
-import { getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
+import { loadSelfAttendance, parseMonthKey } from "@/lib/queries/attendance-summary";
+import { AttendanceMonthFilter } from "@/components/attendance/attendance-month-filter";
 import { getWeekReportState } from "@/lib/attendance/week-report";
 import { WeekLossDialog } from "@/components/attendance/week-loss-dialog";
 import { weekLossAckGateOn } from "@/lib/goals/flag";
@@ -197,27 +197,56 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // Keyed on the SUBJECT: this is a read-out of someone's hours, so an admin
   // viewing a part-timer sees the part-timer's week, not their own.
   const isPartTime = isHourlyShift(asWorkerType(subject.workerType));
-  const partTimeTargetMinutes = weeklyTargetMinutesFor(subject.weeklyTargetMinutes);
 
-  // My last 14 calendar days.
-  const since = localDateString(tz, new Date(Date.now() - 13 * 86_400_000));
+  // ── WHICH MONTH IS ON SCREEN (spec §2) ───────────────────────────────────
+  // `?month=YYYY-MM`, defaulting to the live month. A future or malformed value
+  // falls back to the live month rather than rendering a page of zeroes, and
+  // the same clamp runs again inside the loader so no caller can bypass it.
+  const liveMonth = today.slice(0, 7);
+  const requestedMonth = parseMonthKey(typeof sp.month === "string" ? sp.month : null);
+  const selectedMonth =
+    requestedMonth && requestedMonth <= liveMonth ? requestedMonth : liveMonth;
+  const isLiveMonth = selectedMonth === liveMonth;
+  const [curYear, curMonth] = selectedMonth.split("-").map(Number) as [number, number];
+  /** Last calendar day of the selected month, "YYYY-MM-DD". */
+  const monthEnd = `${selectedMonth}-${String(
+    new Date(Date.UTC(curYear, curMonth, 0)).getUTCDate(),
+  ).padStart(2, "0")}`;
+  const monthStart = `${selectedMonth}-01`;
+
+  // RECENT ACTIVITY window. On the live month it is the rolling last 14 days,
+  // exactly as before. On a historical month it is that month and nothing else
+  // — bounded at BOTH ends, so browsing back a year reads one month of punches
+  // rather than every row since (spec §11).
+  const since = isLiveMonth
+    ? localDateString(tz, new Date(Date.now() - 13 * 86_400_000))
+    : monthStart;
+  const until = isLiveMonth ? undefined : monthEnd;
 
   const rawDate = typeof sp.date === "string" ? sp.date : today;
   const teamDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : today;
 
-  const [curYear, curMonth] = today.split("-").map(Number) as [number, number];
-
   // Every per-person read below is keyed on `subject` — which IS `me` unless an
   // admin switched the "Viewing" picker to a colleague.
-  const [myDays, team, settings, selfSummary, monthStatus, upcomingHolidays, roster] =
+  //
+  // ONE read of the graded month, not two. `loadSelfAttendance` grades the
+  // selected month to build the KPI totals and hands the same graded days back;
+  // the calendar and the weekly reconciliation below are built from THOSE rows.
+  // The page used to call `getEmployeeMonthStatus` again beside it — four
+  // duplicate queries (punches, holidays, leave, comp-off) on the app's hottest
+  // page, and two independently graded copies of one month that were only ever
+  // equal by luck.
+  const [myDays, team, settings, self, upcomingHolidays, roster] =
     await Promise.all([
-    withRetry(() => listMyAttendance(subject.id, since), { ...RETRY, label: "att-mydays" }),
+    withRetry(() => listMyAttendance(subject.id, since, until), { ...RETRY, label: "att-mydays" }),
     isSA && !viewingOther
       ? withRetry(() => listTeamAttendanceForDate(teamDate), { ...RETRY, label: "att-team" })
       : Promise.resolve(null),
     withRetry(() => getOrgSettings(), { ...RETRY, label: "att-settings" }),
-    withRetry(() => getSelfAttendanceSummary(subject.id), { ...RETRY, label: "att-self" }),
-    withRetry(() => getEmployeeMonthStatus(subject.id, curYear, curMonth, today), { ...RETRY, label: "att-month" }),
+    withRetry(() => loadSelfAttendance(subject.id, { month: selectedMonth }), {
+      ...RETRY,
+      label: "att-self",
+    }),
     // NEXT DAYS OFF — merged from the Admin Panel's holiday list AND the Monthly
     // Events Master, personalised to this employee, with no year horizon and no
     // Sundays. See lib/queries/upcoming-holidays.ts for why both calendars have
@@ -234,6 +263,8 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       ? listEmployeeOptions().catch(() => [])
       : Promise.resolve<{ id: string; name: string }[]>([]),
   ]);
+  const selfSummary = self.summary;
+  const monthStatus = self.monthStatus;
 
   // ── PENDING LEAVE (spec §3) + the live board ─────────────────────────────
   // The Employees module's front door is where a manager finds out that someone
@@ -336,8 +367,12 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // from anywhere) — the card still captures location but never blocks.
   const geofenceEnabled = settings.officeLat != null && settings.officeLng != null;
 
-  const monthLabel = new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" }).format(
-    new Date(Date.UTC(curYear, curMonth - 1, 1)),
+  // The one label for the selected month — taken off the summary so the
+  // calendar heading and the KPI tabs can never name different months.
+  const monthLabel = selfSummary.monthLabel;
+  /** No punch, no leave, no holiday anywhere in the month — drives the empty state. */
+  const monthHasRecords = monthStatus.days.some(
+    (d) => d.inAt != null || d.outAt != null || d.code === "PL" || d.code === "LWP" || d.code === "CO",
   );
 
   // APPROVED leave covering the roster's date, so a sanctioned day off is not
@@ -391,10 +426,20 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   // Resolved from this employee's own row through the SAME resolver the grader
   // and the salary engine use, so what is displayed cannot drift from what is
   // graded. A part-timer sees 4.5h / 27h here; 54h is never shown to them.
-  const myConfig = employeeEffectiveConfig(subject, settings);
+  //
+  // Resolved ONCE, by the loader, from the employee row joined to their salary
+  // profile — so a CUSTOM weekly target (30h rather than the standard 27h)
+  // reaches this page whichever of the two columns an admin set it in. The page
+  // used to resolve its own config from `subject`, which never carried the
+  // pay-side column, and quietly showed 27h beside numbers graded against 30h.
+  const myConfig = self.config;
+  /** The custom-or-default weekly requirement, in minutes. One value, one source. */
+  const partTimeTargetMinutes = myConfig.weeklyTargetMinutes;
 
-  // Weekly reconciliation for the CURRENT calendar month. This is a read-only
+  // Weekly reconciliation for the SELECTED calendar month. This is a read-only
   // second view over the already-graded days — it never rewrites them (§5).
+  // Same engine the payroll run uses, over the same rows the calendar renders,
+  // so the hour balance on screen is the hour balance the payslip will price.
   const monthRecon = reconcileMonth(
     monthStatus.days.map((d) => ({
       date: d.logDate,
@@ -406,13 +451,15 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       leftEarly: d.leftEarly,
     })),
     {
-      month: monthKeyOf(today),
+      month: selectedMonth,
       weeklyTargetMinutes: myConfig.weeklyTargetMinutes,
       waiverThresholdMinutes: myConfig.waiverThresholdMinutes,
       workingDaysPerWeek: myConfig.workingDaysPerWeek,
     },
   );
-  const thisWeekKey = weekKeyOf(today);
+  // On a historical month there is no week in progress; show that month's LAST
+  // week instead of a week the month does not contain.
+  const thisWeekKey = weekKeyOf(isLiveMonth ? today : monthEnd);
   const thisWeek = monthRecon.weeks.find((w) => w.weekKey === thisWeekKey);
 
   const scheduleBox = (
@@ -509,6 +556,10 @@ export default async function AttendancePage({ searchParams }: PageProps) {
                 myEmployeeId={me.id}
               />
             )}
+            {/* WHICH MONTH (spec §2/§12). Quiet by design and placed with the
+                other filters, not above the page: it changes what the record
+                below says, not what the page is. */}
+            <AttendanceMonthFilter month={selectedMonth} currentMonth={liveMonth} />
             {viewingOther ? (
               /* The deeper file for this person — trends, punctuality, the full
                  month-by-month analysis. */
@@ -614,13 +665,38 @@ export default async function AttendancePage({ searchParams }: PageProps) {
           </a>
         )}
 
-        {/* ── Part-time: this week's hours vs the weekly target ── */}
-        {isPartTime && (
+        {/* ── Part-time: this week's hours vs the weekly target ──
+             Live month only: "this week" is a thing you can still act on, and
+             there is no such week inside a month that has already closed. ── */}
+        {isPartTime && isLiveMonth && (
           <div className="mb-5">
             <PartTimeWeekCard
               workedMinutes={Math.round(selfSummary.thisWeek.workedHours * 60)}
               targetMinutes={partTimeTargetMinutes}
             />
+          </div>
+        )}
+
+        {/* ── A CLOSED MONTH reads as a record, not as today ──
+             Without this the page looks identical to the live one while the
+             clock below it still punches TODAY — the single most confusing
+             thing a historical view can do. ── */}
+        {!isLiveMonth && (
+          <div
+            className="wg-rise mb-4 flex flex-wrap items-center gap-2 rounded-[14px] px-3.5 py-2.5 text-[13px] font-semibold"
+            style={{
+              background: "var(--color-surface-soft)",
+              boxShadow: "inset 0 0 0 1px var(--color-hairline)",
+              color: "var(--color-ink-soft)",
+            }}
+          >
+            <CalendarRange size={15} strokeWidth={2.4} aria-hidden />
+            Showing {monthLabel}.
+            <span className="font-medium text-ink-subtle">
+              {monthHasRecords
+                ? "Check-in and check-out below still act on today."
+                : "No attendance was recorded in this month."}
+            </span>
           </div>
         )}
 

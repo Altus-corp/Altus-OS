@@ -9,7 +9,7 @@ import {
   getEmployeeMonthStatus,
 } from "@/lib/queries/attendance-status";
 import { notifyAttendance, decideCheckoutNotification } from "@/lib/attendance/notify";
-import { toMin, lateDeductionCrossed } from "@/lib/attendance/status";
+import { toMin, lateDeductionCrossed, workedMinutesBetween } from "@/lib/attendance/status";
 import type { AttendanceSchedule } from "@/lib/attendance/schedule";
 
 /**
@@ -142,7 +142,9 @@ export async function notifyOnDayFinalized(emp: DayEmp, logDate: string): Promis
     const sched = await resolveScheduleFor(emp);
     const kind = decideCheckoutNotification({ inAt, outAt, sched });
     if (!kind) return;
-    const worked = Math.max(0, toMin(outAt) - toMin(inAt));
+    // Same helper the grader uses — the email must never quote a number the
+    // attendance record does not agree with.
+    const worked = workedMinutesBetween(inAt, outAt);
     await notifyAttendance(kind, emp, { logDate, inAt, outAt, workedMinutes: worked });
   } catch (err) {
     console.warn("[attendance] notifyOnDayFinalized failed (non-fatal)", err);

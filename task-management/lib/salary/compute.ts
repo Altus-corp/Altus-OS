@@ -35,6 +35,10 @@ export interface SalaryBreakdown {
   targetHours?: number;     // hourly: 27 × daysInMonth/7
   hourlyRate?: number;      // hourly
   fee?: number;             // fixed_fee
+  /** Hours paid ON TOP of the target (0 for worker types that earn no overtime). */
+  overtimeHours?: number;
+  /** ₹ for those hours, at the same hourly rate. Included in `gross`. */
+  overtimeAmount?: number;
 }
 
 // Part-time hourly input. Pay = min(rate × actual hours, monthlyPayAtTarget),
@@ -108,5 +112,106 @@ export function computeFixedFeeSalary(i: FixedFeeSalaryInput): SalaryBreakdown {
     monthlyCtc: 0, perDay: 0, payableDays: 0, lateDeductionDays: 0, effectiveDays: 0,
     gross, pt: 0, tds: i.tdsMonthly, advances: i.advances, pendingBalanceIn: i.pendingBalanceIn, net,
     basis: "fixed_fee", fee: gross,
+  };
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+   SCHEDULE-BASED HOURLY PAY (spec §1/§2/§14)
+
+   Replaces "full-day deduction × absent days" as the primary payroll method:
+
+       hourlyRate = monthlySalary ÷ monthlyTargetHours
+       gross      = floor(payableHours) × hourlyRate
+
+   `monthlyTargetHours` is DERIVED FROM THE EMPLOYEE'S SCHEDULE with weekly offs
+   and declared holidays already removed (lib/attendance/hour-balance.ts →
+   payableHoursForMonth), so it moves with the calendar. A month with one extra
+   holiday has a smaller target, and the employee is not docked for hours that
+   were never expected of them.
+
+   Works for full-time and part-time alike — the formula is identical, only the
+   inputs differ (₹40,000 over 216h vs ₹3,500 over 108h). Project/remote staff
+   keep `computeFixedFeeSalary`: a retainer is not hours.
+   ──────────────────────────────────────────────────────────────────────────── */
+
+export interface ScheduleHourlyInput {
+  /** Monthly salary at full target — CTC/12 for full-time, the agreed monthly
+   *  pay for part-time. */
+  monthlySalary: number;
+  /** Schedule-derived target for THIS month, holidays + weekly offs excluded. */
+  monthlyTargetHours: number;
+  /** Final payable hours BEFORE rounding (the caller keeps the precise value
+   *  for reporting; this function is what rounds it down for money). */
+  payableHoursRaw: number;
+  /** Half-days charged this month (the 4th onward — the first 3 are waived). */
+  chargeableHalfDays: number;
+  /** One scheduled day in hours, for pricing a chargeable half-day. */
+  dailyTargetHours: number;
+  /**
+   * Hours to pay ON TOP of the target — the month-end surplus that survived
+   * covering every short week (`MonthReconciliation.monthlyHourBalanceMinutes`).
+   *
+   * ALREADY NETTED AND ALREADY GATED by the caller: `generate.ts` passes 0 for
+   * any worker type that earns no overtime, so this function does not need to
+   * know who is an intern. A 25h week followed by a 29h week nets to zero here
+   * and pays nothing extra, because the surplus was consumed covering the
+   * shortfall before it ever reached this input.
+   *
+   * OPTIONAL, defaulting to none: a caller that predates overtime — or one that
+   * simply has no view of it — must keep computing exactly the pay it computed
+   * before, never a NaN or an accidental bonus.
+   */
+  overtimeHours?: number;
+  ptExempt: boolean;
+  tdsMonthly: number;
+  advances: number;
+  pendingBalanceIn: number;
+}
+
+export function computeScheduleHourlySalary(i: ScheduleHourlyInput): SalaryBreakdown {
+  const hourlyRate =
+    i.monthlyTargetHours > 0 ? i.monthlySalary / i.monthlyTargetHours : 0;
+
+  // ROUND DOWN to a whole hour (spec §2): 53.8h and 53.9h both pay 53h.
+  // `Math.max(0, …)` because a negative balance must never invert the sign.
+  const payableHours = Math.max(0, Math.floor(i.payableHoursRaw));
+
+  // Each chargeable half-day costs half a scheduled day, priced at the same
+  // hourly rate so one rule governs all money in this function.
+  const halfDayPenaltyHours = i.chargeableHalfDays * (i.dailyTargetHours / 2);
+  const paidHours = Math.max(0, payableHours - halfDayPenaltyHours);
+
+  // The BASE is capped at the monthly salary: hours banked beyond target are
+  // already capped per-week upstream, so nobody drifts above their salary just
+  // by working long days.
+  const base = Math.min(hourlyRate * paidHours, i.monthlySalary);
+
+  // Overtime is added OUTSIDE that cap, and it must be — the cap is the whole
+  // reason an over-target month would otherwise pay exactly the same as an
+  // on-target one. Same hourly rate, no premium.
+  const overtimeHours = Math.max(0, i.overtimeHours ?? 0);
+  const overtimeAmount = round2(hourlyRate * overtimeHours);
+  const gross = round2(base + overtimeAmount);
+  const pt = i.ptExempt ? 0 : PT_AMOUNT;
+  const net = round2(gross - pt - i.tdsMonthly - i.advances + i.pendingBalanceIn);
+
+  return {
+    monthlyCtc: round2(i.monthlySalary),
+    perDay: 0,
+    payableDays: 0,
+    lateDeductionDays: 0,
+    effectiveDays: 0,
+    gross,
+    pt,
+    tds: i.tdsMonthly,
+    advances: i.advances,
+    pendingBalanceIn: i.pendingBalanceIn,
+    net,
+    basis: "hourly",
+    workedHours: round2(paidHours),
+    targetHours: round2(i.monthlyTargetHours),
+    hourlyRate: round2(hourlyRate),
+    overtimeHours: round2(overtimeHours),
+    overtimeAmount,
   };
 }

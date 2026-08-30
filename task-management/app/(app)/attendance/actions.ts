@@ -8,9 +8,11 @@ import {
   attendanceLogs,
   employees,
   employeeEvents,
+  salaryProfiles,
   type Employee,
   type NotificationKind,
 } from "@/db/schema";
+import { withProfileTarget } from "@/lib/queries/attendance-status";
 import type { PunchReason } from "@/db/enums";
 import { requireUser, requireAdmin } from "@/lib/auth/current";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
@@ -469,6 +471,7 @@ async function targetForNotify(employeeId: string): Promise<{
   attFullDayMinutes: number | null;
   attHalfDayMinutes: number | null;
   weeklyTargetMinutes: number | null;
+  profileWeeklyTargetMinutes: number | null;
 } | null> {
   const [row] = await db
     .select({
@@ -482,12 +485,20 @@ async function targetForNotify(employeeId: string): Promise<{
       attFullDayMinutes: employees.attFullDayMinutes,
       attHalfDayMinutes: employees.attHalfDayMinutes,
       weeklyTargetMinutes: employees.weeklyTargetMinutes,
+      // A custom weekly target divides into a custom DAY, and the day is what
+      // decides whether this punch is late / short / a half-day. Without it the
+      // notification grades against a target the record does not use.
+      profileWeeklyTargetHours: salaryProfiles.weeklyTargetHours,
     })
     .from(employees)
+    .leftJoin(salaryProfiles, eq(salaryProfiles.employeeId, employees.id))
     .where(eq(employees.id, employeeId))
     .limit(1);
   if (!row) return null;
-  return { ...row, timezone: row.timezone || "Asia/Kolkata" };
+  return {
+    ...withProfileTarget(row),
+    timezone: row.timezone || "Asia/Kolkata",
+  };
 }
 
 function revalidateAttendanceAdmin(): void {

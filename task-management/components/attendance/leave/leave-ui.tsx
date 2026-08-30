@@ -2,6 +2,7 @@ import { LEAVE_STATUS_LABELS, type LeaveStatus } from "@/db/enums";
 import { WORKER_TYPE_LABELS } from "@/lib/attendance/worker-type";
 import type { WorkerType } from "@/db/enums";
 import { formatDate } from "@/lib/format";
+import { Field, FIELD_CLASS, FIELD_RING } from "../request-ui";
 
 /**
  * Shared presentation atoms for the Leave surfaces — the employee page, the
@@ -58,36 +59,19 @@ export function dayCountLabel(days: number): string {
   return `${days} day${days === 1 ? "" : "s"}`;
 }
 
-/** The one shared field-input look, so the dialog and the panel match. */
-export const LEAVE_INPUT_CLASS =
-  "w-full rounded-lg bg-surface-card px-3 py-2 text-[14px] text-ink-strong outline-none transition-shadow focus-visible:shadow-[inset_0_0_0_2px_rgba(225,6,0,0.4)]";
-export const LEAVE_INPUT_RING = {
-  boxShadow: "inset 0 0 0 1px var(--color-hairline-strong, #CBD5E1)",
-} as const;
+/**
+ * THE FIELD LOOK — now one definition for the whole application (spec §20).
+ *
+ * These used to be Leave's own input styles, which is exactly how Leave and
+ * Remote Work drifted into looking like two products. They are re-exported
+ * aliases of the shared atoms in `components/attendance/request-ui.tsx` so the
+ * leave review queue, the review panel, the apply dialog and the remote-work
+ * form all get the same height, radius, type scale and focus ring — and so
+ * changing that look is one edit rather than four.
+ */
+export const LEAVE_INPUT_CLASS = FIELD_CLASS;
+export const LEAVE_INPUT_RING = FIELD_RING;
 
-export function LeaveField({
-  label,
-  hint,
-  htmlFor,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  htmlFor?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div>
-      <label
-        htmlFor={htmlFor}
-        className="mb-1.5 block text-[12px] font-semibold text-ink-soft"
-      >
-        {label}
-        {hint && (
-          <span className="ml-1.5 font-normal text-ink-subtle">{hint}</span>
-        )}
-      </label>
-      {children}
-    </div>
-  );
-}
+/** Leave's field wrapper is the shared one. Kept as a named export so the
+ *  existing call sites do not have to move. */
+export const LeaveField = Field;
