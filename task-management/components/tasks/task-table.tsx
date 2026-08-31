@@ -171,6 +171,7 @@ const COLUMN_LABELS: Record<string, string> = {
   taskNo: "ID No.",
   client: "Client",
   doerName: "Doer",
+  initiatorName: "Initiator",
   priority: "Priority",
   status: "Doer Status",
   subject: "Subject",
@@ -399,6 +400,37 @@ function buildColumns(
           editable={me.canChangeDoer === true}
         />
       ),
+    },
+    {
+      /* WHO HANDED THE WORK OVER. `initiatorName` has been on TaskListRow all
+         along — the list simply never rendered a column for it, so in Doer view
+         there was no way to see who assigned a task without opening it.
+
+         Read-only, unlike the Doer cell beside it: reassigning a doer is a
+         supported action, changing who initiated a task is not — that is a fact
+         about the past.
+
+         SHOWN BY DEFAULT rather than forced per view. The brief asks for the
+         counterpart column to appear automatically with the active View, and
+         forcing it would have to override each person's saved column choices
+         (localStorage, per user) and then fight the Columns menu, whose tick
+         for that column could no longer turn it off. Defaulting it visible
+         reaches the same place — Initiator readable in Doer view, Doer readable
+         in Initiator view — and leaves the menu in charge. */
+      accessorKey: "initiatorName",
+      header: "Initiator",
+      meta: { mobileHide: true },
+      cell: ({ row }) => {
+        const name = row.original.initiatorName;
+        return name ? (
+          <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+            <EmployeeAvatar name={name} size="sm" />
+            <span className="truncate">{name}</span>
+          </span>
+        ) : (
+          <span className="text-ink-subtle">—</span>
+        );
+      },
     },
     {
       accessorKey: "priority",

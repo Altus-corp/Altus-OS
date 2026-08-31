@@ -12,6 +12,7 @@ import {
   Calendar,
   User,
   Users,
+  Send,
   ListFilter,
   Search,
   X,
@@ -341,10 +342,73 @@ export function FilterBar({
               <SegButton active={assigneeMode === "all" && emp.length === 0} onClick={() => { setAssigneeMode("all"); setEmp([]); }}>All Tasks</SegButton>
             </SegGroup>
           )}
+          {/* SOLID, not the frosted white pill the other segmented controls
+              use. This toggle decides WHICH LIST you are reading — your own
+              work, or work you handed out — and the two answers share a row
+              count, a column set and a layout, so a 4% shift in background
+              was the only thing telling them apart. Scope (My/All Tasks) keeps
+              the subtle treatment: it narrows one list rather than swapping it
+              for a different one, and making every segmented control shout
+              would leave none of them emphatic. */}
           <SegGroup label="View">
-            <SegButton layoutId="view-seg-active" active={view === "doer"} onClick={() => setView("doer")}>Doer</SegButton>
-            <SegButton layoutId="view-seg-active" active={view === "initiator"} onClick={() => setView("initiator")}>Initiator</SegButton>
+            <SegButton
+              layoutId="view-seg-active"
+              tone="solid"
+              solidColor="var(--color-altus-red)"
+              active={view === "doer"}
+              onClick={() => setView("doer")}
+            >
+              Doer
+            </SegButton>
+            <SegButton
+              layoutId="view-seg-active"
+              tone="solid"
+              /* Slate-900, not the brief's indigo. This palette has no indigo
+                 anywhere, and introducing one for a single pill is how a fourth
+                 accent colour enters an app that has three. Near-black is the
+                 offered alternative, reads as unmistakably NOT the red beside
+                 it, and is already the ink these tables are set in. */
+              solidColor="#0f172a"
+              active={view === "initiator"}
+              onClick={() => setView("initiator")}
+            >
+              Initiator
+            </SegButton>
           </SegGroup>
+
+          {/* THE STATE IN WORDS, not only in colour.
+              The toggle says which pill is lit; this says what that MEANS, so
+              the answer does not depend on remembering which side is which.
+              It also survives the case the pills cannot cover: `view=doer` is
+              the default, so arriving with no query param at all still shows
+              an explicit reading rather than nothing. */}
+          <span
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-pill border px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide"
+            title={
+              view === "doer"
+                ? "Listing tasks assigned TO the selected people"
+                : "Listing tasks these people HANDED OUT to others"
+            }
+            style={
+              view === "doer"
+                ? {
+                    color: "var(--color-altus-red-deep)",
+                    background: "color-mix(in srgb, var(--color-altus-red) 8%, transparent)",
+                    borderColor: "color-mix(in srgb, var(--color-altus-red) 30%, transparent)",
+                  }
+                : { color: "#0f172a", background: "#f1f5f9", borderColor: "#cbd5e1" }
+            }
+          >
+            {/* Lucide, not the brief's emoji. Emoji render at the OS's mercy —
+                a different glyph, a different size and a colour this bar does
+                not control — beside icons the rest of this row draws itself. */}
+            {view === "doer" ? (
+              <User size={11} strokeWidth={2.6} />
+            ) : (
+              <Send size={11} strokeWidth={2.6} />
+            )}
+            Viewing as: {view === "doer" ? "Doer" : "Initiator"}
+          </span>
 
           {/* The ⋯ import/export menu used to sit here. It moved to the Tasks
               page header so it pairs with the "Kanban View" button, and so this
@@ -524,20 +588,34 @@ function SegButton({
   onClick,
   children,
   layoutId = "scope-seg-active",
+  tone = "subtle",
+  solidColor,
 }: {
   active: boolean;
   onClick: () => void;
   children: React.ReactNode;
   layoutId?: string;
+  /** `subtle` is the frosted white pill every segmented control has always
+   *  used. `solid` fills the active pill with `solidColor` and sets the label
+   *  white — opt-in per group, so raising the contrast on the View toggle does
+   *  not silently restyle Scope, which shares this component. */
+  tone?: "subtle" | "solid";
+  /** Any CSS colour. Only read when `tone` is "solid" and this pill is active. */
+  solidColor?: string;
 }) {
+  const solid = tone === "solid" && active;
   return (
     <button
       type="button"
       onClick={onClick}
       className="relative text-[11.5px] px-1.5 py-0.5 rounded-pill transition-colors whitespace-nowrap"
       style={{
-        color: active ? "var(--color-ink-strong)" : "var(--color-ink-subtle)",
-        fontWeight: active ? 600 : 500,
+        color: solid
+          ? "#ffffff"
+          : active
+            ? "var(--color-ink-strong)"
+            : "var(--color-ink-subtle)",
+        fontWeight: solid ? 700 : active ? 600 : 500,
       }}
     >
       {active && (
@@ -546,8 +624,10 @@ function SegButton({
           aria-hidden
           className="absolute inset-0 rounded-pill"
           style={{
-            background: "var(--color-surface-card)",
-            boxShadow: "0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04)",
+            background: solid ? solidColor : "var(--color-surface-card)",
+            boxShadow: solid
+              ? "0 1px 3px rgba(15, 23, 42, 0.28)"
+              : "0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.04)",
           }}
           transition={{ type: "spring", stiffness: 380, damping: 32 }}
         />

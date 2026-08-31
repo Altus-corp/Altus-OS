@@ -947,9 +947,12 @@ export async function bulkDelete(taskIds: string[]): Promise<BulkResult> {
   if (limited) return limited;
 
   // Capture calendar pointers before the rows (and their columns) are gone.
+  // `doerId` is read here for the same reason: it is what the TaskDeleted
+  // event carries, and it cannot be recovered once the row is gone.
   const doomed = await db
     .select({
       id: tasks.id,
+      doerId: tasks.doerId,
       googleEventId: tasks.googleEventId,
       googleSyncedDoerId: tasks.googleSyncedDoerId,
     })
@@ -958,9 +961,41 @@ export async function bulkDelete(taskIds: string[]): Promise<BulkResult> {
   if (doomed.length === 0) return { ok: true, updated: 0, skipped: ids.length };
 
   try {
-    await db.delete(tasks).where(inArray(tasks.id, doomed.map((d) => d.id)));
+    /* DELETE + EMIT IN ONE TRANSACTION, exactly as deleteTask does.
+
+       This was a bare `db.delete`. A task removed one at a time (the row's own
+       trash icon) left a TaskDeleted event in the log; the SAME task removed as
+       part of a selection left nothing — so whether an admin deletion was
+       auditable depended on which button was used. Anything reading the log to
+       reconstruct history saw bulk deletions as rows that silently ceased to
+       exist.
+
+       The log has no FK on aggregate_id (events outlive aggregates, Law 3), so
+       these events survive the rows they describe. `emitMany` writes them in
+       one insert rather than 500. */
+    await db.transaction(async (tx) => {
+      await tx.delete(tasks).where(inArray(tasks.id, doomed.map((d) => d.id)));
+      await emitMany(
+        tx,
+        doomed.map((d) => taskDeleted(d.id, { doerId: d.doerId ?? "" }, { actorId: me.id })),
+      );
+    });
   } catch (err) {
-    return { ok: false, error: `Could not delete: ${(err as Error).message}` };
+    /* NAME THE CONSTRAINT WHEN THERE IS ONE.
+
+       The realistic failure here is a child table whose foreign key never got
+       ON DELETE CASCADE applied in the database — the schema declares it, but a
+       constraint created before that clause was added keeps NO ACTION until a
+       migration alters it. Postgres then refuses the delete, every row stays,
+       and the toast said only "Could not delete: <driver noise>". Saying which
+       kind of failure it is turns a mystery into something someone can act on. */
+    const msg = (err as Error).message;
+    return {
+      ok: false,
+      error: /foreign key|violates/i.test(msg)
+        ? `Could not delete: another record still references these tasks, so the database refused the delete. (${msg})`
+        : `Could not delete: ${msg}`,
+    };
   }
   for (const d of doomed) {
     if (d.googleEventId) {

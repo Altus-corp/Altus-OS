@@ -506,6 +506,16 @@ export function PlanBoard({ target, payload, dashboardHref, quickDock }: Props) 
     [commitAdd, firstDay?.offset],
   );
 
+  /** The Today / Tomorrow / Day after chooser on a source card. Same optimistic
+   *  add, rollback and rail-removal as a drag — `commitAdd` is the one path, so
+   *  the button and the drag cannot drift apart. The offset is absolute (days
+   *  from today), which is what the server files against. */
+  const onAddSourceOn = React.useCallback(
+    (item: SourceItem, offset: number) =>
+      void commitAdd(item.kind, item.id, item.title, item.subtitle, offset),
+    [commitAdd],
+  );
+
   /**
    * COMPLETE — the only path that sets `done`. Explicit, labelled, and never
    * fired by a drag (rule 10). Uses the SAME `setItemProgress` the close-out
@@ -1003,6 +1013,7 @@ export function PlanBoard({ target, payload, dashboardHref, quickDock }: Props) 
               today={todayYmd}
               addDayLabel={firstDay?.offset === 0 ? "Today" : (firstDay?.date ?? "Today")}
               onAdd={onAddSource}
+              onAddOn={onAddSourceOn}
               onAbandon={onAbandon}
               onCollapse={() => setRailOpen(false)}
               matches={matches}
@@ -1545,6 +1556,7 @@ function SourceRail({
   today,
   addDayLabel,
   onAdd,
+  onAddOn,
   onAbandon,
   onCollapse,
   matches,
@@ -1554,6 +1566,9 @@ function SourceRail({
   today: string;
   addDayLabel: string;
   onAdd: (item: SourceItem) => void;
+  /** Explicit Today / Tomorrow / Day after, passed straight through to the
+   *  cards. Offsets are days from today, not from the visible window. */
+  onAddOn: (item: SourceItem, offset: number) => void;
   onAbandon: (item: SourceItem) => void;
   /** Fold the whole rail away. */
   onCollapse: () => void;
@@ -1739,6 +1754,7 @@ function SourceRail({
               item={item}
               today={today}
               onAdd={onAdd}
+              onAddOn={onAddOn}
               onAbandon={item.taskId ? onAbandon : undefined}
               addDayLabel={addDayLabel}
             />
