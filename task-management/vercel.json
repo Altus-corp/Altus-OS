@@ -33,6 +33,7 @@
     { "path": "/api/cron/meet-reconcile",                "schedule": "0 21 * * *" },
     { "path": "/api/cron/ecos-publish",                  "schedule": "15 4 * * *" },
     { "path": "/api/cron/ecos-reminders",                "schedule": "45 4 * * *" },
+    { "path": "/api/cron/task-auto-archive",             "schedule": "40 2 * * *" },
     { "path": "/api/cron/hh-auto-delete",                "schedule": "15 21 * * *" }
   ]
 }
