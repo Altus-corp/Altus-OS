@@ -247,6 +247,8 @@ export function AccessDialog({
   const [holdOverride, setHoldOverride] = React.useState<Record<string, boolean>>({});
   /** Rows whose delete is counting down. Held whole, so Undo needs no re-read. */
   const [pendingDeletes, setPending] = React.useState<{ row: AccessActivity; ids: string[]; at: number }[]>([]);
+  /** Ticked Access Activity rows, by id. */
+  const [selected, setSelected] = React.useState<Set<string>>(new Set());
   /**
    * Ids whose countdown has finished and whose delete is now in flight. They
    * stay hidden: the row is still in `activity` until the server confirms and
@@ -475,6 +477,49 @@ export function AccessDialog({
     // The optimistic flag wins until the refetch agrees with it.
     .map((r) => ({ ...r, key: r.id, onHold: holdOverride[r.id] ?? r.onHold }));
 
+  /**
+   * Ticked rows, by id — the same gesture All Participants uses, so one tick in
+   * the header takes the whole table.
+   *
+   * Selection is kept on the ID, not the index: rows leave the table while a
+   * delete is pending its undo, and a position-based selection would silently
+   * shift onto whichever row moved up.
+   */
+  const selectableIds = rows.filter((r) => !r.onHold).map((r) => r.id);
+  const selectedRows = rows.filter((r) => selected.has(r.id) && !r.onHold);
+  // "All" means every row that COULD be ticked. An on-hold row cannot be
+  // deleted, so counting it would make the box unable to ever look full.
+  const allSelected = selectableIds.length > 0 && selectedRows.length === selectableIds.length;
+
+  // Drop ids that have left the table, or the count claims rows that are gone.
+  React.useEffect(() => {
+    setSelected((s) => {
+      const next = new Set([...s].filter((id) => selectableIds.includes(id)));
+      return next.size === s.size ? s : next;
+    });
+  }, [activity, pendingDeletes, committing, holdOverride]);
+
+  function toggleRow(id: string) {
+    setSelected((s) => {
+      const next = new Set(s);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  /**
+   * Delete every ticked row. Each still goes through removeStored, so each
+   * keeps its OWN ten-second undo — the same one a single delete gets, rather
+   * than a second bulk-shaped mechanism that could disagree with it.
+   */
+  function removeSelected() {
+    const doomed = selectedRows;
+    if (doomed.length === 0) return;
+    setSelected(new Set());
+    for (const r of doomed) removeStored(r);
+  }
+
   const onPage = variant === "page";
 
   const body = (
@@ -680,6 +725,24 @@ export function AccessDialog({
             Access Activity
           </h3>
           {/* Right-aligned so they land over the table's last column, Manage. */}
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Appears only once something is ticked — the same rule All
+                Participants follows, so Delete is never sitting there armed. */}
+            {selectedRows.length > 0 && (
+              <button
+                type="button"
+                onClick={removeSelected}
+                disabled={!canEdit || pending}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-[13px] font-bold transition-colors hover:bg-black/5 disabled:opacity-40"
+                style={{
+                  color: RED,
+                  boxShadow: `inset 0 0 0 1.5px color-mix(in srgb, ${RED} 45%, transparent)`,
+                }}
+              >
+                <Trash2 size={15} /> Delete {selectedRows.length}
+              </button>
+            )}
+          </div>
           {onPage && (
             <div className="flex flex-wrap items-center gap-3">
               {BULK_ADD.map((b) => (
@@ -735,6 +798,23 @@ export function AccessDialog({
                 className="text-left text-[11px] font-bold uppercase tracking-[0.06em] text-ink-subtle"
                 style={{ background: "color-mix(in srgb, var(--color-ink-strong) 3%, transparent)" }}
               >
+                {/* ONE TICK TAKES THE TABLE — the same select-all All
+                    Participants has, in the same first column. */}
+                <th className="w-[52px] px-4 py-3">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all access activity"
+                    className="h-4 w-4 accent-[#E10600]"
+                    checked={allSelected}
+                    disabled={!canEdit || selectableIds.length === 0}
+                    // Indeterminate when SOME are ticked: a half-filled box is
+                    // the honest state, and an empty one would read as "none".
+                    ref={(el) => {
+                      if (el) el.indeterminate = selectedRows.length > 0 && !allSelected;
+                    }}
+                    onChange={(e) => setSelected(e.target.checked ? new Set(selectableIds) : new Set())}
+                  />
+                </th>
                 <th className="w-[170px] px-4 py-3">Module</th>
                 <th className="w-[170px] px-4 py-3">Name</th>
                 <th className="w-[150px] px-4 py-3">Section</th>
@@ -747,7 +827,8 @@ export function AccessDialog({
             <tbody>
               {rows.length === 0 ? (
                 <tr className="border-t border-hairline">
-                  <td colSpan={7} className="px-4 py-8 text-center text-[13px] text-ink-subtle">
+                  {/* 8, not 7 — the select-all checkbox added a column. */}
+                  <td colSpan={8} className="px-4 py-8 text-center text-[13px] text-ink-subtle">
                     No access activity yet.
                   </td>
                 </tr>
@@ -757,6 +838,20 @@ export function AccessDialog({
                   const sectionLabel = hhAccessSectionLabel(r.section);
                   return (
                     <tr key={r.key} className="border-t border-hairline">
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.personName}`}
+                          className="h-4 w-4 accent-[#E10600]"
+                          checked={selected.has(r.id)}
+                          // An on-hold row cannot be deleted, so it cannot be
+                          // ticked — the box says so rather than the Delete
+                          // silently skipping it later.
+                          disabled={!canEdit || r.onHold}
+                          title={r.onHold ? "On hold — take it off hold first" : undefined}
+                          onChange={() => toggleRow(r.id)}
+                        />
+                      </td>
                       {/* Every stored row is EDITABLE in place: the same lists
                           the form offers, so a mistake is corrected where it is
                           seen rather than deleted and re-entered. */}
