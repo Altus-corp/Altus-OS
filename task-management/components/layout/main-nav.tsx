@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -24,6 +25,7 @@ import {
   BookMarked,
   ShieldCheck,
   Handshake,
+  ChevronsUpDown,
   GraduationCap,
   LayoutGrid,
   MessageSquareHeart,
@@ -89,6 +91,12 @@ interface NavItem {
   href: Route;
   label: string;
   Icon: LucideIcon;
+  /**
+   * A submenu shown INDENTED under this rail entry, revealed while the entry
+   * is the active one. Used by All Participants to offer the four products, so
+   * a participant is created from the sidebar rather than a modal.
+   */
+  children?: { href: Route; label: string }[];
   adminOnly?: boolean;
   /** Hand-holding's Access Panel: HR, admins and the named roster owners only.
    *  Resolved server-side (lib/hh/access), since the rule reads the HR tables
@@ -356,9 +364,16 @@ const WORKSPACE_NAV: Record<WorkspaceId, WorkspaceNav> = {
     // client categories, so it gets its own rail item, not a tab.
     top: [
       { href: "/people-allocation" as Route, label: "Hand-holding", Icon: Users2, exact: true },
+      // No product children: the products belong in the Add form's Product
+      // dropdown, which already offers all four. Listing them in the rail as
+      // well made the same choice twice, in two places, in two shapes.
+      // The ?add=<product> deep link still works — it is simply not linked here.
       { href: "/people-allocation/participants" as Route, label: "All Participants", Icon: ClipboardList },
       { href: "/people-allocation/ambassadors" as Route, label: "Ambassadors", Icon: Handshake },
       { href: "/people-allocation/development" as Route, label: "Development", Icon: Sparkles },
+      // The lists every picker in the room reads from — sits with the working
+      // pages, not under Admin Panel: viewing them is part of using the room.
+      { href: "/people-allocation/dropdowns" as Route, label: "DropDown Master", Icon: ChevronsUpDown },
       {
         href: "/people-allocation/access" as Route,
         label: "Admin Panel",
@@ -520,7 +535,7 @@ export function MainNav({
   }
 
   function renderPill(item: NavItem) {
-    return (
+    const pill = (
       <MainNavPill
         key={item.href}
         href={item.href}
@@ -530,6 +545,29 @@ export function MainNav({
         count={item.countKey === "activeTasks" ? activeTasks : undefined}
         variant={variant}
       />
+    );
+    if (!item.children?.length) return pill;
+
+    // Open only while this entry is the active one — a rail that expands
+    // everything at once is a list, not a menu.
+    const open = isActive(item);
+    return (
+      <div key={item.href} className="flex w-full flex-col">
+        {pill}
+        {open && (
+          <div className="mt-0.5 flex flex-col gap-0.5 pl-7" role="group" aria-label={`${item.label} options`}>
+            {item.children.map((c) => (
+              <Link
+                key={c.href}
+                href={c.href}
+                className="rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold text-ink-soft transition-colors hover:bg-black/[0.04] hover:text-ink-strong"
+              >
+                {c.label}
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
     );
   }
 

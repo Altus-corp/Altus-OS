@@ -29,11 +29,46 @@ import { DccManagerReviewGate } from "@/components/dcc/dcc-manager-review-gate";
 import { OnboardingNudge } from "@/components/onboarding/onboarding-nudge";
 import { pendingLockBroadcastForEmployee } from "@/lib/ecos/queries";
 import { BroadcastLockGate } from "@/components/communications/broadcast-lock-gate";
+import { withTimeoutOr } from "@/lib/db/with-timeout";
+
+/** Distinguishes "timed out" from a gate legitimately answering false / null. */
+const STALLED = Symbol("db-stalled");
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
   // Load directly (no timeout wrapper). A slow read completes; wrapping auth in
   // a hard timeout turned slow-but-fine reads into thrown "We hit a snag" pages.
   const me = await requireUser();
+
+  /**
+   * Every gate below is FAIL-OPEN by design — but `.catch` cannot save a HANG.
+   * Against the Supabase pooler a bounced connection neither resolves nor
+   * throws, so one stalled gate held the whole app on its "Loading…" skeleton
+   * indefinitely. `gate()` turns that into the fallback the `.catch` already
+   * declared.
+   *
+   * CIRCUIT BREAKER: once one gate has stalled the pool is unhealthy and the
+   * rest will stall too. Paying 8s each, nine times over, turned an infinite
+   * hang into a 76-second page — bounded, but still unusable. After the first
+   * timeout every remaining gate takes its fallback immediately.
+   *
+   * Wrapping AUTH is deliberately avoided (see requireUser above): this covers
+   * only checks that already tolerate a false answer.
+   */
+  // Per-REQUEST state held on an object, not a bare `let`: this is a server
+  // component rendered once per request, so the flag is request-scoped, but a
+  // reassigned binding inside a component body trips the immutability rule.
+  const health = { stalled: false };
+  const gate = async <T,>(work: Promise<T>, fallback: T, label: string): Promise<T> => {
+    if (health.stalled) return fallback;
+    // The sentinel widens the return type: `T | typeof STALLED`, so a gate whose
+    // own fallback is false/null stays distinguishable from a timeout.
+    const settled = await withTimeoutOr<T | typeof STALLED>(work, 8000, STALLED, label);
+    if (settled === STALLED) {
+      health.stalled = true;
+      return fallback;
+    }
+    return settled;
+  };
 
   // `x-pathname` is set by the auth middleware (layouts can't read the path
   // otherwise) → which workspace this page belongs to.
@@ -71,7 +106,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // cookie) bypasses ONLY those two. Day-scoped + FAIL-OPEN.
   {
     const firstName = me.name.split(" ")[0] ?? me.name;
-    const isManager = await isManagerWithReports(me.id).catch(() => false);
+    const isManager = await gate(isManagerWithReports(me.id).catch(() => false), false, "gate.isManager");
 
     // ── COMPULSORY — PLAN gate. Two implementations, switched by planGateOn():
     //    • NEW (planGateOn on): the redesigned Plan-Your-Day at /my-day with
@@ -92,12 +127,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         pathname.startsWith("/my-day") || pathname.startsWith("/goals/plan");
       if (!onPlanRoute) {
         const minItems = isManager ? 5 : 3;
-        const underMin = await needsGoalsPlanCommit(me.id, minItems).catch(() => false);
+        const underMin = await gate(needsGoalsPlanCommit(me.id, minItems).catch(() => false), false, "gate.planCommit");
         if (underMin) redirect("/my-day");
       }
     } else if (loginPlanGateOn() && !isManager) {
       // Legacy "commit your day" wall — now OFF by default (Sir). LOGIN_PLAN_GATE_ON=true restores.
-      const mustPlan = await needsDailyChecklistPlan(me.id).catch(() => false);
+      const mustPlan = await gate(needsDailyChecklistPlan(me.id).catch(() => false), false, "gate.dailyPlan");
       if (mustPlan) {
         return <DailyChecklistView employeeId={me.id} greetingName={firstName} mode="gate" />;
       }
@@ -107,7 +142,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
     //    LOGIN_DCC_GATE_ON=true restores. (The punch-out DCC block still uses
     //    DCC_GATE_OFF, so clock-out compliance is unaffected.) ──
     if (loginDccGateOn()) {
-      const dccTarget = await dccGateTarget(me.id).catch(() => null);
+      const dccTarget = await gate(dccGateTarget(me.id).catch(() => null), null, "gate.dcc");
       if (dccTarget) {
         return <DccGateView greetingName={firstName} date={dccTarget.date} items={dccTarget.items} entries={dccTarget.entries} />;
       }
@@ -115,7 +150,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 
     // ── SKIPPABLE by super-admins — the manager duties (assign + review). ──
     const canSkip = isSuperAdmin(me.email);
-    const skipDuties = canSkip && (await gateSkipActive(me).catch(() => false));
+    const skipDuties = canSkip && (await gate(gateSkipActive(me).catch(() => false), false, "gate.skip"));
     const withSkip = (node: ReactNode) => (canSkip ? <>{node}<SkipGateButton /></> : node);
     if (!skipDuties) {
       // MANAGER gate: give each report their daily tasks. Duty routes exempt.
@@ -125,7 +160,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       // this branch.
       const onDutyRoute = pathname.startsWith("/tasks/new") || pathname.startsWith("/goals/weekly");
       if (!onDutyRoute && managerTaskGateOn()) {
-        const dailyGate = await managerDailyTaskGate(me.id).catch(() => null);
+        const dailyGate = await gate(managerDailyTaskGate(me.id).catch(() => null), null, "gate.managerTasks");
         if (dailyGate && !dailyGate.satisfied) {
           return withSkip(<ManagerDailyTaskGate greetingName={firstName} state={dailyGate} />);
         }
@@ -135,7 +170,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       // design §4). Set DCC_REVIEW_GATE_ON=true to restore it. (The COMPULSORY
       // own-DCC fill above still honors DCC_GATE_OFF — unchanged.)
       if (dccReviewGateOn()) {
-        const dccReview = await dccManagerReviewState(me).catch(() => null);
+        const dccReview = await gate(dccManagerReviewState(me).catch(() => null), null, "gate.dccReview");
         if (dccReview && !dccReview.satisfied) {
           return withSkip(<DccManagerReviewGate greetingName={firstName} state={dccReview} />);
         }
@@ -159,8 +194,8 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   //      gates use (sa_gate_skip cookie), so a super-admin is never locked out.
   //   3. `pendingLockBroadcastForEmployee` is itself fail-open (returns null on
   //      any error), and we .catch(() => null) on top for a second guarantee.
-  if (process.env.ECOS_LOCK_OFF !== "true" && !(await gateSkipActive(me).catch(() => false))) {
-    const lock = await pendingLockBroadcastForEmployee(me.id).catch(() => null);
+  if (process.env.ECOS_LOCK_OFF !== "true" && !(await gate(gateSkipActive(me).catch(() => false), false, "gate.skipLock"))) {
+    const lock = await gate(pendingLockBroadcastForEmployee(me.id).catch(() => null), null, "gate.ecosLock");
     if (lock) {
       return (
         <BroadcastLockGate

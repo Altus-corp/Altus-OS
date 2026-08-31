@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { RefreshCw } from "lucide-react";
+import { LogIn, RefreshCw } from "lucide-react";
 
 /**
  * Scoped error boundary for the whole authenticated app shell.
@@ -26,6 +26,21 @@ export default function AppError({
   // Admin-only guards throw "Forbidden" — let the root boundary render its
   // dedicated 403 screen for that instead of a generic retry card.
   if (error.message === "Forbidden") throw error;
+
+  /**
+   * AN EXPIRED SESSION, not a slow database.
+   *
+   * When the Firebase token expires mid-visit the auth middleware bounces the
+   * next request to /login, so a server action receives the login HTML where it
+   * expected an action payload and React reports exactly this message. Retrying
+   * cannot fix it — every retry is bounced the same way — so offering "Try
+   * again" here sends people round a loop that can never close, under a caption
+   * blaming a database that is fine.
+   *
+   * Matched on the message because there is nothing else to match on: this
+   * arrives with no digest and no status, only React's own wording.
+   */
+  const sessionExpired = error.message === "An unexpected response was received from the server.";
 
   // Surface the real error somewhere a human can reach it. This card shows only
   // a digest, and in production Next REDACTS server error messages before they
@@ -54,7 +69,7 @@ export default function AppError({
           className="inline-flex size-14 items-center justify-center rounded-full"
           style={{ background: "rgba(15, 23, 42, 0.05)", color: "var(--color-ink-muted)" }}
         >
-          <RefreshCw size={26} strokeWidth={2.2} />
+          {sessionExpired ? <LogIn size={26} strokeWidth={2.2} /> : <RefreshCw size={26} strokeWidth={2.2} />}
         </span>
         <h1
           className="text-ink-strong mt-5"
@@ -66,32 +81,49 @@ export default function AppError({
             lineHeight: 1.15,
           }}
         >
-          That didn&apos;t go through
+          {sessionExpired ? "Your session expired" : "That didn’t go through"}
         </h1>
         <p
           className="text-body-lg text-ink-muted mt-3 mx-auto"
           style={{ maxWidth: 480, lineHeight: 1.6 }}
         >
-          Something hiccuped — usually the database being slow for a moment.
-          Your data is safe. Try that again; if it keeps happening, let the
-          team know.
+          {sessionExpired
+            ? "You were signed out while this page was open, so that last action never reached the server. Sign in again and it will go through. Nothing you had already saved is affected."
+            : "Something hiccuped — usually the database being slow for a moment. Your data is safe. Try that again; if it keeps happening, let the team know."}
         </p>
         <div className="mt-8 flex items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="text-cta text-white inline-flex items-center gap-2 px-6 py-3 rounded-chip"
-            style={{
-              background:
-                "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))",
-              boxShadow: "0 4px 12px rgba(225, 6, 0, 0.25)",
-              cursor: "pointer",
-              border: "none",
-            }}
-          >
-            <RefreshCw size={18} strokeWidth={2.4} />
-            Try again
-          </button>
+          {sessionExpired ? (
+            // A link, not reset(): the session is gone, and re-rendering the
+            // same segment would be bounced to /login exactly as before.
+            <a
+              href="/login"
+              className="text-cta text-white inline-flex items-center gap-2 px-6 py-3 rounded-chip"
+              style={{
+                background:
+                  "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))",
+                boxShadow: "0 4px 12px rgba(225, 6, 0, 0.25)",
+              }}
+            >
+              <LogIn size={18} strokeWidth={2.4} />
+              Sign in again
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => reset()}
+              className="text-cta text-white inline-flex items-center gap-2 px-6 py-3 rounded-chip"
+              style={{
+                background:
+                  "linear-gradient(135deg, var(--color-altus-red), var(--color-altus-red-deep))",
+                boxShadow: "0 4px 12px rgba(225, 6, 0, 0.25)",
+                cursor: "pointer",
+                border: "none",
+              }}
+            >
+              <RefreshCw size={18} strokeWidth={2.4} />
+              Try again
+            </button>
+          )}
         </div>
         {error.digest ? (
           <p className="text-ink-subtle text-xs mt-7 font-mono tabular-nums">

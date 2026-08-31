@@ -44,7 +44,22 @@ const client =
     // startup GUCs (verified: it still reports 2min), so it'd be a misleading
     // no-op. The aggressive recycling above + postgres-js's default TCP
     // keep_alive (60s) are what actually bound the dead-socket case.
-    max: 10,
+    //
+    // POOL SIZE is split by environment. PRODUCTION keeps 10, for the reason
+    // argued above: ~15 warm Vercel instances share the pooler's ~200-client
+    // budget, so a bigger per-instance pool multiplies across every one of them.
+    //
+    // DEVELOPMENT is a SINGLE instance, and that arithmetic does not apply to
+    // it. One page here fans out far wider than ten queries — Hand-holding
+    // alone fires seven reads while the layout runs its gates and the top bar
+    // counts notifications — so a ten-slot pool leaves the rest QUEUED. The
+    // timeout clock starts when the query is CREATED, not when it is sent, so
+    // a query that merely waited its turn was being reported as "DB timeout:
+    // ... likely a stale pooled connection" and taking the whole page down
+    // with it, on a pool that was healthy and simply full. `auth.currentEmployee`
+    // losing that race is what rendered "We hit a snag", since every authed
+    // request waits on it.
+    max: process.env.NODE_ENV === "production" ? 10 : 25,
     idle_timeout: 10,
     max_lifetime: 60 * 10,
     connect_timeout: 10,

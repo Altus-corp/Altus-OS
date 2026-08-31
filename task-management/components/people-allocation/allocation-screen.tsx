@@ -8,9 +8,13 @@ import {
   INTERN_PRODUCTS,
   HH_BATCHED_SECTIONS,
   hhCallTypeLabel,
+  hhDayFull,
+  allocationCategoryLabel,
   hhDayLabel,
 } from "@/db/enums";
 import { EntryForm, type EntryDraft } from "@/components/people-allocation/entry-form";
+import { ParticipantClientForm } from "@/components/people-allocation/participant-client-form";
+import { FormNudge } from "@/components/people-allocation/form-nudge";
 
 import { formatDMonY, formatHoursMinutes } from "@/lib/format";
 import {
@@ -20,7 +24,7 @@ import {
   setEntryHold,
 } from "@/app/(app)/people-allocation/actions";
 import { Kbd } from "@/components/layout/keyboard-shortcuts";
-import type { HhEntry, HhPerson, HhCall, AccessActivity } from "@/lib/queries/people-allocation";
+import type { HhEntry, HhPerson, HhCall, AccessActivity, Ambassador } from "@/lib/queries/people-allocation";
 
 /**
  * HAND-HOLDING — pick a person, see and build their sections.
@@ -33,11 +37,11 @@ import type { HhEntry, HhPerson, HhCall, AccessActivity } from "@/lib/queries/pe
  * sampled — the tables start empty and stay that way until used.
  */
 
-const ORANGE = "#ea580c";
-const ORANGE_DEEP = "#c2410c";
+const ACCENT = "var(--color-altus-red)";
+const ACCENT_DEEP = "var(--color-altus-red-deep)";
 
 const inputCls =
-  "w-full rounded-xl border border-hairline-strong bg-surface-card px-3 py-2 text-[14px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40";
+  "w-full rounded-xl border border-hairline-strong bg-surface-card px-3 py-2 text-[14px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#E10600]/40";
 
 /** One wording, wherever a delete is confirmed on this page. */
 const DELETE_CONFIRM = "Are you sure you want to delete? This cannot be undone.";
@@ -57,6 +61,7 @@ export function AllocationScreen({
   entries,
   calls,
   ambassadorCount,
+  ambassadors,
   ambassadorCalls,
   canAdd,
   canEdit,
@@ -68,6 +73,8 @@ export function AllocationScreen({
   calls: HhCall[];
   /** Counted in the dashboard band; the list itself lives on its own page. */
   ambassadorCount: number;
+  /** The live ambassadors themselves, so the dashboard can NAME them. */
+  ambassadors: Ambassador[];
   /** Their weekly calls, which count towards the totals alongside everyone's. */
   ambassadorCalls: HhCall[];
   /** Admin, HR or Ruchita — may add a person to a roster. */
@@ -159,6 +166,7 @@ export function AllocationScreen({
         entries={entries}
         calls={calls}
         ambassadorCount={ambassadorCount}
+        ambassadors={ambassadors}
         ambassadorCalls={ambassadorCalls}
       />
 
@@ -182,7 +190,7 @@ export function AllocationScreen({
               className="rounded-pill px-6 py-2.5 text-[14.5px] font-extrabold tracking-tight transition-colors"
               style={
                 on
-                  ? { background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})`, color: "#fff" }
+                  ? { background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})`, color: "#fff" }
                   : { color: "var(--color-ink-soft)" }
               }
             >
@@ -201,7 +209,7 @@ export function AllocationScreen({
             setAddOpen("");
           }}
           className="wg-btn inline-flex items-center gap-1.5 rounded-pill px-4 py-2.5 text-[14px] font-extrabold text-white"
-          style={{ background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})` }}
+          style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
         >
           <Plus size={15} strokeWidth={2.8} /> Add
         </button>
@@ -270,7 +278,7 @@ export function AllocationScreen({
                 className="inline-flex items-center rounded-pill"
                 style={
                   on
-                    ? { background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})`, color: "#fff" }
+                    ? { background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})`, color: "#fff" }
                     : { color: "var(--color-ink-soft)", boxShadow: "inset 0 0 0 1px var(--color-hairline-strong)" }
                 }
               >
@@ -311,7 +319,7 @@ export function AllocationScreen({
               onClick={insertPerson}
               disabled={pending || !newName.trim()}
               className="wg-btn rounded-pill px-4 py-2 text-[13px] font-bold text-white disabled:opacity-50"
-              style={{ background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})` }}
+              style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
             >
               Add
             </button>
@@ -332,7 +340,7 @@ export function AllocationScreen({
             type="button"
             onClick={() => setShowInsert(true)}
             className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-bold"
-            style={{ color: ORANGE }}
+            style={{ color: ACCENT }}
           >
             <UserPlus size={14} strokeWidth={2.6} /> Insert Person Name
           </button>
@@ -377,16 +385,16 @@ export function AllocationScreen({
               <div
                 className="min-w-[170px] flex-1 rounded-xl px-4 py-3"
                 style={{
-                  background: `color-mix(in srgb, ${ORANGE} 10%, transparent)`,
-                  boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 30%, transparent)`,
+                  background: `color-mix(in srgb, ${ACCENT} 10%, transparent)`,
+                  boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ACCENT} 30%, transparent)`,
                 }}
               >
-                <div className="text-[10.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ORANGE_DEEP }}>
+                <div className="text-[10.5px] font-bold uppercase tracking-[0.1em]" style={{ color: ACCENT_DEEP }}>
                   Total
                 </div>
                 <div
                   className="mt-0.5 text-[24px] font-extrabold leading-none tracking-tight"
-                  style={{ color: ORANGE_DEEP }}
+                  style={{ color: ACCENT_DEEP }}
                 >
                   {mine.length}
                 </div>
@@ -506,17 +514,34 @@ function AddDialog({
  * from the call count and from the weekly hours — because someone on hold is
  * not being hand-held this week.
  */
+/** One line of a KPI's detail view. Columns vary; the shape does not.
+ *  Exported so All Participants shows its totals the same way the dashboard
+ *  does — one detail view, not two that drift apart. */
+export interface DetailRow {
+  name: string;
+  meta: string;
+  right: string;
+}
+
 function Dashboard({
   entries,
   calls,
   ambassadorCount,
+  ambassadors,
   ambassadorCalls,
 }: {
   entries: HhEntry[];
   calls: HhCall[];
   ambassadorCount: number;
+  ambassadors: Ambassador[];
   ambassadorCalls: HhCall[];
 }) {
+  /** Which KPI's detail view is open. Null = none. */
+  const [open, setOpen] = React.useState<string | null>(null);
+  /** The Add Participant / Client sheet. */
+  const [formOpen, setFormOpen] = React.useState(false);
+  /** Set once the form has saved, which retires the nudge for this visit. */
+  const [formSaved, setFormSaved] = React.useState(false);
   const live = entries.filter((e) => !e.onHold);
   const liveIds = new Set(live.map((e) => e.id));
   // Ambassador calls arrive pre-filtered to the live ones.
@@ -531,13 +556,96 @@ function Dashboard({
   // arithmetic to read the way "3.5" does.
   const hours = formatHoursMinutes(minutes);
 
-  const tiles = [
-    { label: "Participants", value: participants },
-    { label: "Clients", value: clients },
-    { label: "Ambassadors", value: ambassadorCount },
-    { label: "Total People", value: live.length + ambassadorCount, accent: true },
-    { label: "Total Calls", value: liveCalls.length },
-    { label: "Total Hours", value: hours },
+  /** Name → the person carrying it, so a call can say whose it is. */
+  const entryName = new Map(entries.map((e) => [e.id, e.name]));
+  const ambassadorName = new Map(ambassadors.map((a) => [a.id, a.name]));
+  const callOwner = (entryId: string) => entryName.get(entryId) ?? ambassadorName.get(entryId) ?? "—";
+  /** A call carries no date of its own; the engagement's start is the date. */
+  const entryStart = new Map(entries.map((e) => [e.id, e.startDate]));
+  const ambassadorStart = new Map(ambassadors.map((a) => [a.id, a.startDate]));
+  const callDate = (entryId: string) => entryStart.get(entryId) ?? ambassadorStart.get(entryId) ?? null;
+
+  const participantRows = live.filter((e) => PARTICIPANT_SECTIONS.includes(e.section ?? ""));
+  const clientRows = live.filter((e) => !PARTICIPANT_SECTIONS.includes(e.section ?? ""));
+
+  const sectionOf = (e: HhEntry) => allocationCategoryLabel(e.section ?? "") || "—";
+  const dayOf = (d: string | null) => (d ? hhDayFull(d) : "—");
+
+  const callDetail = (c: HhCall): DetailRow => ({
+    name: callOwner(c.entryId),
+    meta: [hhCallTypeLabel(c.callType), dayOf(c.day)].filter(Boolean).join(" · "),
+    right: `${formatHoursMinutes(c.durationMin ?? 0)}${callDate(c.entryId) ? ` · ${formatDMonY(callDate(c.entryId)!)}` : ""}`,
+  });
+
+  /**
+   * Every tile opens its own list. The rows are built HERE, from the data the
+   * band already counted, so a detail view can never disagree with the number
+   * that opened it.
+   */
+  const tiles: {
+    label: string;
+    value: string | number;
+    accent?: boolean;
+    rows: DetailRow[];
+    empty: string;
+  }[] = [
+    {
+      label: "Participants",
+      value: participants,
+      rows: participantRows.map((e) => ({
+        name: e.name,
+        meta: sectionOf(e),
+        right: [e.batchNo ? `Batch ${e.batchNo}` : "", e.startDate ? formatDMonY(e.startDate) : ""]
+          .filter(Boolean)
+          .join(" · "),
+      })),
+      empty: "No participants yet.",
+    },
+    {
+      label: "Clients",
+      value: clients,
+      rows: clientRows.map((e) => ({
+        name: e.name,
+        meta: sectionOf(e),
+        right: e.startDate ? formatDMonY(e.startDate) : "",
+      })),
+      empty: "No clients yet.",
+    },
+    {
+      label: "Ambassadors",
+      value: ambassadorCount,
+      rows: ambassadors.map((a) => ({
+        name: a.name,
+        meta: a.products.map((c) => allocationCategoryLabel(c)).join(" · ") || "—",
+        right: a.startDate ? formatDMonY(a.startDate) : "",
+      })),
+      empty: "No ambassadors yet.",
+    },
+    {
+      label: "Total People",
+      value: live.length + ambassadorCount,
+      accent: true,
+      // Type is the point of this list, so it leads the meta column.
+      rows: [
+        ...participantRows.map((e) => ({ name: e.name, meta: `Participant · ${sectionOf(e)}`, right: "" })),
+        ...clientRows.map((e) => ({ name: e.name, meta: `Client · ${sectionOf(e)}`, right: "" })),
+        ...ambassadors.map((a) => ({ name: a.name, meta: "Ambassador", right: "" })),
+      ],
+      empty: "Nobody yet.",
+    },
+    {
+      label: "Total Calls",
+      value: liveCalls.length,
+      rows: liveCalls.map(callDetail),
+      empty: "No calls yet.",
+    },
+    {
+      label: "Total Hours",
+      value: hours,
+      // The same calls, since the hours ARE these calls added up.
+      rows: liveCalls.map(callDetail),
+      empty: "No calls yet.",
+    },
   ];
 
   return (
@@ -547,36 +655,141 @@ function Dashboard({
       aria-label="Hand-holding dashboard"
     >
       <h2 className="mb-3 text-[15px] font-extrabold text-ink-strong">Dashboard</h2>
+
+      {/* The form is offered as a notification, dismissible with its X — and
+          withdrawn once it has been used, since the offer is then stale AND it
+          sits in the same corner as the "saved" toast that follows. */}
+      {!formSaved && <FormNudge onOpen={() => setFormOpen(true)} />}
+      {formOpen && (
+        <ParticipantClientForm
+          onClose={() => setFormOpen(false)}
+          onSaved={() => setFormSaved(true)}
+        />
+      )}
       <div className="flex flex-wrap gap-3">
         {tiles.map((t) => (
-          <div
+          /* The tile IS the button — same box, same padding, same colours, so
+             the band looks exactly as it did and simply answers a click. */
+          <button
             key={t.label}
-            className="min-w-[150px] flex-1 rounded-xl px-4 py-3"
+            type="button"
+            onClick={() => setOpen(t.label)}
+            aria-label={`${t.label}: ${t.value}. Show details`}
+            className="min-w-[150px] flex-1 rounded-xl px-4 py-3 text-left transition-transform hover:-translate-y-0.5"
             style={
               t.accent
                 ? {
-                    background: `color-mix(in srgb, ${ORANGE} 10%, transparent)`,
-                    boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 30%, transparent)`,
+                    background: `color-mix(in srgb, ${ACCENT} 10%, transparent)`,
+                    boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ACCENT} 30%, transparent)`,
                   }
                 : { boxShadow: "inset 0 0 0 1px var(--color-hairline)" }
             }
           >
             <div
               className="text-[10.5px] font-bold uppercase tracking-[0.1em]"
-              style={{ color: t.accent ? ORANGE_DEEP : "var(--color-ink-subtle)" }}
+              style={{ color: t.accent ? ACCENT_DEEP : "var(--color-ink-subtle)" }}
             >
               {t.label}
             </div>
             <div
               className="mt-0.5 text-[24px] font-extrabold leading-none tracking-tight"
-              style={{ color: t.accent ? ORANGE_DEEP : "var(--color-ink-strong)" }}
+              style={{ color: t.accent ? ACCENT_DEEP : "var(--color-ink-strong)" }}
             >
               {t.value}
             </div>
-          </div>
+          </button>
         ))}
       </div>
+
+      {/* One detail view per KPI, built from the same rows that were counted. */}
+      {tiles
+        .filter((t) => t.label === open)
+        .map((t) => (
+          <KpiDetail
+            key={t.label}
+            title={t.label}
+            count={t.value}
+            rows={t.rows}
+            empty={t.empty}
+            onClose={() => setOpen(null)}
+          />
+        ))}
     </section>
+  );
+}
+
+/** The list behind a KPI — names first, because that is what was asked for. */
+export function KpiDetail({
+  title,
+  count,
+  rows,
+  empty,
+  onClose,
+}: {
+  title: string;
+  count: string | number;
+  rows: DetailRow[];
+  empty: string;
+  onClose: () => void;
+}) {
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[85] flex items-start justify-center overflow-y-auto p-6 max-md:p-3"
+      style={{ background: "rgba(15,23,42,0.35)", backdropFilter: "blur(2px)" }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${title} details`}
+        className="wg-rise mt-[8vh] w-full max-w-[640px] rounded-[22px] bg-surface-card p-5"
+        style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline), 0 30px 70px -30px rgba(15,23,42,0.45)" }}
+      >
+        <div className="mb-3 flex items-center justify-between gap-2 border-b border-hairline pb-3">
+          <h2 className="text-[16px] font-extrabold text-ink-strong">
+            {title} <span className="text-ink-subtle">— {count}</span>
+          </h2>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="rounded-lg p-2 text-ink-subtle transition-colors hover:bg-black/5 hover:text-ink-strong"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {rows.length === 0 ? (
+          <p className="px-1 py-8 text-center text-[13px] text-ink-subtle">{empty}</p>
+        ) : (
+          <ul className="max-h-[60vh] overflow-y-auto">
+            {rows.map((r, i) => (
+              <li
+                key={`${r.name}-${i}`}
+                className="flex items-center justify-between gap-3 border-b border-hairline py-2.5 last:border-b-0"
+              >
+                <span className="min-w-0">
+                  <span className="block truncate text-[13.5px] font-bold text-ink-strong">{r.name}</span>
+                  {r.meta && <span className="block truncate text-[12px] text-ink-subtle">{r.meta}</span>}
+                </span>
+                {r.right && (
+                  <span className="shrink-0 tabular-nums text-[12.5px] font-semibold text-ink-soft">{r.right}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -632,7 +845,7 @@ function SectionCard({
             type="button"
             onClick={onAdd}
             className="wg-btn inline-flex items-center gap-1.5 rounded-pill px-3.5 py-1.5 text-[13px] font-bold text-white"
-            style={{ background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})` }}
+            style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
           >
             <Plus size={14} strokeWidth={2.8} /> Add
           </button>
@@ -754,6 +967,9 @@ function SectionCard({
           </tbody>
         </table>
       </div>
+
     </section>
   );
 }
+
+

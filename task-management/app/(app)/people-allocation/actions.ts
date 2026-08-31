@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   paPeople,
@@ -11,7 +11,7 @@ import {
   hhAccessGrants,
   hhAccessActivity,
 } from "@/db/schema";
-import { and, lt, eq as eqOp } from "drizzle-orm";
+import { and, eq as eqOp } from "drizzle-orm";
 import {
   canAddPerson,
   canEditPerson,
@@ -27,6 +27,7 @@ import {
   HH_PARTICIPANT_CALL_CODES,
   HH_CALL_TYPES,
   HH_BATCHED_SECTIONS,
+  hhMembersFor,
   HH_DAYS,
   hhAccessRole,
   hhAccessSections,
@@ -39,6 +40,71 @@ import {
 type Result<T = unknown> = ({ ok: true } & T) | { ok: false; error: string };
 
 const fail = (e: unknown): string => (e as Error)?.message ?? "Something went wrong";
+
+/**
+ * A deleted participant, whole — the row plus the weekly calls that hung off
+ * it. Handed back by deleteParticipant so an Undo has something to restore
+ * from; see restoreParticipant.
+ *
+ * RAW COLUMNS, not the Drizzle row type. pa_entries carries columns db/schema
+ * does not declare (highlight, note, status), and a snapshot taken through the
+ * typed table would silently drop them — an Undo that loses three columns is
+ * not the restore it claims to be. `select *` keeps every column the table
+ * actually has, including any added to it later.
+ */
+export interface DeletedParticipant {
+  entry: Record<string, unknown>;
+  calls: Record<string, unknown>[];
+}
+
+/**
+ * A deleted ambassador, whole — the row plus its weekly calls. Same shape and
+ * same reasoning as DeletedParticipant above: RAW COLUMNS, so a column
+ * db/schema does not declare still survives the round trip.
+ */
+export interface DeletedAmbassador {
+  ambassador: Record<string, unknown>;
+  calls: Record<string, unknown>[];
+}
+
+/** A bare lowercase identifier — nothing that could close a quoted column. */
+const COLUMN_RE = /^[a-z_][a-z0-9_]*$/;
+
+/**
+ * One INSERT, built from whatever columns the snapshot actually carries.
+ *
+ * The snapshot round-trips through the CLIENT, so its KEYS are untrusted input.
+ * Only bare identifiers survive the filter — no quotes, spaces or parentheses
+ * — so a key cannot close the identifier and append SQL of its own. Values are
+ * left as bound parameters and are never inlined.
+ */
+function insertRow(
+  table: "pa_entries" | "pa_calls" | "pa_ambassadors",
+  row: Record<string, unknown>,
+) {
+  const keys = Object.keys(row).filter((k) => COLUMN_RE.test(k) && row[k] !== undefined);
+  if (keys.length === 0) return null;
+  const cols = sql.raw(keys.map((k) => `"${k}"`).join(", "));
+  const values = sql.join(
+    keys.map((k) => {
+      const v = row[k];
+      // An ARRAY column (call_types) must bind as ONE value. Handed a JS array,
+      // the driver expands it into a parameter PER ELEMENT — so a row with
+      // three call types produced 22 values for 20 columns and the insert
+      // failed, which is what broke Undo. ARRAY[...] keeps every element a
+      // bound parameter while staying a single value in the column list.
+      if (Array.isArray(v)) {
+        return sql`ARRAY[${sql.join(
+          v.map((x) => sql`${x as never}`),
+          sql`, `,
+        )}]::text[]`;
+      }
+      return sql`${v as never}`;
+    }),
+    sql`, `,
+  );
+  return sql`insert into ${sql.raw(table)} (${cols}) values (${values}) on conflict (id) do nothing`;
+}
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const SECTIONS: readonly string[] = ALLOCATION_CATEGORIES.map((c) => c.code);
 
@@ -88,6 +154,8 @@ export async function removePerson(id: string): Promise<Result> {
 
 /** Add one row under a person's section. */
 export interface WeeklyCallInput {
+  /** Which weekly call this is — "1".."4". Stored as the row's seq. */
+  callNo?: string;
   callType: string;
   day: string;
   durationMin: number;
@@ -103,11 +171,41 @@ export async function addEntry(input: {
   personId?: string;
   personName?: string;
   personKind?: string;
-  section: string;
+  /**
+   * The product this row sits under, or null when the form did not ask. The
+   * column is nullable by design ("null until a Product is chosen"), and All
+   * Participants adds clients without one — see EntryForm's showProduct.
+   */
+  section?: string | null;
+  /** The weekday this row sits on (mon..sun), when the form asked for it. */
+  day?: string | null;
+  /**
+   * The KIND of call this row carries (HH_CALL_TYPES, or anything the managed
+   * `hh.call_type` list has since added). Null when the form did not ask.
+   *
+   * Separate from `calls`: those are the weekly call ROWS in pa_calls, each
+   * needing a day and a duration. This is the single value on the entry itself
+   * — the column the All Participants table edits in place.
+   */
+  callType?: string | null;
+  /**
+   * Several call types at once. The FIRST also lands in `callType`, so every
+   * reader that knows only about the single column keeps working.
+   */
+  callTypes?: string[];
+  /** Which list the row belongs to. Defaults to All Participants (0218). */
+  origin?: "participants" | "dropdown_master";
   name: string;
   batchNo?: string | null;
+  keyNote?: string | null;
   startDate?: string | null;
   endDate?: string | null;
+  /**
+   * Whether the nightly sweep may remove this participant once their batch is
+   * over (0220). Defaults to ON, matching the form's own default — a form that
+   * shows the switch already ON must not save it OFF by omission.
+   */
+  autoDeleteAfterEndDate?: boolean;
   calls?: WeeklyCallInput[];
 }): Promise<Result<{ id: string }>> {
   const limited = await guard();
@@ -115,7 +213,16 @@ export async function addEntry(input: {
 
   const name = (input.name ?? "").trim();
   if (!name) return { ok: false, error: "Name is required" };
-  if (!SECTIONS.includes(input.section)) return { ok: false, error: "Unknown section" };
+  // ABSENT is allowed; WRONG is not. A form that offers no Product sends null,
+  // while one that does must send a section this module actually has.
+  const section = input.section ?? null;
+  if (section !== null && !SECTIONS.includes(section)) return { ok: false, error: "Unknown section" };
+  const day = input.day ?? null;
+  if (day && !HH_DAYS.some((d) => d.code === day)) return { ok: false, error: "Pick a day" };
+
+  // One list, deduped and blank-free. `callType` is folded in as the first so
+  // a caller may send either shape and get the same row.
+  const types = [...new Set([input.callType ?? "", ...(input.callTypes ?? [])].map((c) => c.trim()).filter(Boolean))];
 
   try {
     let personId = input.personId ?? "";
@@ -153,13 +260,27 @@ export async function addEntry(input: {
       .insert(paEntries)
       .values({
         personId,
-        section: input.section,
+        section,
+        day,
+        // Trimmed to null so "no call type" and "an empty string" cannot become
+        // two different ways of meaning the same thing.
+        callType: types[0] ?? null,
+        callTypes: types,
+        origin: input.origin ?? "participants",
         name,
         // Batch No. belongs to PS and BSS only; ignored elsewhere rather than
-        // stored against a product that has no batches.
-        batchNo: HH_BATCHED_SECTIONS.includes(input.section) ? input.batchNo?.trim() || null : null,
+        // stored against a product that has no batches. No section at all means
+        // no batch either.
+        batchNo:
+          section && HH_BATCHED_SECTIONS.includes(section) ? input.batchNo?.trim() || null : null,
+        // Null rather than "" when the note was left blank, so "no note" and
+        // "a note somebody cleared" do not become the same value.
+        keyNote: input.keyNote?.trim() || null,
         startDate: input.startDate || null,
         endDate: input.endDate || null,
+        // `?? true`, not `|| true` — an explicit false from the form is a real
+        // answer and has to survive. The default matches the switch's default.
+        autoDeleteAfterEndDate: input.autoDeleteAfterEndDate ?? true,
       })
       .returning({ id: paEntries.id });
 
@@ -168,14 +289,19 @@ export async function addEntry(input: {
       await db.insert(paCalls).values(
         calls.map((c, i) => ({
           entryId: row!.id,
-          seq: i + 1,
+          // The chosen Call No IS the sequence; the position is the fallback
+          // for a call saved before that field existed.
+          seq: Number(c.callNo) || i + 1,
           callType: c.callType,
           day: c.day,
           durationMin: Number.isFinite(c.durationMin) ? Math.max(0, Math.trunc(c.durationMin)) : 0,
         })),
       );
     }
-    revalidatePath("/people-allocation");
+    // "layout", so the CHILD pages refresh too — All Participants and DropDown
+    // Master both list what this creates, and a bare path revalidates only
+    // /people-allocation itself, leaving the new row invisible on both.
+    revalidatePath("/people-allocation", "layout");
     return { ok: true, id: row!.id };
   } catch (e) {
     return { ok: false, error: fail(e) };
@@ -188,7 +314,56 @@ export async function setEntryHold(id: string, onHold: boolean): Promise<Result>
   if (limited) return limited;
   try {
     await db.update(paEntries).set({ onHold, updatedAt: new Date() }).where(eq(paEntries.id, id));
-    revalidatePath("/people-allocation");
+    // "layout" — DropDown Master is a child page and lists the same rows.
+    revalidatePath("/people-allocation", "layout");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
+ * Edit a whole DropDown Master row at once.
+ *
+ * The `setParticipant*` actions each change ONE field, which is right for the
+ * in-place table cells. The Edit dialog changes several together, and doing
+ * that as five round trips would leave a half-saved row if one failed.
+ */
+export async function updateEntry(
+  id: string,
+  input: {
+    name: string;
+    section: string | null;
+    batchNo: string | null;
+    callTypes: string[];
+    keyNote: string | null;
+  },
+): Promise<Result> {
+  const limited = await guardParticipantEdit();
+  if (limited) return limited;
+
+  const name = (input.name ?? "").trim();
+  if (!name) return { ok: false, error: "Name is required" };
+  const section = input.section ?? null;
+  if (section !== null && !SECTIONS.includes(section)) return { ok: false, error: "Unknown section" };
+
+  const types = [...new Set((input.callTypes ?? []).map((c) => c.trim()).filter(Boolean))];
+
+  try {
+    await db
+      .update(paEntries)
+      .set({
+        name,
+        section,
+        // Batch belongs to PS and BSS only — the same rule addEntry applies.
+        batchNo: section && HH_BATCHED_SECTIONS.includes(section) ? input.batchNo?.trim() || null : null,
+        callType: types[0] ?? null,
+        callTypes: types,
+        keyNote: input.keyNote?.trim() || null,
+        updatedAt: new Date(),
+      })
+      .where(eq(paEntries.id, id));
+    revalidatePath("/people-allocation", "layout");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: fail(e) };
@@ -204,12 +379,43 @@ export async function setEntryHold(id: string, onHold: boolean): Promise<Result>
 export async function sweepExpiredEntries(): Promise<Result<{ removed: number }>> {
   await requireUser();
   try {
-    const today = new Date().toISOString().slice(0, 10);
-    const gone = await db
-      .delete(paEntries)
-      .where(and(lt(paEntries.endDate, today), eqOp(paEntries.onHold, false)))
-      .returning({ id: paEntries.id });
-    if (gone.length) revalidatePath("/people-allocation");
+    // THE SAME THREE CONDITIONS AS /api/cron/hh-auto-delete, deliberately.
+    //
+    // This used to delete on `end_date < today AND NOT on_hold` alone — no
+    // batch check and no opt-in — so a participant vanished the morning after
+    // their end date whether or not their batch was over, with no Undo and no
+    // record of what went. It ran on EVERY page load, which is what made that
+    // dangerous rather than merely wrong.
+    //
+    // A passed end date is not on its own a reason to delete anybody. The rule
+    // is: the BATCH has ended, AND this row's END DATE has passed, AND
+    // auto-delete is ENABLED on the row (0220). Keeping the rule identical in
+    // both places is the point — two sweeps that disagreed would mean the
+    // answer depended on whether somebody happened to open the page.
+    const gone = (await db.execute(sql`
+      DELETE FROM pa_entries e
+       WHERE e.id IN (
+         SELECT c.id
+           FROM pa_entries c
+          WHERE c.origin = 'participants'
+            AND c.auto_delete_after_end_date
+            AND c.end_date IS NOT NULL
+            AND c.end_date < (now() AT TIME ZONE 'Asia/Kolkata')::date
+            AND c.section IS NOT NULL
+            AND c.batch_no IS NOT NULL
+            AND NOT EXISTS (
+                  SELECT 1
+                    FROM pa_entries s
+                   WHERE s.origin = 'participants'
+                     AND s.section = c.section
+                     AND s.batch_no = c.batch_no
+                     AND (s.end_date IS NULL
+                          OR s.end_date >= (now() AT TIME ZONE 'Asia/Kolkata')::date)
+                )
+       )
+      RETURNING e.id
+    `)) as unknown as { id: string }[];
+    if (gone.length) revalidatePath("/people-allocation", "layout");
     return { ok: true, removed: gone.length };
   } catch (e) {
     return { ok: false, error: fail(e) };
@@ -247,6 +453,12 @@ export async function upsertAmbassador(input: {
   email?: string | null;
   phone?: string | null;
   notes?: string | null;
+  /**
+   * The reporting member this record is filed against. Must be one of the
+   * people who report to THIS ambassador — checked below against HH_REPORTING,
+   * not merely against the flat list of everyone who reports to somebody.
+   */
+  reportingMember?: string | null;
   products?: string[];
   batchNo?: string | null;
   startDate?: string | null;
@@ -258,6 +470,20 @@ export async function upsertAmbassador(input: {
   const name = (input.name ?? "").trim();
   if (!name) return { ok: false, error: "Ambassador name is required" };
 
+  /**
+   * THE MANAGER → REPORTING PAIRING IS ENFORCED HERE.
+   *
+   * The form filters its dropdown to the chosen ambassador's people, but a
+   * filtered dropdown is a convenience, not a rule — this action is reachable
+   * without it, and the pairing is a fact about the org chart rather than a
+   * property of one screen. HH_REPORTING is the single source for it, and it is
+   * filed under the ambassador's full name — the same string stored here.
+   */
+  const reportingMember = input.reportingMember?.trim() || null;
+  if (reportingMember && !hhMembersFor(name).includes(reportingMember)) {
+    return { ok: false, error: `${reportingMember} does not report to ${name}` };
+  }
+
   const products = (input.products ?? []).filter((c) => SECTIONS.includes(c));
   for (const [label, v] of [["Start Date", input.startDate], ["End Date", input.endDate]] as const) {
     if (v && !DATE_RE.test(v)) return { ok: false, error: `${label} must be a full date` };
@@ -268,6 +494,7 @@ export async function upsertAmbassador(input: {
     email: input.email?.trim() || null,
     phone: input.phone?.trim() || null,
     notes: input.notes?.trim() || null,
+    reportingMember,
     products,
     // Batch No. only means something for PS and BSS, as everywhere else.
     batchNo: products.some((c) => HH_BATCHED_SECTIONS.includes(c)) ? input.batchNo?.trim() || null : null,
@@ -288,11 +515,18 @@ export async function upsertAmbassador(input: {
     if (input.calls) {
       await db.delete(paCalls).where(eq(paCalls.ambassadorId, id));
       const calls = input.calls.filter((c) => c.callType && c.day);
+      // Call No IS the row.s seq. Two calls cannot share one: pa_calls has a
+      // UNIQUE (ambassador_id, seq), so a duplicate would fail as a raw
+      // constraint error the form could not explain. Caught here instead.
+      const nos = calls.map((c, i) => Number(c.callNo) || i + 1);
+      if (new Set(nos).size !== nos.length) {
+        return { ok: false, error: "Each weekly call needs a different Call No." };
+      }
       if (calls.length > 0) {
         await db.insert(paCalls).values(
           calls.map((c, i) => ({
             ambassadorId: id,
-            seq: i + 1,
+            seq: nos[i]!,
             callType: c.callType,
             day: c.day,
             durationMin: Number.isFinite(c.durationMin) ? Math.max(0, Math.trunc(c.durationMin)) : 0,
@@ -323,12 +557,65 @@ export async function setAmbassadorHold(id: string, onHold: boolean): Promise<Re
   }
 }
 
-export async function removeAmbassador(id: string): Promise<Result> {
+export async function removeAmbassador(id: string): Promise<Result<{ deleted: DeletedAmbassador | null }>> {
   const limited = await guard();
   if (limited) return limited;
   try {
+    // Read the row AND its weekly calls BEFORE deleting. pa_calls cascades off
+    // pa_ambassadors, so once the delete has run there is nothing left to
+    // describe — exactly as deleteParticipant does it.
+    const found = (await db.execute(
+      sql`select * from pa_ambassadors where id = ${id}`,
+    )) as unknown as Record<string, unknown>[];
+    // Spread to PLAIN objects: the driver's own row objects carry
+    // non-enumerable extras that do not survive the server-action boundary.
+    const ambassador = found[0] ? { ...found[0] } : null;
+    const rawCalls = ambassador
+      ? ((await db.execute(
+          sql`select * from pa_calls where ambassador_id = ${id}`,
+        )) as unknown as Record<string, unknown>[])
+      : [];
+    const calls = Array.from(rawCalls, (c) => ({ ...c }));
+
     await db.delete(paAmbassadors).where(eq(paAmbassadors.id, id));
     revalidatePath("/people-allocation/ambassadors");
+    revalidatePath("/people-allocation");
+    return { ok: true, deleted: ambassador ? { ambassador, calls } : null };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
+ * Put back an ambassador the Undo window still covers — the row and the weekly
+ * calls that hung off it.
+ *
+ * `on conflict (id) do nothing` inside insertRow makes this safe to run twice:
+ * a second Undo lands on a row that already exists and changes nothing.
+ */
+export async function restoreAmbassador(deleted: DeletedAmbassador): Promise<Result> {
+  const limited = await guard();
+  if (limited) return limited;
+
+  const ambassador = deleted?.ambassador;
+  const ambassadorId = ambassador?.id;
+  if (!ambassador || typeof ambassadorId !== "string") {
+    return { ok: false, error: "Nothing to restore" };
+  }
+
+  try {
+    const restore = insertRow("pa_ambassadors", ambassador);
+    if (!restore) return { ok: false, error: "Nothing to restore" };
+    await db.execute(restore);
+    // Only calls that belong to THIS ambassador: the snapshot is client-held,
+    // and a call pointing anywhere else is not this row's to restore.
+    for (const call of deleted.calls ?? []) {
+      if (!call || call.ambassador_id !== ambassadorId) continue;
+      const restoreCall = insertRow("pa_calls", call);
+      if (restoreCall) await db.execute(restoreCall);
+    }
+    revalidatePath("/people-allocation/ambassadors");
+    revalidatePath("/people-allocation");
     return { ok: true };
   } catch (e) {
     return { ok: false, error: fail(e) };
@@ -496,6 +783,19 @@ export async function updateAccessActivity(
   }
 }
 
+/** Suspend an access activity, or put it back in force. */
+export async function setAccessActivityHold(id: string, onHold: boolean): Promise<Result> {
+  const limited = await guard();
+  if (limited) return limited;
+  try {
+    await db.update(hhAccessActivity).set({ onHold }).where(eq(hhAccessActivity.id, id));
+    revalidatePath("/people-allocation", "layout");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
 export async function removeAccessActivity(id: string): Promise<Result> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id);
@@ -648,17 +948,17 @@ async function guardParticipantEdit() {
   return null;
 }
 
-/** Set the Call a participant sits on. "" clears it. */
-export async function setParticipantCall(id: string, callType: string): Promise<Result> {
+/** Set WHICH of the week's calls a participant sits on — 1..4. "" clears it. */
+export async function setParticipantCall(id: string, callNo: string): Promise<Result> {
   const limited = await guardParticipantEdit();
   if (limited) return limited;
-  if (callType && !HH_PARTICIPANT_CALL_CODES.includes(callType)) {
+  if (callNo && !HH_PARTICIPANT_CALL_CODES.includes(callNo)) {
     return { ok: false, error: "Pick a call between 1 and 4" };
   }
   try {
     await db
       .update(paEntries)
-      .set({ callType: callType || null, updatedAt: new Date() })
+      .set({ callNo: callNo || null, updatedAt: new Date() })
       .where(eq(paEntries.id, id));
     revalidatePath("/people-allocation/participants");
     revalidatePath("/people-allocation");
@@ -687,6 +987,26 @@ export async function setParticipantDuration(id: string, minutes: number | null)
     await db
       .update(paEntries)
       .set({ durationMin: minutes === null ? null : Math.trunc(minutes), updatedAt: new Date() })
+      .where(eq(paEntries.id, id));
+    revalidatePath("/people-allocation/participants");
+    revalidatePath("/people-allocation");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/** Set WHAT KIND of call it is — an HH_CALL_TYPES code. "" clears it. */
+export async function setParticipantCallType(id: string, callType: string): Promise<Result> {
+  const limited = await guardParticipantEdit();
+  if (limited) return limited;
+  if (callType && !HH_CALL_TYPES.some((c) => c.code === callType)) {
+    return { ok: false, error: "Pick a call type" };
+  }
+  try {
+    await db
+      .update(paEntries)
+      .set({ callType: callType || null, updatedAt: new Date() })
       .where(eq(paEntries.id, id));
     revalidatePath("/people-allocation/participants");
     revalidatePath("/people-allocation");
@@ -727,7 +1047,7 @@ export async function setParticipantName(id: string, name: string): Promise<Resu
  * Enforced here and not merely hidden in the UI: a hidden button is a courtesy,
  * and this action is reachable without one.
  */
-export async function deleteParticipant(id: string): Promise<Result> {
+export async function deleteParticipant(id: string): Promise<Result<{ deleted: DeletedParticipant | null }>> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id);
   if (limited) return limited;
@@ -735,7 +1055,68 @@ export async function deleteParticipant(id: string): Promise<Result> {
     return { ok: false, error: "Only Manan and Ruchita can delete participants" };
   }
   try {
+    // Read the row AND its calls before deleting. pa_calls cascades off
+    // pa_entries, so once the delete has run there is nothing left to describe
+    // — the snapshot has to be taken while the row still exists.
+    const found = (await db.execute(
+      sql`select * from pa_entries where id = ${id}`,
+    )) as unknown as Record<string, unknown>[];
+    // Spread to a PLAIN object/array: the driver's own row objects carry
+    // non-enumerable extras that do not survive the server-action boundary.
+    const entry = found[0] ? { ...found[0] } : null;
+    const rawCalls = entry
+      ? ((await db.execute(
+          sql`select * from pa_calls where entry_id = ${id}`,
+        )) as unknown as Record<string, unknown>[])
+      : [];
+    const calls = Array.from(rawCalls, (c) => ({ ...c }));
+
     await db.delete(paEntries).where(eq(paEntries.id, id));
+    revalidatePath("/people-allocation/participants");
+    revalidatePath("/people-allocation");
+    return { ok: true, deleted: entry ? { entry, calls } : null };
+  } catch (e) {
+    return { ok: false, error: fail(e) };
+  }
+}
+
+/**
+ * Put a deleted participant back, from the snapshot the delete handed out.
+ *
+ * SAME IDS, same values. A restore that inserted a fresh row would leave the
+ * caller looking at a different participant that merely reads the same, so the
+ * entry and every call go back under the id they had. onConflictDoNothing
+ * covers a double-click on Undo, which must not raise a duplicate-key error.
+ *
+ * Guarded by the DELETE predicate, not the edit one: this is reachable only by
+ * someone who was allowed to delete the row in the first place, and undoing
+ * one's own delete is part of that same permission.
+ */
+export async function restoreParticipant(deleted: DeletedParticipant): Promise<Result> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id);
+  if (limited) return limited;
+  if (!canDeleteParticipant(me)) {
+    return { ok: false, error: "Only Manan and Ruchita can restore participants" };
+  }
+
+  const entry = deleted?.entry;
+  const entryId = entry?.id;
+  if (!entry || typeof entryId !== "string" || !entry.person_id) {
+    return { ok: false, error: "Nothing to restore" };
+  }
+
+  try {
+    const restoreEntry = insertRow("pa_entries", entry);
+    if (!restoreEntry) return { ok: false, error: "Nothing to restore" };
+    await db.execute(restoreEntry);
+    // Only calls that belong to THIS entry: the snapshot is client-held, and a
+    // call pointing anywhere else is not this row's to restore.
+    for (const call of deleted.calls ?? []) {
+      if (!call || call.entry_id !== entryId) continue;
+      const restoreCall = insertRow("pa_calls", call);
+      if (restoreCall) await db.execute(restoreCall);
+    }
     revalidatePath("/people-allocation/participants");
     revalidatePath("/people-allocation");
     return { ok: true };

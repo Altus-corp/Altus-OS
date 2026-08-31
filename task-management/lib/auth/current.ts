@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import type { Route } from "next";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
+import { withRetry } from "@/lib/db/with-timeout";
 import { employees, type Employee } from "@/db/schema";
 import { readSession } from "@/lib/auth/session";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
@@ -14,17 +15,27 @@ import { isSuperAdmin } from "@/lib/auth/super-admin";
  *
  * This is the single most-used query in the app — the root layout and every
  * authed request resolve it. It is React-`cache()`d, so the lookup runs at most
- * ONCE per request and the healthy result is reused everywhere. We load it
- * DIRECTLY (no timeout/retry wrapper): a slow read just takes a little longer
- * and completes — wrapping it in a hard timeout turned slow-but-fine reads into
- * thrown errors under load, which surfaced as "We hit a snag" / failed actions.
+ * ONCE per request and the healthy result is reused everywhere.
+ *
+ * GENEROUS RETRY, not a hard timeout. A hard timeout was tried and reverted:
+ * it turned slow-but-fine reads into thrown "We hit a snag" pages under load.
+ * But unwrapped, this query is where the app HANGS — against the Supabase
+ * pooler a bounced connection neither resolves nor throws, and because every
+ * authed request waits on this one lookup, a single dead socket held pages for
+ * SEVENTEEN MINUTES (observed, not theoretical).
+ *
+ * The budgets are deliberately long: a healthy read is under 200ms, so 15s
+ * cannot trip on slowness — only on a socket that is never coming back. The
+ * retry then builds a FRESH query promise, which checks out a live connection
+ * and succeeds, so the usual outcome is a slight delay rather than an error.
  */
 export const getCurrentEmployee = cache(async (): Promise<Employee | null> => {
   const claims = await readSession();
   if (!claims) return null;
-  const row = await db.query.employees.findFirst({
-    where: eq(employees.firebaseUid, claims.uid),
-  });
+  const row = await withRetry(
+    () => db.query.employees.findFirst({ where: eq(employees.firebaseUid, claims.uid) }),
+    { timeoutMs: [15000, 25000], attempts: 2, label: "auth.currentEmployee" },
+  );
   return row ?? null;
 });
 

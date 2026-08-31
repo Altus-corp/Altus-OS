@@ -992,30 +992,32 @@ export const HH_PERSON_KINDS = [
 ] as const;
 
 export const HH_EMPLOYEE_NAMES: readonly string[] = [
-  "Dattaram",
-  "Jeevan",
-  "Mishtie",
-  "Mitul",
-  "Namrata",
-  "Parvez",
-  "Prakash",
-  "Raj",
-  "Rohan",
-  "Ruchita",
-  "Rutvisha",
+  // Full names, matching employees.name exactly.
+  "Dattaram Kap",
+  "Jeevan Bharambe",
+  "Mishtie Kanani",
+  "Mitul Mehta",
+  "Namrata Nevgi",
+  "Parvez Khan",
+  "Prakash Kumawat",
+  "Raj Ragpasare",
+  "Rohan Choudhary",
+  "Ruchita Ambre",
+  "Rutvisha Mehta",
 ];
 
 export const HH_INTERN_NAMES: readonly string[] = [
-  "Danyal",
+  // Full names. Hardik has no employee record, so no surname is guessed.
+  "Danyal Sayyed",
   "Hardik",
-  "Krish",
-  "Nandini",
-  "Om",
-  "Proveeka",
+  "Krish Maheshwari",
+  "Nandini Maurya",
+  "Om Jadhav",
+  "Proveeka Makwana",
   "Shreya Randhe",
   "Shreya Shukla",
-  "Suresh",
-  "Vinal",
+  "Suresh Yadav",
+  "Vinal Patil",
 ];
 
 /** The roster a kind draws from — the form asks for this, never for a table. */
@@ -1051,8 +1053,105 @@ export const hhParticipantModuleLabel = (code: string | null | undefined) =>
  * numbered 1–4. Not HH_CALL_TYPES: that names a KIND of call (HH, Tool,
  * Check-in), and this column answers "which one", not "what sort".
  */
+/**
+ * The ambassadors the Add form offers.
+ *
+ * Drawn from the module.s OWN rosters rather than the pa_ambassadors table:
+ * the form files a record AGAINST an ambassador, so the list has to exist
+ * before the first record does. Reading it from the table alone left the
+ * dropdown empty on an empty table, and nothing could ever be added.
+ *
+ * Both rosters, because the brief does not restrict ambassadors to employees --
+ * these are the same 21 people the Hand-holding module already knows, so no new
+ * source of truth is invented here. The screen additionally unions in anyone
+ * already saved as an ambassador, which covers names added since.
+ *
+ * Sorted and de-duplicated: the two rosters are separate lists, and a dropdown
+ * is easier to scan in one alphabetical run than in roster order.
+ */
+export const HH_AMBASSADORS: readonly string[] = [
+  ...new Set([...HH_EMPLOYEE_NAMES, ...HH_INTERN_NAMES]),
+].sort((a, b) => a.localeCompare(b));
+
+/**
+ * The five managers, by FULL name, for the Ambassador dropdown.
+ *
+ * Separate from HH_MANAGERS, which is keyed on the first name because that is
+ * what the reporting structure is filed under. An ambassador is a person on a
+ * record, not a key into a lookup, so it carries the name as written — and each
+ * of these matches an `employees.name` exactly.
+ */
+export const HH_AMBASSADOR_NAMES: readonly { first: string; last: string }[] = [
+  { first: "Mitul", last: "Mehta" },
+  { first: "Ruchita", last: "Ambre" },
+  { first: "Jeevan", last: "Bharambe" },
+  { first: "Rutvisha", last: "Mehta" },
+  { first: "Rohan", last: "Choudhary" },
+];
+
+/** The surname that goes with a first name, so the pair cannot disagree. */
+export const hhAmbassadorLastName = (first: string): string =>
+  HH_AMBASSADOR_NAMES.find((a) => a.first === first)?.last ?? "";
+
 export const HH_PARTICIPANT_CALLS = ["1", "2", "3", "4"] as const;
 export const HH_PARTICIPANT_CALL_CODES: readonly string[] = HH_PARTICIPANT_CALLS;
+
+/**
+ * The reporting structure — each ambassador and the members who report to them.
+ *
+ * FULL NAMES on both sides. These were first names once, which meant the
+ * Ambassador dropdown showed "Mitul Mehta" while the structure was filed under
+ * "Mitul", and every lookup had to split a name to find its key. One form of
+ * the name, used everywhere, removes that seam: `hhMembersFor` now takes the
+ * value the dropdown holds, unchanged.
+ *
+ * Names are written EXACTLY as given. Two do not appear on the rosters above —
+ * "Daniyal Sayyed" (HH_INTERN_NAMES spells it "Danyal") and "Mansi Medhekar"
+ * (on neither roster) — and that is left alone rather than quietly corrected,
+ * because changing a name here changes who is being named. The consequence is
+ * only that hhReportingKind returns null for those two, so they are shown
+ * without an Employee / Intern label. That is the documented behaviour for a
+ * name the rosters do not carry.
+ */
+export const HH_REPORTING: readonly { manager: string; members: readonly string[] }[] = [
+  { manager: "Mitul Mehta", members: ["Raj Ragpasare"] },
+  {
+    manager: "Ruchita Ambre",
+    members: ["Proveeka Makwana", "Mansi Medhekar", "Mishtie Kanani", "Hardik", "Krish Maheshwari"],
+  },
+  {
+    manager: "Jeevan Bharambe",
+    members: ["Shreya Shukla", "Shreya Randhe", "Nandini Maurya", "Vinal Patil", "Daniyal Sayyed"],
+  },
+  {
+    manager: "Rutvisha Mehta",
+    members: ["Namrata Nevgi", "Parvez Khan", "Dattaram Kap", "Prakash Kumawat"],
+  },
+  { manager: "Rohan Choudhary", members: ["Om Jadhav", "Suresh Yadav"] },
+];
+
+/** The managers a Reporting record can be filed under. */
+export const HH_MANAGERS: readonly string[] = HH_REPORTING.map((g) => g.manager);
+
+/** Everyone who reports to someone, across all managers, de-duplicated. */
+export const HH_REPORTING_MEMBERS: readonly string[] = [
+  ...new Set(HH_REPORTING.flatMap((g) => g.members)),
+];
+
+/** The members already filed under one manager. */
+export const hhMembersFor = (manager: string): readonly string[] =>
+  HH_REPORTING.find((g) => g.manager === manager)?.members ?? [];
+
+/**
+ * Employee or Intern for a reporting member — ONLY when the roster already
+ * says so. A name the rosters do not carry returns null and is shown without a
+ * label, rather than being guessed at.
+ */
+export function hhReportingKind(name: string): "employee" | "intern" | null {
+  if (HH_EMPLOYEE_NAMES.includes(name)) return "employee";
+  if (HH_INTERN_NAMES.includes(name)) return "intern";
+  return null;
+}
 
 /** Every name the Participant Name picker offers: both rosters, one list. */
 export const HH_ALL_PERSON_NAMES: readonly string[] = [...HH_EMPLOYEE_NAMES, ...HH_INTERN_NAMES];

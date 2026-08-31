@@ -6788,6 +6788,11 @@ export const paAmbassadors = pgTable("pa_ambassadors", {
   endDate: date("end_date"),
   onHold: boolean("on_hold").notNull().default(false),
   isActive: boolean("is_active").notNull().default(true),
+  /** Superseded by reportingMember (0215). Kept so no value is destroyed. */
+  report: text("report"),
+  /** The reporting MEMBER this record is filed against (HH_REPORTING_MEMBERS).
+   *  Named for the person it holds -- "report" alone reads as a report TYPE. */
+  reportingMember: text("reporting_member"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -6807,12 +6812,29 @@ export const paEntries = pgTable(
     endDate: date("end_date"),
     /** PS / BSS only — the batch this participant belongs to. */
     batchNo: text("batch_no"),
+    /** Free text from the Add form's "Add Key Note". Null when none was written. */
+    keyNote: text("key_note"),
     /** On hold: excluded from participant counts and weekly hours. */
     onHold: boolean("on_hold").notNull().default(false),
     /** Which weekday this participant sits on (mon..sun). Null until chosen. */
     day: text("day"),
-    /** Which call this participant sits on (HH_CALL_TYPES). Null until chosen. */
+    /** Which of the week's calls this row is — "1".."4". Null until chosen. */
+    callNo: text("call_no"),
+    /** What KIND of call it is (HH_CALL_TYPES). Null until chosen.
+     *  The FIRST of `callTypes`; kept so every existing reader is unchanged. */
     callType: text("call_type"),
+    /** Every call type this entry carries — the first is `callType` (0217). */
+    callTypes: text("call_types").array().notNull().default([]),
+    /** Which list this row belongs to: participants | dropdown_master (0218). */
+    origin: text("origin").notNull().default("participants"),
+    /**
+     * May the nightly sweep delete this row once its batch is over? (0220)
+     *
+     * Only ever read by /api/cron/hh-auto-delete, and only alongside two other
+     * conditions — the batch has ended AND this row's end date has passed. On
+     * its own it deletes nothing; it is permission, not a trigger.
+     */
+    autoDeleteAfterEndDate: boolean("auto_delete_after_end_date").notNull().default(true),
     /** That call's length in MINUTES. Shown as HH:MM; stored as a quantity. */
     durationMin: integer("duration_min"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -6847,11 +6869,42 @@ export const hhAccessActivity = pgTable(
     day: text("day").notNull(),
     occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull().defaultNow(),
     description: text("description"),
+    /** Suspended rather than deleted — the log keeps who was given what (0219). */
+    onHold: boolean("on_hold").notNull().default(false),
     createdBy: uuid("created_by").references(() => employees.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("hh_access_activity_role_idx").on(t.role)],
 );
+
+/**
+ * Editable dropdown options (migration 0204). A set with no rows here falls
+ * back to its list in db/enums.ts, so an empty table means "as shipped".
+ */
+export const hhOptions = pgTable(
+  "hh_options",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Which list this belongs to — hh.product, hh.call_no, hh.call_type, … */
+    setKey: text("set_key").notNull(),
+    /** The STORED value. Rows reference it, so it must not change. */
+    code: text("code").notNull(),
+    /** What the dropdown shows. Safe to rename. */
+    label: text("label").notNull(),
+    sortOrder: integer("sort_order").notNull().default(0),
+    /** Retired rather than deleted, so stored values still resolve. */
+    isActive: boolean("is_active").notNull().default(true),
+    createdById: uuid("created_by").references(() => employees.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("hh_options_set_code_uq").on(t.setKey, t.code),
+    index("hh_options_set_sort_idx").on(t.setKey, t.sortOrder),
+  ],
+);
+
+export type HhOption = typeof hhOptions.$inferSelect;
 
 export const hhAccessGrants = pgTable(
   "hh_access_grants",

@@ -2,13 +2,14 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { X, Crown, User, Info, Trash2, FileText, ChevronDown, Undo2, UserRoundPlus } from "lucide-react";
+import { X, Crown, User, Info, Trash2, FileText, ChevronDown, Undo2, UserRoundPlus, Pencil, PauseCircle, PlayCircle } from "lucide-react";
 import {
   HH_ACCESS_ROLES,
   HH_ACCESS_MODULES,
   hhAccessRole,
   HH_ACCESS_SECTIONS,
   hhAccessSectionLabel,
+  hhAccessModule,
   hhActionsFor,
   hhNamesFor,
 } from "@/db/enums";
@@ -17,6 +18,7 @@ import {
   addAccessActivity,
   removeAccessActivity,
   updateAccessActivity,
+  setAccessActivityHold,
 } from "@/app/(app)/people-allocation/actions";
 import type { AccessActivity } from "@/lib/queries/people-allocation";
 
@@ -39,12 +41,12 @@ import type { AccessActivity } from "@/lib/queries/people-allocation";
 /** How long a deleted entry can be taken back. */
 const UNDO_WINDOW_MS = 10_000;
 
-const ORANGE = "#ea580c";
-const ORANGE_DEEP = "#c2410c";
+const ACCENT = "var(--color-altus-red)";
+const ACCENT_DEEP = "var(--color-altus-red-deep)";
 const RED = "var(--color-altus-red)";
 
 const inputCls =
-  "w-full rounded-xl border border-hairline-strong bg-surface-card px-3 py-2.5 text-[14px] text-ink-strong outline-none transition placeholder:text-ink-subtle focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40";
+  "w-full rounded-xl border border-hairline-strong bg-surface-card px-3 py-2.5 text-[14px] text-ink-strong outline-none transition placeholder:text-ink-subtle focus:border-transparent focus:ring-2 focus:ring-[#E10600]/40";
 
 const labelCls = "mb-1.5 block text-[12.5px] font-bold text-ink-strong";
 
@@ -148,7 +150,7 @@ function RowSelect({
   return (
     <span className="relative block">
       <select
-        className="w-full appearance-none rounded-lg border border-hairline-strong bg-surface-card px-2.5 py-1.5 pr-7 text-[13px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40 disabled:opacity-60"
+        className="w-full appearance-none rounded-lg border border-hairline-strong bg-surface-card px-2.5 py-1.5 pr-7 text-[13px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#E10600]/40 disabled:opacity-60"
         value={value}
         disabled={disabled}
         aria-label={ariaLabel}
@@ -193,7 +195,7 @@ function RowDescription({
   return (
     <input
       type="text"
-      className="w-full rounded-lg border border-hairline-strong bg-surface-card px-2.5 py-1.5 text-[13px] text-ink-strong outline-none transition placeholder:text-ink-subtle focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40 disabled:opacity-60"
+      className="w-full rounded-lg border border-hairline-strong bg-surface-card px-2.5 py-1.5 text-[13px] text-ink-strong outline-none transition placeholder:text-ink-subtle focus:border-transparent focus:ring-2 focus:ring-[#E10600]/40 disabled:opacity-60"
       value={draft}
       disabled={disabled}
       placeholder="Add a description"
@@ -241,8 +243,10 @@ export function AccessDialog({
   const [description, setDescription] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [pending, startTransition] = React.useTransition();
+  /** Hold flipped locally, ahead of the refetch. */
+  const [holdOverride, setHoldOverride] = React.useState<Record<string, boolean>>({});
   /** Rows whose delete is counting down. Held whole, so Undo needs no re-read. */
-  const [pendingDeletes, setPending] = React.useState<{ row: AccessActivity; at: number }[]>([]);
+  const [pendingDeletes, setPending] = React.useState<{ row: AccessActivity; ids: string[]; at: number }[]>([]);
   /**
    * Ids whose countdown has finished and whose delete is now in flight. They
    * stay hidden: the row is still in `activity` until the server confirms and
@@ -272,7 +276,7 @@ export function AccessDialog({
    */
   const secondsLeft = (at: number) =>
     Math.min(UNDO_WINDOW_MS / 1000, Math.max(0, Math.ceil((UNDO_WINDOW_MS - (now - at)) / 1000)));
-  const pendingIds = new Set([...pendingDeletes.map((p) => p.row.id), ...committing]);
+  const pendingIds = new Set([...pendingDeletes.flatMap((p) => p.ids), ...committing]);
 
   /**
    * Leaving with a countdown still running COMMITS it: the user pressed Delete
@@ -281,11 +285,7 @@ export function AccessDialog({
   React.useEffect(() => {
     const running = timers.current;
     return () => {
-      running.forEach((timer, id) => {
-        clearTimeout(timer);
-        // Not undone, so it stands: finish the deletion rather than lose it.
-        void removeAccessActivity(id);
-      });
+      running.forEach((timer) => clearTimeout(timer));
       running.clear();
     };
   }, []);
@@ -395,42 +395,61 @@ export function AccessDialog({
    */
   function removeStored(row: AccessActivity) {
     setError(null);
-    // Seed the clock from the same reading the window is measured from, so the
-    // bar opens at a full 10s rather than waiting for the interval's first tick.
-    // This is a CLICK HANDLER, not render — a timed undo has to read the clock
-    // somewhere, and this is the moment it starts from.
-    // eslint-disable-next-line react-hooks/purity
+    // ONE ROW, by its own id. Each row is an independent participant+module
+    // record: deleting Om's Ambassadors line must leave his Hand-holding and
+    // Development lines exactly where they are.
+    // eslint-disable-next-line react-hooks/purity -- click handler, not render.
     const at = Date.now();
     setNow(at);
-    setPending((list) => [...list.filter((p) => p.row.id !== row.id), { row, at }]);
+    setPending((list) => [...list.filter((p) => p.row.id !== row.id), { row, ids: [row.id], at }]);
+    // The module selection above mirrors the rows, so drop just this module.
+    setModules((m) => m.filter((code) => code !== row.module));
     const timer = setTimeout(() => {
       timers.current.delete(row.id);
       // Out of the undo list and into the in-flight set in the same beat, so
       // the row never comes back on screen between the two.
       setCommitting((c) => new Set(c).add(row.id));
       setPending((list) => list.filter((p) => p.row.id !== row.id));
-      void commitDelete(row.id);
+      void commitDelete(row);
     }, UNDO_WINDOW_MS);
     timers.current.set(row.id, timer);
   }
 
-  async function commitDelete(id: string) {
-    const res = await removeAccessActivity(id);
+  async function commitDelete(row: AccessActivity) {
+    const res = await removeAccessActivity(row.id);
     if (!res.ok) {
       setError(res.error);
-      // It is still there, so stop hiding it — pretending otherwise would show
-      // a row as gone that the next reload brings back.
+      // Still there, so stop hiding it — and put its module back, since the
+      // selection above was cleared on the strength of a delete that failed.
       setCommitting((c) => {
         const next = new Set(c);
-        next.delete(id);
+        next.delete(row.id);
         return next;
       });
+      setModules((m) => (m.includes(row.module) ? m : [...m, row.module]));
     }
     // On success the row leaves `activity` at the next revalidate; it stays in
-    // `committing` until then, which is exactly what keeps it off screen.
+    // `committing` until then, which is what keeps it off screen.
   }
 
   /** Change one stored row in place — a dropdown, or its description. */
+  /**
+   * Suspend a grant, or put it back in force. Optimistic: the chip flips at
+   * once, because the write is quick and the refetch behind it is not.
+   */
+  function holdRow(id: string, next: boolean) {
+    setHoldOverride((o) => ({ ...o, [id]: next }));
+    startTransition(async () => {
+      const res = await setAccessActivityHold(id, next);
+      if (res.ok) return;
+      setHoldOverride((o) => {
+        const { [id]: _dropped, ...rest } = o;
+        return rest;
+      });
+      setError(res.error);
+    });
+  }
+
   function editRow(id: string, patch: Parameters<typeof updateAccessActivity>[1]) {
     setError(null);
     startTransition(async () => {
@@ -443,12 +462,18 @@ export function AccessDialog({
     const timer = timers.current.get(id);
     if (timer) clearTimeout(timer);
     timers.current.delete(id);
+    // Put the module back exactly as it was — only this one.
+    const restored = pendingDeletes.find((p) => p.row.id === id)?.row;
+    if (restored) setModules((m) => (m.includes(restored.module) ? m : [...m, restored.module]));
     setPending((list) => list.filter((p) => p.row.id !== id));
   }
 
   // Stored rows only, minus any whose delete is counting down — they are gone
   // from the table the instant Delete is pressed, and come back on Undo.
-  const rows = activity.filter((r) => !pendingIds.has(r.id)).map((r) => ({ ...r, key: r.id }));
+  const rows = activity
+    .filter((r) => !pendingIds.has(r.id))
+    // The optimistic flag wins until the refetch agrees with it.
+    .map((r) => ({ ...r, key: r.id, onHold: holdOverride[r.id] ?? r.onHold }));
 
   const onPage = variant === "page";
 
@@ -496,9 +521,9 @@ export function AccessDialog({
                 style={
                   on
                     ? {
-                        background: `color-mix(in srgb, ${ORANGE} 9%, white)`,
-                        color: ORANGE_DEEP,
-                        boxShadow: `inset 0 0 0 1.5px color-mix(in srgb, ${ORANGE} 50%, transparent)`,
+                        background: `color-mix(in srgb, ${ACCENT} 9%, white)`,
+                        color: ACCENT_DEEP,
+                        boxShadow: `inset 0 0 0 1.5px color-mix(in srgb, ${ACCENT} 50%, transparent)`,
                       }
                     : { color: "var(--color-ink-strong)", boxShadow: "inset 0 0 0 1px var(--color-hairline)" }
                 }
@@ -514,12 +539,12 @@ export function AccessDialog({
         <div
           className="mt-4 flex items-start gap-2.5 rounded-xl px-4 py-3.5"
           style={{
-            background: `color-mix(in srgb, ${ORANGE} 6%, transparent)`,
-            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 26%, transparent)`,
+            background: `color-mix(in srgb, ${ACCENT} 6%, transparent)`,
+            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ACCENT} 26%, transparent)`,
           }}
         >
-          <Info size={17} strokeWidth={2.4} className="mt-px shrink-0" style={{ color: ORANGE }} />
-          <p className="text-[14px] font-bold" style={{ color: ORANGE }}>
+          <Info size={17} strokeWidth={2.4} className="mt-px shrink-0" style={{ color: ACCENT }} />
+          <p className="text-[14px] font-bold" style={{ color: ACCENT }}>
             {current.note}
           </p>
         </div>
@@ -545,7 +570,7 @@ export function AccessDialog({
                     className="rounded-pill px-3.5 py-2 text-[13px] font-bold transition-colors"
                     style={
                       on
-                        ? { background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})`, color: "#fff" }
+                        ? { background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})`, color: "#fff" }
                         : {
                             color: "var(--color-ink-soft)",
                             boxShadow: "inset 0 0 0 1px var(--color-hairline-strong)",
@@ -586,9 +611,9 @@ export function AccessDialog({
                     style={
                       on
                         ? {
-                            background: `color-mix(in srgb, ${ORANGE} 12%, white)`,
-                            color: ORANGE_DEEP,
-                            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 45%, transparent)`,
+                            background: `color-mix(in srgb, ${ACCENT} 12%, white)`,
+                            color: ACCENT_DEEP,
+                            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ACCENT} 45%, transparent)`,
                           }
                         : { color: "var(--color-ink-strong)" }
                     }
@@ -651,7 +676,7 @@ export function AccessDialog({
         </label>
 
         <div className="mb-3 mt-6 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-[16px] font-extrabold" style={{ color: ORANGE }}>
+          <h3 className="text-[16px] font-extrabold" style={{ color: ACCENT }}>
             Access Activity
           </h3>
           {/* Right-aligned so they land over the table's last column, Manage. */}
@@ -681,20 +706,21 @@ export function AccessDialog({
             role="status"
             className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5"
             style={{
-              background: `color-mix(in srgb, ${ORANGE} 7%, transparent)`,
-              boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 28%, transparent)`,
+              background: `color-mix(in srgb, ${ACCENT} 7%, transparent)`,
+              boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ACCENT} 28%, transparent)`,
             }}
           >
-            <span className="text-[13px] font-bold" style={{ color: ORANGE_DEEP }}>
-              Deleted “{p.row.personName}”. Undoable for {secondsLeft(p.at)}s.
+            <span className="text-[13px] font-bold" style={{ color: ACCENT_DEEP }}>
+              Deleted “{p.row.personName}” from {hhAccessModule(p.row.module)?.label ?? p.row.module}. Undoable
+              for {secondsLeft(p.at)}s.
             </span>
             <button
               type="button"
               onClick={() => undoDelete(p.row.id)}
               className="wg-btn inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-[13px] font-bold"
               style={{
-                color: ORANGE_DEEP,
-                boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ORANGE} 45%, transparent)`,
+                color: ACCENT_DEEP,
+                boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${ACCENT} 45%, transparent)`,
               }}
             >
               <Undo2 size={14} strokeWidth={2.6} /> Undo
@@ -737,7 +763,7 @@ export function AccessDialog({
                       <td className="px-4 py-3">
                         <RowSelect
                           value={r.module}
-                          disabled={!canEdit || pending}
+                          disabled={!canEdit || pending || r.onHold}
                           ariaLabel={`Module for ${r.personName}`}
                           options={HH_ACCESS_MODULES.map((m) => ({ code: m.code, label: m.label }))}
                           onChange={(v) => editRow(r.id, { module: v })}
@@ -746,7 +772,7 @@ export function AccessDialog({
                       <td className="px-4 py-3">
                         <RowSelect
                           value={r.personName}
-                          disabled={!canEdit || pending}
+                          disabled={!canEdit || pending || r.onHold}
                           ariaLabel={`Person for row ${r.key}`}
                           options={hhNamesFor(r.section === "interns" ? "intern" : "employee").map((n) => ({
                             code: n,
@@ -759,7 +785,7 @@ export function AccessDialog({
                       <td className="px-4 py-3">
                         <RowSelect
                           value={r.section}
-                          disabled={!canEdit || pending}
+                          disabled={!canEdit || pending || r.onHold}
                           ariaLabel={`Section for ${r.personName}`}
                           options={HH_ACCESS_SECTIONS.map((x) => ({
                             code: x.code,
@@ -771,7 +797,7 @@ export function AccessDialog({
                       <td className="px-4 py-3">
                         <RowSelect
                           value={r.action}
-                          disabled={!canEdit || pending}
+                          disabled={!canEdit || pending || r.onHold}
                           ariaLabel={`Action for ${r.personName}`}
                           options={hhActionsFor(r.role).map((a) => ({ code: a.code, label: a.label }))}
                           extra={r.action}
@@ -782,7 +808,7 @@ export function AccessDialog({
                       <td className="px-4 py-3">
                         <RowDescription
                           value={r.description ?? ""}
-                          disabled={!canEdit || pending}
+                          disabled={!canEdit || pending || r.onHold}
                           label={`Description for ${r.personName}`}
                           onCommit={(text) => editRow(r.id, { description: text })}
                         />
@@ -790,12 +816,40 @@ export function AccessDialog({
                       <td className="px-4 py-3 tabular-nums text-ink-soft">
                         {r.occurredAt ? formatTime(r.occurredAt) : "—"}
                       </td>
-                      {/* Delete is the only thing this column does. */}
+                      {/* Edit, hold and delete. Edit is a shortcut into the row
+                          rather than a mode: the cells are always editable, and
+                          this simply puts the cursor in the first of them. */}
                       <td className="px-4 py-3">
+                        <span className="inline-flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          aria-label={`Edit ${r.personName}`}
+                          title={r.onHold ? "On hold — take it off hold to edit" : "Edit this row"}
+                          disabled={!canEdit || pending || r.onHold}
+                          onClick={(e) => {
+                            const cell = (e.currentTarget.closest("tr") as HTMLElement | null)?.querySelector(
+                              "select, input, textarea",
+                            ) as HTMLElement | null;
+                            cell?.focus();
+                          }}
+                          className="rounded-lg p-2 text-ink-subtle transition-colors hover:bg-black/5 hover:text-ink-strong disabled:opacity-40"
+                        >
+                          <Pencil size={15} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={r.onHold ? `Take ${r.personName} off hold` : `Put ${r.personName} on hold`}
+                          title={r.onHold ? "Take off hold" : "Put on hold"}
+                          disabled={!canEdit || pending}
+                          onClick={() => holdRow(r.id, !r.onHold)}
+                          className="rounded-lg p-2 text-ink-subtle transition-colors hover:bg-black/5 hover:text-ink-strong disabled:opacity-40"
+                        >
+                          {r.onHold ? <PlayCircle size={15} /> : <PauseCircle size={15} />}
+                        </button>
                         <button
                           type="button"
                           aria-label={`Delete ${r.personName}`}
-                          disabled={!canEdit || pending}
+                          disabled={!canEdit || pending || r.onHold}
                           onClick={() =>
                             removeStored(r)
                           }
@@ -807,6 +861,7 @@ export function AccessDialog({
                         >
                           <Trash2 size={15} />
                         </button>
+                        </span>
                       </td>
                     </tr>
                   );
@@ -860,7 +915,7 @@ export function AccessDialog({
             onClick={save}
             disabled={pending || !canEdit}
             className="wg-btn rounded-xl px-10 py-2.5 text-[14px] font-bold text-white disabled:opacity-50"
-            style={{ background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})` }}
+            style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
           >
             Save
           </button>

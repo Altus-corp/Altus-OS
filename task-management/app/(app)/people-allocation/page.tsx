@@ -43,7 +43,17 @@ export default async function HandHoldingPage() {
     withRetry(() => listHhCalls(), { ...budget, label: "hh.calls" }),
     withRetry(() => listAmbassadors(), { ...budget, label: "hh.ambassadors" }),
     withRetry(() => listAmbassadorCalls(), { ...budget, label: "hh.ambassadorCalls" }),
-    withRetry(() => listAccessActivity(), { ...budget, label: "hh.accessActivity" }),
+    // FAILS OPEN, unlike the six reads above it. This one feeds the activity
+    // log inside the Access / Permissions dialog — a panel most visits never
+    // open — so it is the one read on this page whose absence is survivable.
+    //
+    // It is also what took the page down: under a burst these seven reads plus
+    // the layout's own gates outnumber the connection pool, and a query that
+    // waits its turn can burn the whole timeout before it is ever sent. Two
+    // attempts lost that race and the rejection took the entire page with it,
+    // to render a log that currently has nothing in it. An empty list shows the
+    // dialog's own "no activity" state instead, and the next load refills it.
+    withRetry(() => listAccessActivity(), { ...budget, label: "hh.accessActivity" }).catch(() => []),
   ]);
 
   // Ambassadors on hold count no more than participants on hold do, so the
@@ -59,6 +69,7 @@ export default async function HandHoldingPage() {
         entries={entries}
         calls={calls}
         ambassadorCount={liveAmbassadors.length}
+        ambassadors={liveAmbassadors}
         ambassadorCalls={ambassadorCalls.filter((c) => liveAmbassadorIds.has(c.entryId))}
         canAdd={canAdd}
         canEdit={canEditPerson(me)}

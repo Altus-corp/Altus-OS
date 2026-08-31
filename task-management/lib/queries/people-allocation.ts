@@ -45,6 +45,8 @@ export interface Ambassador {
   email: string | null;
   phone: string | null;
   notes: string | null;
+  /** The reporting member this record is filed against. Null on older rows. */
+  reportingMember: string | null;
   /** Multi-select — section codes from ALLOCATION_CATEGORIES. */
   products: string[];
   batchNo: string | null;
@@ -85,6 +87,7 @@ export async function listAmbassadors(): Promise<Ambassador[]> {
       email: paAmbassadors.email,
       phone: paAmbassadors.phone,
       notes: paAmbassadors.notes,
+      reportingMember: paAmbassadors.reportingMember,
       products: paAmbassadors.products,
       batchNo: paAmbassadors.batchNo,
       startDate: paAmbassadors.startDate,
@@ -166,6 +169,8 @@ export interface AccessActivity {
   occurredAt: string;
   /** Free text saved with the grant. Null until someone writes one. */
   description: string | null;
+  /** Suspended — the grant stays on the log but is not in force. */
+  onHold: boolean;
 }
 
 /** The Access Activity log, newest last so the table reads as it happened. */
@@ -182,6 +187,7 @@ export async function listAccessActivity(): Promise<AccessActivity[]> {
       day: hhAccessActivity.day,
       occurredAt: hhAccessActivity.occurredAt,
       description: hhAccessActivity.description,
+      onHold: hhAccessActivity.onHold,
     })
     .from(hhAccessActivity)
     .orderBy(desc(hhAccessActivity.occurredAt))
@@ -196,13 +202,22 @@ export interface Participant {
   section: string | null;
   /** mon..sun, or null while unset. */
   day: string | null;
-  /** An HH_CALL_TYPES code, or null while unset. */
+  /** Which of the week's calls this row is — "1".."4", or null while unset. */
+  callNo: string | null;
+  /** An HH_CALL_TYPES code — the KIND of call — or null while unset. */
   callType: string | null;
+  /** Every call type on this entry. `callType` is the first of them. */
+  callTypes: string[];
   /** That call's length in minutes, or null while unset. Shown as HH:MM. */
   durationMin: number | null;
   /** The engagement's window. Either end may be unset. */
   startDate: string | null;
   endDate: string | null;
+  /** PS / BSS only — the batch this participant belongs to, or null. */
+  batchNo: string | null;
+  /** Free text from the Add form's key note. Null when none was written.
+   *  Read so an Edit reopens on the note that is there rather than blanking it. */
+  keyNote: string | null;
   onHold: boolean;
   /** The employee or intern who carries this participant. */
   ownerName: string;
@@ -211,20 +226,36 @@ export interface Participant {
 }
 
 /**
+ * Which list a row belongs to. The two write the same table and must not show
+ * each other's rows — see migration 0218.
+ */
+export type EntryOrigin = "participants" | "dropdown_master";
+
+/**
  * Every participant in the module — PS and BSS included — flattened across all
  * people, for the All Participants list.
+ *
+ * `origin` defaults to the All Participants list; DropDown Master passes its
+ * own, so neither page shows what was added on the other.
  */
-export async function listAllParticipants(): Promise<Participant[]> {
+export async function listAllParticipants(
+  origin: EntryOrigin = "participants",
+): Promise<Participant[]> {
   const rows = await db
     .select({
       id: paEntries.id,
       name: paEntries.name,
       section: paEntries.section,
       day: paEntries.day,
+      callNo: paEntries.callNo,
       callType: paEntries.callType,
+      callTypes: paEntries.callTypes,
       durationMin: paEntries.durationMin,
       startDate: paEntries.startDate,
       endDate: paEntries.endDate,
+      // PS/BSS only — DropDown Master shows it as a column.
+      batchNo: paEntries.batchNo,
+      keyNote: paEntries.keyNote,
       onHold: paEntries.onHold,
       ownerName: paPeople.name,
       ownerKind: paPeople.kind,
@@ -232,6 +263,7 @@ export async function listAllParticipants(): Promise<Participant[]> {
     })
     .from(paEntries)
     .innerJoin(paPeople, eq(paEntries.personId, paPeople.id))
+    .where(eq(paEntries.origin, origin))
     .orderBy(asc(paEntries.createdAt));
   return rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() }));
 }

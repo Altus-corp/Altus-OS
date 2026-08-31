@@ -51,6 +51,19 @@ export function canEditPerson(me: Employee): boolean {
  * borrow.
  */
 const PARTICIPANT_DELETERS = ["manan@unleashed.in", "ruchitaambre.altuscorp@gmail.com"];
+
+/**
+ * ⚠ TEMPORARY — TESTING ONLY. REMOVE BEFORE DEPLOYING.
+ *
+ * Delete belongs to Manan and Ruchita alone; an admin flag is deliberately not
+ * enough. This list exists so the module can be exercised end to end during
+ * development, and every entry in it is a person who can permanently delete a
+ * participant and the calls hanging off them.
+ *
+ * Added 2026-08-27 at the user's request, to test the DropDown Master row menu.
+ * Emptying this array restores the intended rule exactly.
+ */
+const TEMP_PARTICIPANT_DELETERS = ["nandinimaurya.altuscorp@gmail.com"];
 const PARTICIPANT_DELETER_NAMES = ["manan", "ruchita"];
 
 function isParticipantOwner(me: Employee): boolean {
@@ -82,6 +95,8 @@ export function canDeleteParticipant(me: Employee): boolean {
 export function canDeleteSectionEntry(me: Employee): boolean {
   const email = (me.email ?? "").toLowerCase().trim();
   if (PARTICIPANT_DELETERS.includes(email)) return true;
+  // ⚠ TEMPORARY — see TEMP_PARTICIPANT_DELETERS. Remove before deploying.
+  if (TEMP_PARTICIPANT_DELETERS.includes(email)) return true;
   const name = (me.name ?? "").toLowerCase();
   return PARTICIPANT_DELETER_NAMES.some((n) => name.includes(n));
 }
@@ -92,9 +107,8 @@ export function canEditParticipant(me: Employee): boolean {
 }
 
 /**
- * Who may open the ADMIN PANEL — Manan Vasa and the Accountant, and nobody
- * else. Deliberately narrower than every other rule in this file: admins and HR
- * are NOT included, so `canAddPerson` must not be reused for it.
+ * Who may open the ADMIN PANEL: ADMINS, HR and Ruchita, plus Manan Vasa and
+ * the Accountant by name.
  *
  * "Accountant" is resolved the way the attendance module already resolves it —
  * membership of the Accounts department, read from the structured table AND the
@@ -104,6 +118,11 @@ const ADMIN_PANEL_EMAILS = ["manan@unleashed.in"];
 const ADMIN_PANEL_NAMES = ["manan"];
 
 export async function canAccessAdminPanel(me: Employee): Promise<boolean> {
+  // Admins, HR and the roster owners — the rule that governed this before it
+  // was briefly narrowed to two names and locked out the people maintaining
+  // the room. The named holders below are kept on top of it.
+  if (await canAddPerson(me)) return true;
+
   const email = (me.email ?? "").toLowerCase().trim();
   if (ADMIN_PANEL_EMAILS.includes(email)) return true;
   const name = (me.name ?? "").toLowerCase();

@@ -1,12 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2, X, Users, PauseCircle, PlayCircle } from "lucide-react";
+import { createPortal } from "react-dom";
+import { Plus, Trash2, X, Users, PauseCircle, PlayCircle, Undo2 } from "lucide-react";
 import {
   ALLOCATION_CATEGORIES,
   HH_CALL_TYPES,
   HH_DAYS,
-  HH_BATCHED_SECTIONS,
+  HH_MANAGERS,
+  hhMembersFor,
+  HH_PARTICIPANT_CALLS,
   hhCallTypeLabel,
   hhDayLabel,
 } from "@/db/enums";
@@ -15,7 +18,9 @@ import { formatDMonY } from "@/lib/format";
 import {
   upsertAmbassador,
   removeAmbassador,
+  restoreAmbassador,
   setAmbassadorHold,
+  type DeletedAmbassador,
 } from "@/app/(app)/people-allocation/actions";
 import { Kbd } from "@/components/layout/keyboard-shortcuts";
 import type { Ambassador, HhCall } from "@/lib/queries/people-allocation";
@@ -28,13 +33,18 @@ import type { Ambassador, HhCall } from "@/lib/queries/people-allocation";
  * for: Product Name is a multi-select, because an ambassador may carry several.
  */
 
-const ORANGE = "#ea580c";
-const ORANGE_DEEP = "#c2410c";
+const ACCENT = "var(--color-altus-red)";
+const ACCENT_DEEP = "var(--color-altus-red-deep)";
+/** The asterisk on a required label. */
+const RED = "#dc2626";
 
-const DELETE_CONFIRM = "Are you sure you want to delete? This cannot be undone.";
+/** How long an Undo stays on offer. The same window All Participants uses. */
+const UNDO_SECONDS = 10;
+
+const labelCls = "mb-1.5 block text-[12.5px] font-bold text-ink-strong";
 
 const inputCls =
-  "w-full rounded-xl border border-hairline-strong bg-surface-card px-3 py-2 text-[14px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#ea580c]/40";
+  "w-full rounded-xl border border-hairline-strong bg-surface-card px-3 py-2 text-[14px] text-ink-strong outline-none transition focus:border-transparent focus:ring-2 focus:ring-[#E10600]/40";
 
 type Run = (fn: () => void) => void;
 
@@ -74,20 +84,43 @@ function AmbassadorList({
   run: Run;
   onError: (s: string | null) => void;
 }) {
+
   const [open, setOpen] = React.useState(false);
+  /**
+   * ONE field, the whole name — "Mitul Mehta", not "Mitul" plus "Mehta".
+   *
+   * It was two fields, with the surname auto-filled from the first name and
+   * then left editable. That only ever created ways for the pair to disagree:
+   * the five ambassadors are a fixed list, so there is nothing to type and no
+   * second answer to give. The stored value is unchanged — pa_ambassadors.name
+   * always held "First Last" — so existing rows read exactly as before.
+   */
   const [name, setName] = React.useState("");
-  const [products, setProducts] = React.useState<string[]>([]);
-  const [batchNo, setBatchNo] = React.useState("");
+  const [report, setReport] = React.useState("");
+  // One product per record now, not a set: the form offers exactly four and
+  // the brief asks for one. Defaults to the first so the field is never blank.
+  const [product, setProduct] = React.useState<string>(ALLOCATION_CATEGORIES[0]!.code);
   const [start, setStart] = React.useState("");
   const [end, setEnd] = React.useState("");
   const blankCall = () => ({
-    callType: HH_CALL_TYPES[0].code as string,
-    day: HH_DAYS[0].code as string,
+    callNo: "" as string,
+    // Unselected, like Call No: the form must not pretend a choice was made.
+    callType: "" as string,
+    day: "" as string,
     durationMin: "",
   });
   const [weekly, setWeekly] = React.useState([blankCall(), blankCall()]);
+  /**
+   * The delete waiting to become permanent. Holds the whole snapshot, so the
+   * restore needs nothing from the server that the delete did not already
+   * hand back.
+   */
+  const [undo, setUndo] = React.useState<{
+    item: DeletedAmbassador;
+    name: string;
+    left: number;
+  } | null>(null);
 
-  const showBatch = products.some((c) => HH_BATCHED_SECTIONS.includes(c));
 
   /** "A" opens the Add form here too, so the shortcut means one thing app-wide. */
   React.useEffect(() => {
@@ -114,41 +147,133 @@ function AmbassadorList({
 
   function reset() {
     setName("");
-    setProducts([]);
-    setBatchNo("");
+    setReport("");
+    setProduct(ALLOCATION_CATEGORIES[0]!.code);
     setStart("");
     setEnd("");
     setWeekly([blankCall(), blankCall()]);
     setOpen(false);
   }
 
-  function toggleProduct(code: string) {
-    setProducts((p) => (p.includes(code) ? p.filter((c) => c !== code) : [...p, code]));
-  }
+
+  /**
+   * ONLY the people who report to the chosen ambassador.
+   *
+   * This dropdown used to offer HH_REPORTING_MEMBERS — all 21, every manager's
+   * people at once — so a member could be filed under an ambassador who does
+   * not manage them, and nothing anywhere said no. The reporting structure in
+   * db/enums decides the pairing; this reads it rather than restating it.
+   *
+   * Keyed on the ambassador's FULL name — HH_REPORTING is filed under exactly
+   * the strings the dropdown offers, so there is nothing to convert.
+   */
+  const reportOptions = React.useMemo(() => hhMembersFor(name), [name]);
+
+  /** Says which of the three states the field is in, in its own words. */
+  const reportPlaceholder = !name
+    ? "Select ambassador first"
+    : reportOptions.length === 0
+      ? "No reporting members assigned"
+      : "Select reporting person";
+
+  /**
+   * THE PAIRING IS CHECKED, not merely unoffered. `report` is state and
+   * outlives the dropdown that set it, so an ambassador change has to be
+   * caught here too — not only by what the list happens to show.
+   */
+  const pairingValid = Boolean(report) && reportOptions.includes(report);
+
+  // Every field on this form is marked required, so the guard checks all of
+  // them rather than the name alone -- a half-filled record would otherwise
+  // save silently and read as complete in the table.
+  const callsComplete = weekly.every(
+    (c) => c.callNo && c.callType && c.day && c.durationMin !== "",
+  );
+  const complete =
+    Boolean(name) &&
+    pairingValid &&
+    Boolean(product) &&
+    Boolean(start) &&
+    Boolean(end) &&
+    callsComplete;
 
   function save() {
-    if (!name.trim()) return;
+    if (!complete) return;
+    // Re-checked at the moment of saving: `complete` is derived, and this is
+    // the last point before the pair leaves the form for the server.
+    if (!hhMembersFor(name).includes(report)) {
+      onError(`${report} does not report to ${name}`);
+      return;
+    }
     onError(null);
     run(async () => {
       const res = await upsertAmbassador({
         name,
-        products,
-        batchNo: showBatch ? batchNo : null,
+        reportingMember: report,
+        products: [product],
+        batchNo: null,
         startDate: start || null,
         endDate: end || null,
         calls: weekly
           .filter((c) => c.callType && c.day)
-          .map((c) => ({ callType: c.callType, day: c.day, durationMin: Number(c.durationMin || 0) })),
+          .map((c) => ({
+            callNo: c.callNo,
+            callType: c.callType,
+            day: c.day,
+            durationMin: Number(c.durationMin || 0),
+          })),
       });
       if (res.ok) reset();
       else onError(res.error);
     });
   }
 
+  /**
+   * Delete, with ten seconds to take it back.
+   *
+   * REPLACES a blocking confirm(). A modal question before every delete asks
+   * people to be certain in advance and still leaves them stuck when they were
+   * wrong; an Undo lets the common case be fast and the mistake be cheap. The
+   * same ten-second window All Participants already uses, so the gesture means
+   * one thing across the module.
+   */
   function confirmDelete(a: Ambassador) {
-    if (!confirm(DELETE_CONFIRM)) return;
+    onError(null);
     run(async () => {
       const r = await removeAmbassador(a.id);
+      if (!r.ok) {
+        onError(r.error);
+        return;
+      }
+      // Nothing came back only if the row was already gone — no Undo to offer.
+      if (r.deleted) setUndo({ item: r.deleted, name: a.name, left: UNDO_SECONDS });
+    });
+  }
+
+  /**
+   * The countdown, one second at a time, ending in the toast dismissing itself.
+   *
+   * Re-armed on every tick rather than run from one interval: the effect owns a
+   * single timeout it clears on cleanup, so a manual Undo or a second delete
+   * cannot leave an older timer counting against the new toast.
+   */
+  React.useEffect(() => {
+    if (!undo) return;
+    const t = setTimeout(() => {
+      setUndo((u) => (!u || u.left <= 1 ? null : { ...u, left: u.left - 1 }));
+    }, 1000);
+    return () => clearTimeout(t);
+  }, [undo]);
+
+  function undoDelete() {
+    const snapshot = undo;
+    if (!snapshot) return;
+    // Dismiss FIRST, so the countdown cannot fire a second restore underneath
+    // the one now in flight.
+    setUndo(null);
+    onError(null);
+    run(async () => {
+      const r = await restoreAmbassador(snapshot.item);
       if (!r.ok) onError(r.error);
     });
   }
@@ -171,7 +296,7 @@ function AmbassadorList({
             type="button"
             onClick={() => setOpen(!open)}
             className="wg-btn inline-flex items-center gap-1.5 rounded-pill px-3.5 py-1.5 text-[13px] font-bold text-white"
-            style={{ background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})` }}
+            style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
           >
             <Plus size={14} strokeWidth={2.8} /> Add
           </button>
@@ -180,72 +305,88 @@ function AmbassadorList({
 
       {open && (
         <div className="mb-3 rounded-xl p-3" style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}>
+          {/* ONE horizontal row: Ambassador, Report, Product Name, Start, End.
+              Batch No. is gone -- it was only ever asked for on PS/BSS and the
+              brief no longer carries it. The column stays nullable, so existing
+              rows keep whatever they already had. */}
           <div className="flex flex-wrap items-end gap-2">
-            <label className="min-w-[210px] flex-1">
-              <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                Ambassador Name
+            {/* One field, the whole name. The five ambassadors are a fixed
+                list, so the name is chosen, never typed. */}
+            <label className="min-w-[190px] flex-1">
+              <span className={labelCls}>
+                Ambassador Name <span style={{ color: RED }}>*</span>
               </span>
-              <input
+              <select
                 className={inputCls}
                 value={name}
                 autoFocus
                 aria-label="Ambassador Name"
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") save();
-                  if (e.key === "Escape") reset();
+                onChange={(e) => {
+                  setName(e.target.value);
+                  // Drop the report: it belongs to the PREVIOUS ambassador's
+                  // list and is not on the new one, so leaving it set would
+                  // file a member under someone who does not manage them.
+                  setReport("");
                 }}
-              />
+              >
+                <option value="">Select ambassador</option>
+                {/* From HH_MANAGERS, which IS the reporting structure's key
+                    list — so whatever is picked here always resolves to a
+                    member list, and the two can never drift apart. */}
+                {HH_MANAGERS.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
             </label>
 
-            {/* Multi-select as toggles rather than a <select multiple>: four
-                options, and ctrl-click is not a thing anyone should need. */}
-            <div className="min-w-[300px] flex-1">
-              <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                Product Name
+            <label className="min-w-[190px] flex-1">
+              <span className={labelCls}>
+                Report <span style={{ color: RED }}>*</span>
               </span>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Product Name">
-                {ALLOCATION_CATEGORIES.map((c) => {
-                  const on = products.includes(c.code);
-                  return (
-                    <button
-                      key={c.code}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => toggleProduct(c.code)}
-                      className="rounded-pill px-3.5 py-2 text-[13px] font-bold transition-colors"
-                      style={
-                        on
-                          ? { background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})`, color: "#fff" }
-                          : {
-                              color: "var(--color-ink-soft)",
-                              boxShadow: "inset 0 0 0 1px var(--color-hairline-strong)",
-                            }
-                      }
-                    >
-                      {c.short}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+              <select
+                className={inputCls}
+                value={report}
+                aria-label="Report"
+                // Nothing to choose from until an ambassador names the list.
+                disabled={!name || reportOptions.length === 0}
+                onChange={(e) => setReport(e.target.value)}
+              >
+                <option value="">{reportPlaceholder}</option>
+                {reportOptions.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
 
-            {showBatch && (
-              <label className="w-[130px]">
-                <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                  Batch No.
-                </span>
-                <input
-                  className={inputCls}
-                  value={batchNo}
-                  aria-label="Batch No."
-                  onChange={(e) => setBatchNo(e.target.value)}
-                />
-              </label>
-            )}
+            {/* Single-select now, not the toggle pills: the brief fixes this at
+                one product per record, and four options in a dropdown reads the
+                same everywhere else on this form. */}
+            <label className="min-w-[190px] flex-1">
+              <span className={labelCls}>
+                Product Name <span style={{ color: RED }}>*</span>
+              </span>
+              <select
+                className={inputCls}
+                value={product}
+                aria-label="Product Name"
+                onChange={(e) => setProduct(e.target.value)}
+              >
+                <option value="">Select product</option>
+                {ALLOCATION_CATEGORIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.short}
+                  </option>
+                ))}
+              </select>
+            </label>
+
             <label className="w-[165px]">
-              <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                Start Date
+              <span className={labelCls}>
+                Start Date <span style={{ color: RED }}>*</span>
               </span>
               <DateField
                 className={inputCls}
@@ -255,8 +396,8 @@ function AmbassadorList({
               />
             </label>
             <label className="w-[165px]">
-              <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                End Date
+              <span className={labelCls}>
+                End Date <span style={{ color: RED }}>*</span>
               </span>
               <DateField
                 className={inputCls}
@@ -269,10 +410,43 @@ function AmbassadorList({
 
           <div className="mt-3 flex flex-col gap-2">
             {weekly.map((c, i) => (
-              <div key={i} className="flex flex-wrap items-end gap-2">
-                <label className="w-[185px]">
-                  <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                    Weekly Call {i + 1} Type
+              <div
+                key={i}
+                className="overflow-hidden rounded-xl"
+                style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}
+              >
+                <div
+                  className="px-4 py-2.5 text-[13px] font-extrabold text-ink-strong"
+                  style={{ background: "color-mix(in srgb, var(--color-ink-strong) 3%, transparent)" }}
+                >
+                  Weekly Call {i + 1}
+                </div>
+                <div className="grid grid-cols-[1fr_1fr_1fr_1fr_auto] items-end gap-3 p-4 max-lg:grid-cols-2 max-md:grid-cols-1">
+                <label className="block">
+                  <span className={labelCls}>
+                    Call No <span style={{ color: RED }}>*</span>
+                  </span>
+                  <select
+                    className={inputCls}
+                    value={c.callNo}
+                    aria-label={`Weekly Call ${i + 1} Call No`}
+                    onChange={(e) => {
+                      const next = [...weekly];
+                      next[i] = { ...next[i]!, callNo: e.target.value };
+                      setWeekly(next);
+                    }}
+                  >
+                    <option value="">Select call no</option>
+                    {HH_PARTICIPANT_CALLS.map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className={labelCls}>
+                    Call Type <span style={{ color: RED }}>*</span>
                   </span>
                   <select
                     className={inputCls}
@@ -284,6 +458,7 @@ function AmbassadorList({
                       setWeekly(next);
                     }}
                   >
+                    <option value="">Select type</option>
                     {HH_CALL_TYPES.map((t) => (
                       <option key={t.code} value={t.code}>
                         {t.label}
@@ -291,9 +466,9 @@ function AmbassadorList({
                     ))}
                   </select>
                 </label>
-                <label className="w-[110px]">
-                  <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                    Day
+                <label className="block">
+                  <span className={labelCls}>
+                    Day <span style={{ color: RED }}>*</span>
                   </span>
                   <select
                     className={inputCls}
@@ -305,73 +480,87 @@ function AmbassadorList({
                       setWeekly(next);
                     }}
                   >
+                    <option value="">Select day</option>
                     {HH_DAYS.map((d) => (
                       <option key={d.code} value={d.code}>
-                        {d.label}
+                        {d.full}
                       </option>
                     ))}
                   </select>
                 </label>
-                <label className="w-[145px]">
-                  <span className="mb-1 block text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-subtle">
-                    Duration (min)
+                <label className="block">
+                  <span className={labelCls}>
+                    Duration in mins <span style={{ color: RED }}>*</span>
                   </span>
-                  <input
-                    type="number"
-                    min="0"
-                    className={`${inputCls} [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none`}
-                    value={c.durationMin}
-                    aria-label={`Weekly Call ${i + 1} Duration`}
-                    onChange={(e) => {
-                      const next = [...weekly];
-                      next[i] = { ...next[i]!, durationMin: e.target.value };
-                      setWeekly(next);
-                    }}
-                  />
+                  {/* "mins" sits INSIDE the box as a suffix, so the unit reads as
+                      part of the value rather than as another column. pr-12
+                      keeps the typed number clear of it; the span is
+                      pointer-events-none so clicking it still focuses the
+                      input. */}
+                  <span className="relative block">
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Enter duration"
+                      className={`${inputCls} pr-12 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none`}
+                      value={c.durationMin}
+                      aria-label={`Weekly Call ${i + 1} Duration in mins`}
+                      onChange={(e) => {
+                        const next = [...weekly];
+                        next[i] = { ...next[i]!, durationMin: e.target.value };
+                        setWeekly(next);
+                      }}
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[12.5px] text-ink-subtle">
+                      mins
+                    </span>
+                  </span>
                 </label>
-                {weekly.length > 1 && (
+                {i > 0 && (
                   <button
                     type="button"
                     aria-label={`Remove Weekly Call ${i + 1}`}
                     onClick={() => setWeekly(weekly.filter((_, k) => k !== i))}
-                    className="mb-1 rounded-lg p-2 text-ink-subtle hover:bg-black/5 hover:text-ink-strong"
+                    className="mb-0.5 rounded-xl p-2.5 transition-colors hover:bg-black/5"
+                    style={{ boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${RED} 40%, transparent)`, color: RED }}
                   >
-                    <X size={15} />
+                    <Trash2 size={15} />
                   </button>
                 )}
+                </div>
               </div>
             ))}
             <button
               type="button"
               onClick={() => setWeekly([...weekly, blankCall()])}
-              className="inline-flex w-fit items-center gap-1.5 text-[13px] font-bold"
-              style={{ color: ORANGE }}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-3 text-[13.5px] font-bold transition-colors hover:bg-black/[0.02]"
+              style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)", color: ACCENT }}
             >
-              <Plus size={14} strokeWidth={2.8} /> Add more weekly calls
+              <Plus size={15} strokeWidth={2.8} /> Add More Weekly Calls
             </button>
           </div>
 
-          <div className="mt-3 flex gap-2">
-            <button
-              type="button"
-              onClick={save}
-              disabled={pending || !name.trim()}
-              className="wg-btn rounded-pill px-4 py-2 text-[13px] font-bold text-white disabled:opacity-50"
-              style={{ background: `linear-gradient(135deg, ${ORANGE}, ${ORANGE_DEEP})` }}
-            >
-              Save
-            </button>
+          <div className="mt-5 flex justify-end gap-3 border-t border-hairline pt-4">
             <button
               type="button"
               onClick={reset}
-              className="wg-btn rounded-pill px-4 py-2 text-[13px] font-bold"
+              className="wg-btn rounded-xl px-6 py-2.5 text-[13.5px] font-bold"
               style={{
                 background: "var(--color-surface-card)",
-                color: "var(--color-ink-soft)",
+                color: "var(--color-ink-strong)",
                 boxShadow: "inset 0 0 0 1px var(--color-hairline-strong)",
               }}
             >
               Cancel
+            </button>
+            <button
+              type="button"
+              onClick={save}
+              disabled={pending || !complete}
+              className="wg-btn rounded-xl px-8 py-2.5 text-[13.5px] font-bold text-white disabled:opacity-50"
+              style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
+            >
+              Save
             </button>
           </div>
         </div>
@@ -485,6 +674,62 @@ function AmbassadorList({
           </table>
         </div>
       )}
+
+      {undo && <UndoToast name={undo.name} left={undo.left} onUndo={undoDelete} />}
     </section>
+  );
+}
+
+/**
+ * The Undo offer, counting down. Deliberately the SAME toast All Participants
+ * shows — a second undo that looked different would read as a different kind
+ * of thing.
+ */
+function UndoToast({ name, left, onUndo }: { name: string; left: number; onUndo: () => void }) {
+  return createPortal(
+    <div
+      role="status"
+      aria-live="polite"
+      className="wg-rise fixed bottom-6 left-1/2 z-[95] w-[min(420px,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-[16px] bg-surface-card"
+      style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline), 0 18px 40px -18px rgba(15,23,42,0.45)" }}
+    >
+      <div className="flex items-center gap-3 px-4 py-3">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-ink-strong">
+          {name} deleted
+        </span>
+        <span
+          aria-hidden
+          className="shrink-0 rounded-pill px-2 py-0.5 text-[11.5px] font-bold tabular-nums"
+          style={{
+            background: "color-mix(in srgb, var(--color-ink-strong) 6%, transparent)",
+            color: "var(--color-ink-soft)",
+          }}
+        >
+          {left}s
+        </span>
+        <button
+          type="button"
+          onClick={onUndo}
+          className="wg-btn inline-flex shrink-0 items-center gap-1.5 rounded-pill px-3 py-1.5 text-[12.5px] font-extrabold text-white"
+          style={{ background: `linear-gradient(135deg, ${ACCENT}, ${ACCENT_DEEP})` }}
+        >
+          <Undo2 size={13} strokeWidth={2.8} /> Undo
+          {/* Spoken once, rather than on every tick: aria-live would otherwise
+              read the seconds out loud ten times over. */}
+          <span className="sr-only">{` — available for ${left} more seconds`}</span>
+        </button>
+      </div>
+      <div
+        aria-hidden
+        className="h-1 w-full"
+        style={{ background: "color-mix(in srgb, var(--color-ink-strong) 8%, transparent)" }}
+      >
+        <div
+          className="h-full transition-[width] duration-1000 ease-linear"
+          style={{ width: `${(left / UNDO_SECONDS) * 100}%`, background: ACCENT }}
+        />
+      </div>
+    </div>,
+    document.body,
   );
 }
