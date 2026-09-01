@@ -55,10 +55,22 @@ import { CACHE_TAGS } from "@/lib/cache-tags";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-/** How deep the Top Performers leaderboard runs: 3 podium cards + 7 list rows.
- *  The view caps to the same number (components/dashboard/top-performers.tsx),
- *  so neither side can quietly become the real limit. */
-const TOP_PERFORMER_COUNT = 10;
+/* THE LEADERBOARD IS NO LONGER TRUNCATED.
+ *
+ * This was 10 — 3 podium cards plus 7 list rows — and the view sliced to the
+ * same number so neither side could quietly become the real limit. Both slices
+ * are gone: the board now carries EVERY ranked person and the view scrolls.
+ *
+ * What the cap actually cost was not rows, it was correctness of the pair.
+ * Top Performers ended at rank 10 and People To Pull Up was built from a
+ * different list, so the person with the fewest completions could sit at the
+ * bottom of one board and be absent from the other — which is precisely what
+ * happened to the 2-completion row: last on Top Performers, missing from the
+ * card whose whole job is to surface the lowest volume.
+ *
+ * The payload cost is one small row per employee (id, name, department, five
+ * counts), which is the same shape the Aging Heatmap and Overdue by Person
+ * already send for the whole roster. */
 
 /**
  * A real Date, or null — never a string that merely has the Date TYPE.
@@ -456,8 +468,15 @@ export async function loadDashboardDataUncached(
   // depth whether or not a people filter is on.
   const topPerformers =
     focusEmployeeIds.length > 0
-      ? pickPerformersForEmployees(globalRanking, focusEmployeeIds, allEmployees, TOP_PERFORMER_COUNT)
-      : globalRanking.slice(0, TOP_PERFORMER_COUNT);
+      // `limit` is now "however many were asked for", not a fixed ten — a
+      // filter that names twelve people must return twelve.
+      ? pickPerformersForEmployees(
+          globalRanking,
+          focusEmployeeIds,
+          allEmployees,
+          focusEmployeeIds.length,
+        )
+      : globalRanking;
 
   // Aging heatmap shows EVERY pending task (any non-terminal status),
   // sourced from the canonical enum list so Tier-3 statuses appear.

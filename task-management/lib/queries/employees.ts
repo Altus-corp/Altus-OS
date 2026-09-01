@@ -49,9 +49,24 @@ export const listEmployeeOptions = unstable_cache(
     return db
       .select({ id: employees.id, name: employees.name })
       .from(employees)
-      .where(eq(employees.isActive, true))
+      /* BOTH predicates, matching `listEmployees` above.
+    
+         This filtered on `isActive` alone, so it was the ONE staff listing that
+         did not also filter `account_type = 'employee'` — see the note on
+         ACCOUNT_TYPES in db/enums.ts, which states that every staff listing
+         does. The result is that CANDIDATE rows (interviewees, who get a real
+         employees row so they can log in to an assessment) and SYSTEM accounts
+         were selectable in every picker this feeds: assign-doer, reassign,
+         the filter bar, the bulk-import grids. Nobody would find them in
+         Admin → Employees to deactivate, because that list filters them out.
+    
+         Aligning it removes people from the dropdowns who were never staff. It
+         removes nobody who is. */
+      .where(and(eq(employees.isActive, true), isStaffAccount))
       .orderBy(asc(employees.name));
   },
-  ["list-employee-options-active"],
+  // Key bumped with the predicate: the old entry holds rows this query would
+  // no longer return, and it would keep serving them for the rest of its TTL.
+  ["list-employee-options-active-staff"],
   { tags: [CACHE_TAGS.employees], revalidate: 600 },
 );

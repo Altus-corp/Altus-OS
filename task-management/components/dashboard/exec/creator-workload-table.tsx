@@ -282,8 +282,21 @@ function TransposedTable({
 
 export function CreatorWorkloadTable({
   avatarById,
+  employeeIds = [],
 }: {
   avatarById: Record<string, string | null>;
+  /**
+   * The filter bar's employee selection, scoped down to this board.
+   *
+   * This board fetches its OWN payload — it has its own period picker, so it
+   * cannot read the page's `loadDashboardData` result — and it was therefore
+   * the one section that ignored the "All Employees" filter completely.
+   * Picking one person narrowed every other section on the page and left this
+   * one showing the whole org, which reads as the filter having failed.
+   *
+   * Empty means "everyone", matching the filter bar's own default.
+   */
+  employeeIds?: string[];
 }) {
   const [open, setOpen] = React.useState(true);
   const [period, setPeriod] = React.useState<ActivityPeriod>(DEFAULT_ACTIVITY_PERIOD);
@@ -329,12 +342,23 @@ export function CreatorWorkloadTable({
     [state],
   );
   const rows = React.useMemo(() => {
+    /* The people filter runs FIRST, before the card's own search box.
+       Both narrow, so the order does not change the result — but doing it here
+       means the search box searches within the selection rather than around
+       it, which is what "filtered to one person" has to mean.
+
+       Exact, with no aggregate to repair: every row on this board is one
+       person's own counts, and the Grand Total column is that row's three
+       families added up. Dropping a row removes exactly that person and
+       disturbs no other number. */
+    const sel = employeeIds.length > 0 ? new Set(employeeIds) : null;
+    const scoped = sel ? allRows.filter((r) => sel.has(r.employeeId)) : allRows;
     const q = query.trim().toLowerCase();
     const filtered = q
-      ? allRows.filter((r) => r.employeeName.toLowerCase().includes(q))
-      : allRows;
+      ? scoped.filter((r) => r.employeeName.toLowerCase().includes(q))
+      : scoped;
     return sortWorkloadRows(filtered, sortConfig.key, sortConfig.direction);
-  }, [allRows, query, sortConfig]);
+  }, [allRows, employeeIds, query, sortConfig]);
 
   const targets = state.kind === "ok" ? state.board.targets : null;
 
@@ -571,12 +595,20 @@ export function CreatorWorkloadTable({
         }
         actions={controls}
       />
-      <div className={`w-full max-w-none overflow-hidden ${DASHBOARD_CARD_PADDED}`}>
-        {/* Card OUTSIDE, body inside: collapsed, this leaves a thin card bar
-            under the header rather than removing the section outright, which is
-            how every other fold on this dashboard behaves. */}
-        <CollapsibleBody expanded={open}>{body}</CollapsibleBody>
-      </div>
+      {/* CARD INSIDE THE FOLD, not around it.
+
+          This was the other way round, with a comment claiming it was "how
+          every other fold on this dashboard behaves". It is not: six of the
+          nine sections put CollapsibleBody outermost, so collapsing removes the
+          section down to its header. Here the padded, bordered card stayed
+          mounted with nothing in it — an empty outlined strip under the title,
+          on three sections and no others. That is what made the collapsed
+          dashboard look ragged. */}
+      <CollapsibleBody expanded={open}>
+        <div className={`w-full max-w-none overflow-hidden ${DASHBOARD_CARD_PADDED}`}>
+          {body}
+        </div>
+      </CollapsibleBody>
     </section>
   );
 }

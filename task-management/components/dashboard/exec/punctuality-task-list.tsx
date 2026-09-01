@@ -6,6 +6,7 @@ import type { Route } from "next";
 import { useSearchParams } from "next/navigation";
 import { ChevronDown, Loader2, ChevronsUpDown, ArrowUp, ArrowDown } from "lucide-react";
 import { getPunctualityDrilldown } from "@/app/(app)/dashboard/drilldown-actions";
+import { DASHBOARD_TABLE_HEAD } from "@/components/dashboard/section-chrome";
 import type {
   PunctualityBucket,
   PunctualityDrilldown,
@@ -240,7 +241,13 @@ export function PunctualityTaskList({
                     sort buttons inherit one size. Setting it per-<th> is how a
                     fourth column later ends up a step smaller than its
                     neighbours. */}
-                <tr className="text-left text-xs font-extrabold uppercase tracking-wider text-slate-900 md:text-sm">
+                {/* THE SHARED RECIPE, not a copy of it. These five classes were
+                    written out inline here — byte-identical to
+                    DASHBOARD_TABLE_HEAD, which every other dashboard table
+                    imports. Identical today, but the constant exists so one
+                    edit reaches all of them, and a duplicate is the copy that
+                    quietly stops matching. */}
+                <tr className={`text-left ${DASHBOARD_TABLE_HEAD}`}>
                   {SORT_COLS.map((c) => {
                     const active = sort?.key === c.key;
                     const dir = active ? sort!.dir : null;

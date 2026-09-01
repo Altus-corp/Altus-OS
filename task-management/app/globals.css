@@ -255,6 +255,29 @@ html[data-density="dense"] body {
 }
 
 @layer base {
+  /* ──────────────────────────────────────────────────────────────────────────
+     BUTTONS INHERIT text-transform.
+
+     THE BUG THIS FIXES, because it is not obvious from either side alone:
+     every table header in this app is set `uppercase` on its <th>, and every
+     SORTABLE one renders its label inside a <button>. The browser's own
+     stylesheet sets `text-transform: none` on form controls, which BREAKS the
+     inheritance the <th> was relying on — so a sortable column header printed
+     "Doer Status" while the non-sortable one beside it printed "ACTION", from
+     the same recipe, in the same row.
+
+     Tailwind's Preflight already resets `font: inherit` on form controls for
+     exactly this reason. `text-transform` is simply not part of the `font`
+     shorthand, so it survives the reset. This is that reset finished.
+
+     `inherit`, not `uppercase`: a button outside an uppercase container
+     inherits `none` from its ancestors and is left exactly as it was. Only
+     buttons that sit inside something already asking for uppercase change.
+     ────────────────────────────────────────────────────────────────────────── */
+  button {
+    text-transform: inherit;
+  }
+
   html {
     color: var(--color-ink);
     font-family: var(--font-sans), system-ui, sans-serif;

@@ -247,7 +247,13 @@ function TransposedAging({
                       active ? "text-gray-900" : "text-gray-500"
                     }`}
                   >
-                    <span className="max-w-[104px] truncate">{r.employeeName}</span>
+                    {/* NOT UPPERCASED. This column header is a PERSON, not a field
+                        label — and buttons now inherit the <th>'s `uppercase`
+                        (see @layer base in globals.css), so without this the
+                        name would be shouted. Same call as the transposed
+                        headers in creator-workload-table.tsx and
+                        manager-activity-table.tsx. */}
+                    <span className="max-w-[104px] truncate normal-case">{r.employeeName}</span>
                     {active ? (
                       sortBy!.desc ? (
                         <ArrowDown size={12} strokeWidth={2.6} />
@@ -706,15 +712,30 @@ export function AgingHeatmap({
            the GENERATED stylesheet, not by their order in this string — the
            override would be a coin flip. Taking the unpadded constant leaves
            exactly one padding rule.
-           min-h gives the section a floor so it holds its presence on the
-           page even with three lanes in it. */
+           NO min-h ANY MORE. This carried `min-h-[600px]` so the section
+           "held its presence on the page" — a floor set for a full roster, and
+           it read as a bug at every smaller size. Filter the dashboard to one
+           person and the card drew one 56px lane and then ~450px of empty
+           white inside its own border, which looks like content that failed to
+           load rather than a list with one row in it. Now that the employee
+           filter reaches every section, one-row boards are the normal case,
+           not the edge case.
+
+           The floor is now CONDITIONAL on there being enough rows to want one.
+           A full board still gets its 600px and its presence on the page — that
+           intent was fine, it was just stated as an unconditional rule. Below
+           seven lanes the card sizes to its rows, and the small floor that
+           remains is the one the EMPTY state needs: a single sentence in a box
+           with no height of its own. */
         /* TOP PADDING COMES DOWN, the sides stay. Removing the standalone
            legend row took a band out of the top of this card, and 32-40px of
            padding above what is now immediately the lane header left the
            header floating. `pt-4` closes that; the horizontal and bottom
            padding are unchanged, because they are what keeps the lanes off the
            card edge and those did not gain any space. */
-        className={`aging-shell relative min-h-[600px] overflow-hidden px-8 pb-8 pt-4 md:px-10 md:pb-10 ${DASHBOARD_CARD}`}
+        className={`aging-shell relative ${
+          top12.length > 6 ? "min-h-[600px]" : "min-h-[180px]"
+        } overflow-hidden px-8 pb-8 pt-4 md:px-10 md:pb-10 ${DASHBOARD_CARD}`}
       >
         {/* The red/green "heat wash" backdrop was removed — it was the other
             half of the peach tint. The heat colours still live where they carry

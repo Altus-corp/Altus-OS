@@ -323,7 +323,13 @@ function TransposedTable({
                       active ? "text-ink-strong" : ""
                     }`}
                   >
-                    <span className="max-w-[110px] truncate">{r.employeeName}</span>
+                    {/* NOT UPPERCASED. This column header is a PERSON, not a field
+                        label — and buttons now inherit the <th>'s `uppercase`
+                        (see @layer base in globals.css), so without this the
+                        name would be shouted. Same call as the transposed
+                        headers in creator-workload-table.tsx and
+                        manager-activity-table.tsx. */}
+                    <span className="max-w-[110px] truncate normal-case">{r.employeeName}</span>
                     {active ? (
                       sortBy!.desc ? (
                         <ArrowDown size={13} strokeWidth={2.6} />

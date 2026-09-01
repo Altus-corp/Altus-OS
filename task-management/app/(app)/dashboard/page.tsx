@@ -360,7 +360,10 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   <div id="delegation-scorecard" className="scroll-mt-32">
                     <WidgetBoundary label="the delegation scorecard">
                       <PageShell as="div" width="full" py={false}>
-                        <ManagerActivityTable avatarById={avatarById} />
+                        <ManagerActivityTable
+                          avatarById={avatarById}
+                          employeeIds={filters.employeeIds}
+                        />
                       </PageShell>
                     </WidgetBoundary>
                   </div>
@@ -387,7 +390,15 @@ export default async function DashboardPage({ searchParams }: PageProps) {
                   <div id="creator-workload" className="scroll-mt-32">
                     <WidgetBoundary label="the workload board">
                       <PageShell as="div" width="full" py={false}>
-                        <CreatorWorkloadTable avatarById={avatarById} />
+                        {/* Both delegation boards fetch their own payload, so
+                            they never saw `filters` — the employee selection
+                            has to be handed to them explicitly or they keep
+                            showing the whole org while the rest of the page
+                            narrows. */}
+                        <CreatorWorkloadTable
+                          avatarById={avatarById}
+                          employeeIds={filters.employeeIds}
+                        />
                       </PageShell>
                     </WidgetBoundary>
                   </div>

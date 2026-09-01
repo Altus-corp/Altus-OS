@@ -742,8 +742,14 @@ function TransposedActivityTable({
 
 export function ManagerActivityTable({
   avatarById = {},
+  employeeIds = [],
 }: {
   avatarById?: Record<string, string | null>;
+  /** The filter bar's employee selection. Empty = everyone. This board fetches
+   *  its own payload (it owns a period picker), so it never saw the page's
+   *  filters and was showing the whole org while every other section narrowed.
+   *  See the note in the `rows` memo for what filtering a MANAGER row means. */
+  employeeIds?: string[];
 }) {
   const [period, setPeriod] = React.useState<ActivityPeriod>(DEFAULT_ACTIVITY_PERIOD);
   // The APPLIED range — only set on Apply, so dragging the date inputs never
@@ -801,14 +807,38 @@ export function ManagerActivityTable({
   // someone who is not a manager returns nothing, which on a delegation board
   // is the wrong answer to an obvious question.
   const rows = React.useMemo(() => {
+    /* THE FILTER CUTS MEMBERS, NOT MANAGERS — and that is what makes the
+       manager rows stay honest.
+
+       Every number on a manager's header row is DERIVED from `row.members`:
+       `rosterTotals` sums the members' created counts for `actual`, uses
+       `members.length` as the headcount the target is quoted against, and the
+       Grand Total column reduces the same array. So narrowing `members` to the
+       selected people re-computes the whole header line for free — the manager
+       row becomes "this manager's line, restricted to the people you picked"
+       rather than a full-org total sitting above a filtered list.
+
+       `isSelf` needs no special case: the manager's own row carries their own
+       employeeId, so it survives exactly when the manager is one of the people
+       selected, which is the right answer.
+
+       A manager with nobody left is dropped entirely — an empty group header
+       is a row that says nothing. */
+    const sel = employeeIds.length > 0 ? new Set(employeeIds) : null;
+    const scoped = sel
+      ? allRows
+          .map((r) => ({ ...r, members: r.members.filter((m) => sel.has(m.employeeId)) }))
+          .filter((r) => r.members.length > 0)
+      : allRows;
+
     const q = query.trim().toLowerCase();
     const filtered = q
-      ? allRows.filter(
+      ? scoped.filter(
           (r) =>
             r.managerName.toLowerCase().includes(q) ||
             r.members.some((m) => m.employeeName.toLowerCase().includes(q)),
         )
-      : allRows;
+      : scoped;
     const { key: sortKey, direction } = sortConfig;
     if (!direction) return filtered;
     const flip = direction === "asc" ? 1 : -1;
@@ -822,7 +852,7 @@ export function ManagerActivityTable({
       const d = val(a) - val(b);
       return d !== 0 ? flip * d : a.managerName.localeCompare(b.managerName);
     });
-  }, [allRows, query, sortConfig]);
+  }, [allRows, employeeIds, query, sortConfig]);
 
   const targets = state.kind === "ok" ? state.board.targets : null;
 
@@ -1132,12 +1162,20 @@ export function ManagerActivityTable({
         }
         actions={controls}
       />
-      <div className={`w-full max-w-none overflow-hidden ${DASHBOARD_CARD_PADDED}`}>
-        {/* Card OUTSIDE, body inside: collapsed, this leaves the card shell as a
-            thin empty bar under the header rather than removing it outright,
-            which is how every other fold on this dashboard behaves. */}
-        <CollapsibleBody expanded={open}>{body}</CollapsibleBody>
-      </div>
+      {/* CARD INSIDE THE FOLD, not around it.
+
+          This was the other way round, with a comment claiming it was "how
+          every other fold on this dashboard behaves". It is not: six of the
+          nine sections put CollapsibleBody outermost, so collapsing removes the
+          section down to its header. Here the padded, bordered card stayed
+          mounted with nothing in it — an empty outlined strip under the title,
+          on three sections and no others. That is what made the collapsed
+          dashboard look ragged. */}
+      <CollapsibleBody expanded={open}>
+        <div className={`w-full max-w-none overflow-hidden ${DASHBOARD_CARD_PADDED}`}>
+          {body}
+        </div>
+      </CollapsibleBody>
     </section>
   );
 }

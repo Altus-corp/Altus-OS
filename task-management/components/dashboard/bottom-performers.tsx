@@ -66,14 +66,29 @@ import { PerformerTaskDrawer } from "@/components/dashboard/performer-task-drawe
  * card shape as its opposite number so the pair reads as one idea.
  */
 
-/** How deep the list runs. Matches Top Performers' own depth. */
-const DEPTH = 10;
+/** How tall the right column gets before it scrolls — level with the three
+ *  featured cards beside it. Replaces the old depth cap. */
+const LIST_MAX_H = "max-h-[520px]";
 /** Below this, the on-time rate is rendered as a solid alarm rather than a tint. */
 const CRITICAL_RATE = 50;
-/** A person with fewer dated completions than this is not judged: two late
- *  tasks out of two is 0%, and ranking that above someone genuinely slipping
- *  would put the wrong name in front of a manager. */
-const MIN_SAMPLE = 3;
+/* THE TWO ELIGIBILITY GATES ARE GONE, deliberately, and it changes what this
+   card means.
+
+   It used to admit only people with `late > 0` AND at least three dated
+   completions. Both had defensible reasons — a 0% rate off two tasks is noise,
+   and ordering by volume without a lateness gate promotes a quiet, punctual
+   person onto a card about slippage. But the sample floor is what made the
+   board demonstrably WRONG: the person with two completions — the lowest
+   volume in the org, visible at the bottom of Top Performers — was excluded
+   from the one card that ranks by lowest volume. A gate that hides the exact
+   row the card exists to surface is not protecting anyone.
+
+   So this is now every person, ordered least-done-first, and the subtitle says
+   that rather than claiming a lateness filter that no longer runs. The cost is
+   real and worth stating: someone with a light, punctual week now appears near
+   the top. The on-time rate and the late count are both on every row, so that
+   is readable rather than hidden — but it does mean rank 1 is "did the least",
+   not "is in the most trouble". */
 
 /** Ranks 1-3, as full cards down the left column. */
 const FEATURED_COUNT = 3;
@@ -161,7 +176,7 @@ export function BottomPerformersSection({
      documents at the top of its own file. */
   const leaderboard = React.useMemo<RankedPerson[]>(() => {
     return people
-      .filter((p) => p.late > 0 && p.done >= MIN_SAMPLE)
+      .slice()
       /* THREE KEYS, ALL POINTING THE SAME WAY: least done, then least of it on
          time, then furthest behind when it did land.
 
@@ -185,9 +200,8 @@ export function BottomPerformersSection({
           a.rate - b.rate ||
           (b.avgDaysLate ?? -1) - (a.avgDaysLate ?? -1),
       )
-      // STRICTLY TEN, and sliced before the search so the section is a top-ten
-      // board rather than "whatever survived the filter".
-      .slice(0, DEPTH)
+      // Rank is stamped over the WHOLE roster, before the search box narrows
+      // it, so a badge always states the person's real standing.
       .map((p, i) => ({ ...p, rank: i + 1 }));
   }, [people]);
 
@@ -208,7 +222,7 @@ export function BottomPerformersSection({
   const buildReport = React.useCallback((): SectionReport => {
     return {
       title: "People To Pull Up",
-      subtitle: "People carrying late work, lowest task completion volume first",
+      subtitle: "Everyone, lowest task completion volume first",
       meta: localQuery.trim() ? [{ label: "Search", value: localQuery.trim() }] : [],
       summary: `${ranked.length} ${ranked.length === 1 ? "person" : "people"}`,
       columns: [
@@ -235,7 +249,7 @@ export function BottomPerformersSection({
       <DashboardSectionHeader
         icon={<SectionIcon icon={TrendingDown} tone="red" />}
         title="People To Pull Up"
-        subtitle="People carrying late work, ranked by lowest task completion volume."
+        subtitle="Everyone on the team, ranked by lowest task completion volume first."
         actions={
           <>
             <SectionSearchBox
@@ -253,18 +267,30 @@ export function BottomPerformersSection({
         }
       />
 
-      <div className={`w-full max-w-none ${DASHBOARD_CARD_PADDED}`}>
-        <CollapsibleBody expanded={open}>
+      {/* CARD INSIDE THE FOLD, not around it.
+
+          This was the other way round, with a comment claiming it was "how
+          every other fold on this dashboard behaves". It is not: six of the
+          nine sections put CollapsibleBody outermost, so collapsing removes the
+          section down to its header. Here the padded, bordered card stayed
+          mounted with nothing in it — an empty outlined strip under the title,
+          on three sections and no others. That is what made the collapsed
+          dashboard look ragged. */}
+      <CollapsibleBody expanded={open}>
+        <div className={`w-full max-w-none ${DASHBOARD_CARD_PADDED}`}>
           {ranked.length === 0 ? (
             <div className="flex flex-col items-center gap-1.5 py-16 text-center">
               <TrendingDown size={22} strokeWidth={2} className="text-gray-400" />
               <p className="text-[14px] font-bold text-ink-soft">
-                {localQuery.trim() ? "No member matches that search" : "Nobody is slipping"}
+                {localQuery.trim() ? "No member matches that search" : "Nobody to show"}
               </p>
               <p className="max-w-[320px] text-[12.5px] font-semibold text-ink-subtle">
+                {/* The old copy explained the sample floor that used to empty
+                    this card. With no eligibility gate left, the only way here
+                    is a genuinely empty roster for the current filters. */}
                 {localQuery.trim()
                   ? "Clear the search to see the full list."
-                  : `Every person with at least ${MIN_SAMPLE} dated completions delivered them on time.`}
+                  : "Nobody has completed a task in the current filters."}
               </p>
             </div>
           ) : (
@@ -320,7 +346,13 @@ export function BottomPerformersSection({
                      its column instead of trailing off. `justify-between` is
                      kept as the fallback for the case where the rows cannot
                      grow (their min-height already exceeds the column). */
-                  <ol className="flex h-full w-full flex-col justify-between gap-2">
+                  <ol
+                    className={`slim-scroll flex h-full w-full flex-col justify-between gap-2 ${LIST_MAX_H} overflow-y-auto overscroll-contain pr-1`}
+                  >
+                    {/* Scrolls past the featured three rather than lengthening
+                        the section. Rows keep their `min-h` floor, so a long
+                        roster fills this box and scrolls instead of squeezing
+                        every row thinner. */}
                     {rest.map((p) => (
                       <PullUpRow
                         key={p.employeeId}
@@ -334,8 +366,8 @@ export function BottomPerformersSection({
               </div>
             </div>
           )}
-        </CollapsibleBody>
-      </div>
+        </div>
+      </CollapsibleBody>
 
       {/* The drill-down is now the SAME drawer Top Performers opens, replacing
           a link out to /tasks. That link was chosen when this card was a flat

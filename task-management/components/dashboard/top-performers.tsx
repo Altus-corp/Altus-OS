@@ -110,11 +110,10 @@ function fmtDays(v: number | null | undefined): string {
 
 /** Ranks 1-3, as full podium cards down the left column. */
 const PODIUM_COUNT = 3;
-/** How deep the leaderboard runs: the 3 above plus ranks 4-10 as list rows.
- *  Mirrors TOP_PERFORMER_COUNT in lib/queries/dashboard.ts — the query sends
- *  this many, and this is the view refusing to render more if it ever sends
- *  more. */
-const TOP_PERFORMER_COUNT = 10;
+/** How tall the runners-up column gets before it scrolls. Roughly the height
+ *  of the three podium cards beside it, so the two halves finish level and the
+ *  rest of the roster is one scroll away rather than a longer page. */
+const LIST_MAX_H = "max-h-[520px]";
 
 export function TopPerformersSection({
   performers,
@@ -171,12 +170,9 @@ export function TopPerformersSection({
     };
   }, [visible, localQuery]);
 
-  // CAPPED HERE TOO, not just server-side. The query sends
-  // TOP_PERFORMER_COUNT, but this view slices blind — `rest` was "everything
-  // after the third", so whatever the payload happened to hold became the list
-  // length. Both ends now name the same number, so neither can silently become
-  // the real limit and the right column is always ranks 4-10.
-  const ranked = visible.slice(0, TOP_PERFORMER_COUNT);
+  // NO CAP. This sliced to ten to match the query's own slice; both are gone,
+  // so the board is the whole ranking and the right column scrolls through it.
+  const ranked = visible;
   const podium = ranked.slice(0, PODIUM_COUNT);
   const rest = ranked.slice(PODIUM_COUNT);
   // Bars are relative to the leaderboard's own leader, so the top row is always
@@ -250,7 +246,11 @@ export function TopPerformersSection({
                     {sectionQuery ? " matches this search." : " yet."}
                   </p>
                 ) : (
-                  <ol className="w-full">
+                  <ol className={`slim-scroll w-full ${LIST_MAX_H} overflow-y-auto overscroll-contain pr-1`}>
+                    {/* Scrolls rather than lengthening the page: the podium
+                        beside it is a fixed three cards, so an unbounded list
+                        would leave the left half stranded at the top of a very
+                        tall section. */}
                     {rest.map((p) => (
                       <LeaderRow
                         key={p.employeeId}

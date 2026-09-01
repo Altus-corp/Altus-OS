@@ -37,6 +37,12 @@ export type TaskColumnSource =
   // lib/tasks/subject-options.ts — so the template offers exactly what the
   // New Task form offers, and the two can never drift.
   | "subject"
+  // The active client roster — the same list the New Task form and the bulk
+  // grid's Client Name cell offer. The Client column was the one REQUIRED
+  // free-text field in the template: everything else a person had to get
+  // exactly right came with a picker, and this one they had to spell from
+  // memory, which is where the import's unmatched-client rows came from.
+  | "client"
   | null;
 
 export interface TaskTemplateColumn {
@@ -156,7 +162,7 @@ export const TASK_TEMPLATE_COLUMNS: readonly TaskTemplateColumn[] = [
   },
   {
     field: "client", header: "Client", schemaField: "client",
-    writable: true, persisted: true, locked: false, source: null, width: 24,
+    writable: true, persisted: true, locked: false, source: "client", width: 24,
     aliases: ["client", "clientname", "customer", "customername", "account"],
     examples: ["Acme Corp", "Globex"],
     help: "REQUIRED. The client/account this task belongs to. Also seeds the task title.",

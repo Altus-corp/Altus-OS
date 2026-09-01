@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { CalendarCheck2 } from "lucide-react";
+import { SectionIcon } from "@/components/dashboard/section-icon";
 import { FineBucketBars } from "@/components/dashboard/task-report/fine-bucket-bars";
 import type { DoneFineDistribution } from "@/lib/queries/task-report";
 import { DashboardSectionHeader } from "@/components/dashboard/section-header";
@@ -68,15 +69,16 @@ export function DeliverySpreadSection({ dist }: { dist: DoneFineDistribution }) 
   return (
     <PageShell as="section" width="full" py={false} aria-label="Delivery vs due date">
       <DashboardSectionHeader
-        icon={
-          <span
-            aria-hidden
-            className="inline-flex size-10 items-center justify-center rounded-xl"
-            style={{ background: "rgba(15, 23, 42, 0.05)", color: "var(--color-ink-strong)" }}
-          >
-            <CalendarCheck2 size={20} strokeWidth={2.2} />
-          </span>
-        }
+        /* THE SHARED BADGE, not a hand-rolled one.
+
+           This section rolled its own: `size-10 rounded-xl`, no ring, against
+           SectionIcon's `size-9 rounded-full border` everywhere else. Four
+           pixels wider and a different shape, which pushed this title right of
+           every other title in the column and put one rounded square in a
+           stack of circles. SectionIcon exists precisely to end that drift —
+           its own doc comment lists five sections that had each invented a
+           badge — and this was the last caller still outside it. */
+        icon={<SectionIcon icon={CalendarCheck2} tone="slate" />}
         title="Delivery vs Due Date"
         subtitle="Completed tasks categorized by delivery timing relative to their committed due dates."
         /* THE METRICS MOVED INTO THE CARD. They sat here, in the section

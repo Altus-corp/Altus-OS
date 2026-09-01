@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { employees } from "@/db/schema";
 import { requireUser } from "@/lib/auth/current";
 import { listActiveSubjectNames } from "@/lib/queries/subjects";
+import { listActiveClientNames } from "@/lib/queries/clients";
 import {
   TASK_TEMPLATE_COLUMNS,
   TASK_STATUS_LABELS,
@@ -73,9 +74,12 @@ export async function GET(): Promise<Response> {
     .orderBy(employees.name);
   const people = roster.map((r) => r.name).filter(Boolean);
 
-  // The same list the New Task form offers — one source, so the template can
-  // never hand someone a subject the app has retired.
-  const subjectNames = await listActiveSubjectNames();
+  // The same lists the New Task form offers — one source each, so the template
+  // can never hand someone a subject or a client the app has retired.
+  const [subjectNames, clientNames] = await Promise.all([
+    listActiveSubjectNames(),
+    listActiveClientNames(),
+  ]);
 
   const sourceValues: Record<Exclude<TaskColumnSource, null>, string[]> = {
     priority: [...PRIORITY_LABELS_LIST],
@@ -85,6 +89,14 @@ export async function GET(): Promise<Response> {
     recurrence: [...RECURRENCE_LABELS],
     yesno: [...YES_NO_LABELS],
     subject: subjectNames,
+    /* NOT A CONSTRAINT. Every dropdown in this workbook is written with
+       `showErrorMessage: false` (see the validation loop below), so Excel
+       offers the list without refusing anything typed over it. That is what
+       makes a Client dropdown safe here: "+ Add new client" is a real path in
+       this app, and a strict list would have made the template the one place
+       you could not create one. The picker helps the 95% of rows that name an
+       existing client; the other 5% type straight through it. */
+    client: clientNames,
   };
 
   const cols = TASK_TEMPLATE_COLUMNS;

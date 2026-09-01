@@ -121,10 +121,44 @@ export function FilterBar({
     }
   }, [start, end]);
 
-  function handleRange(r: DateRange | undefined) {
+  /* ── THE RANGE PICKER ────────────────────────────────────────────────────
+
+     WHY TWO CLICKS NEVER MADE A RANGE. `handleRange` used to write
+     `end = r.to ?? r.from` immediately, so the FIRST click of a range —
+     which react-day-picker reports as `{ from: X, to: undefined }` — was
+     stored as `{ from: X, to: X }`. `range` above is derived from
+     start/end, so the picker was handed back a COMPLETE range, and
+     day-picker's rule for a click on a complete range is to throw it away and
+     start a new one. Every click therefore began a fresh selection: you could
+     move a single day around forever and never reach a second endpoint.
+
+     It also refetched. The debounced `apply()` below watches start/end, so
+     that first click pushed a one-day window to the server and the whole
+     dashboard reloaded underneath the open calendar — the "not smooth" half
+     of the problem, and a wasted query every time.
+
+     So the calendar now edits a DRAFT while it is open and commits once. The
+     draft keeps `to: undefined` after one click, which is exactly what
+     day-picker needs to extend rather than restart. */
+  const [dateOpen, setDateOpen] = React.useState(false);
+  const [draftRange, setDraftRange] = React.useState<DateRange | undefined>(undefined);
+
+  const commitRange = React.useCallback((r: DateRange | undefined) => {
     if (!r?.from) return;
     setStart(format(r.from, "yyyy-MM-dd"));
+    // A single-day pick is a legitimate range of one, not an incomplete one.
     setEnd(format(r.to ?? r.from, "yyyy-MM-dd"));
+  }, []);
+
+  function handleRange(r: DateRange | undefined) {
+    setDraftRange(r);
+    // Both ends chosen — commit and get out of the way. Closing on completion
+    // is what makes it "one go": no Apply button to find, and no calendar left
+    // covering the numbers it just changed.
+    if (r?.from && r.to) {
+      commitRange(r);
+      setDateOpen(false);
+    }
   }
 
   function apply() {
@@ -270,7 +304,23 @@ export function FilterBar({
             trigger on scroll, so a scrolled trigger still anchors correctly. */}
         <div className="flex items-center gap-x-1 flex-nowrap overflow-x-auto no-scrollbar min-w-0">
           {/* Date range */}
-          <Popover.Root>
+          <Popover.Root
+            open={dateOpen}
+            onOpenChange={(o) => {
+              setDateOpen(o);
+              if (o) {
+                // Seed the draft from what is actually applied, so reopening
+                // shows the range you are looking at rather than a blank slate.
+                setDraftRange(range);
+                return;
+              }
+              // Closed mid-selection, with only a start day picked. Commit it
+              // as a single day rather than discarding the click — dismissing
+              // someone's input because they did not finish the gesture is the
+              // more surprising of the two outcomes.
+              if (draftRange?.from && !draftRange.to) commitRange(draftRange);
+            }}
+          >
             <Popover.Trigger asChild>
               <FilterPill
                 icon={<Calendar size={16} strokeWidth={2} />}
@@ -290,12 +340,34 @@ export function FilterBar({
               >
                 <DayPicker
                   mode="range"
-                  selected={range}
+                  // The DRAFT while open, the applied range once closed. This
+                  // is the whole fix: an in-progress `{ from, to: undefined }`
+                  // survives the round trip, so the next click extends it.
+                  selected={dateOpen ? draftRange : range}
                   onSelect={handleRange}
+                  /* OPENS ON THE RANGE, not on today. With "Aug 2 – Sep 1"
+                     applied on the 1st of September this opened showing
+                     September and October — neither of which contains the start
+                     of the selection, so the calendar appeared to have lost it.
+                     Radix unmounts the content on close, so this re-applies on
+                     every open rather than sticking at the first month shown. */
+                  defaultMonth={range?.from}
                   numberOfMonths={2}
                   showOutsideDays
                   weekStartsOn={1}
                 />
+                {/* What the two clicks have selected so far. A range picker
+                    gives no feedback between the first click and the second —
+                    the pill behind it still reads the OLD range, because
+                    nothing is committed yet — so this is the only thing on
+                    screen confirming the first click registered. */}
+                <p className="mt-2 border-t border-hairline pt-2 text-center text-[12px] font-semibold text-ink-subtle">
+                  {draftRange?.from && draftRange.to
+                    ? `${format(draftRange.from, "d MMM yyyy")} – ${format(draftRange.to, "d MMM yyyy")}`
+                    : draftRange?.from
+                      ? `${format(draftRange.from, "d MMM yyyy")} — pick an end date`
+                      : "Pick a start date"}
+                </p>
                 <Popover.Arrow className="fill-white" />
               </Popover.Content>
             </Popover.Portal>
