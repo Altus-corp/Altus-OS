@@ -309,7 +309,7 @@ function RequestForm({ clientLocations }: { clientLocations: RemoteWorkPageData[
             ? `${n} day${n === 1 ? "" : "s"} requested — ${skipped} skipped (${res.skipped
                 .map((sk) => sk.date)
                 .join(", ")} already decided).`
-            : `${n} day${n === 1 ? "" : "s"} requested — Rutvisha or Manan will review.`,
+            : `${n} day${n === 1 ? "" : "s"} requested — Rutvisha, Manan or Om will review.`,
       });
       dictation.stop();
       setReason("");

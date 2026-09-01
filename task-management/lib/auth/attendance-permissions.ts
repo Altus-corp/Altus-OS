@@ -22,13 +22,17 @@
 /**
  * May approve or reject a remote-work request (WFH, Client Site, On Field).
  *
- * Rutvisha and Manan only. Note this is NOT the same list as the client-location
+ * Rutvisha, Manan and Om. Note this is NOT the same list as the client-location
  * editors below — Ruchita maintains where clients are without deciding who works
  * away from the office.
  */
 export const REMOTE_WORK_APPROVER_EMAILS = [
   "rutvishamehta.altuscorp@gmail.com",
   "manan@unleashed.in",
+  // Om — added 2026-09-01, to decide remote-work requests for any employee.
+  // As with his ATTENDANCE_ADMIN_EMAILS entry below: this is his APP LOGIN
+  // from `employees.email`, lowercase, not a correspondence address.
+  "omjadhav.altuscorp@gmail.com",
 ] as const;
 
 /**

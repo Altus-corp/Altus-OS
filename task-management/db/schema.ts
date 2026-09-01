@@ -1803,7 +1803,7 @@ export type NewClientLocation = typeof clientLocations.$inferInsert;
  * `attendance_logs_require_approved_remote` trigger rather than by each caller
  * remembering.
  *
- * Decided by Rutvisha or Manan only (lib/auth/attendance-permissions.ts).
+ * Decided by Rutvisha, Manan or Om only (lib/auth/attendance-permissions.ts).
  */
 export const remoteWorkRequests = pgTable(
   "remote_work_requests",

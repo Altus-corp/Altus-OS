@@ -26,7 +26,7 @@ export default async function RemoteWorkPage() {
           hint={
             data.canApprove
               ? "Request WFH, Client Site or On Field — and approve the team's."
-              : "Request WFH, Client Site or On Field. Rutvisha or Manan approves it before the day counts."
+              : "Request WFH, Client Site or On Field. Rutvisha, Manan or Om approves it before the day counts."
           }
         />
         <RemoteWorkWorkspace data={data} />
