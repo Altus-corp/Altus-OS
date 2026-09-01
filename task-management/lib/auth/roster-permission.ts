@@ -12,10 +12,10 @@ import { isSuperAdmin } from "@/lib/auth/super-admin";
  *
  * WHY SUPER-ADMIN IS ITS OWN CLAUSE AND NOT ASSUMED: `is_admin` is a database
  * column and the super-admin allow-list is code, and they are NOT the same set.
- * Hetesh sits in SUPER_ADMIN_EMAILS with `is_admin = false` on his employee row,
- * so a bare `me.isAdmin` locks a super-admin out of a capability every ordinary
- * admin has. Checking both is what makes "admins and super-admins" true however
- * the two lists drift.
+ * A super-admin whose employee row carries `is_admin = false` (as Hetesh's once
+ * did) would be locked out of a capability every ordinary admin has by a bare
+ * `me.isAdmin`. Checking both is what makes "admins and super-admins" true
+ * however the two lists drift.
  *
  * PURE — no DB, no I/O. Both the server actions that ENFORCE this and the
  * loaders that decide whether to SHOW the affordance read this one definition,

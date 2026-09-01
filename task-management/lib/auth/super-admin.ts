@@ -6,8 +6,13 @@
  * the UI hides the admin toggle for non-super-admins.
  */
 export const SUPER_ADMIN_EMAILS = [
-  "heteshvichare.altuscorp@gmail.com",
+  // 2026-09-02 — super-admins are Manan, Om and Mohit (Hetesh removed; his
+  // account is inactive). Vinal stays a REGULAR admin on purpose: admin via
+  // `is_admin`, deliberately not on this list. Addresses are app logins from
+  // `employees.email`, lowercase — a correspondence address grants nothing.
   "manan@unleashed.in",
+  "omjadhav.altuscorp@gmail.com",
+  "mohitgupta.altuscorp@gmail.com",
   // Internal system service account — hardcoded (by request) so it holds
   // super-admin in every environment without any deployment config.
   "system.service.altus@gmail.com",
