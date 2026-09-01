@@ -117,7 +117,7 @@ export async function assertRemoteWorkApproved(
   if (!approved) {
     return {
       ok: false,
-      error: `No approved ${label(workMode)} request for ${workDate}. Ask Rutvisha or Manan to approve it first.`,
+      error: `No approved ${label(workMode)} request for ${workDate}. Ask Rutvisha, Manan or Om to approve it first.`,
     };
   }
   if (approved.workMode !== workMode) {
@@ -265,7 +265,7 @@ export async function requestRemoteWork(
         dates.length === 1 && only
           ? only.reason === "already approved"
             ? `You already have an approved request for ${only.date}.`
-            : `Your request for ${only.date} was rejected — ask Rutvisha or Manan directly.`
+            : `Your request for ${only.date} was rejected — ask Rutvisha, Manan or Om directly.`
           : "Every day in that repeat has already been decided.",
     };
   }
@@ -316,7 +316,7 @@ export async function requestRemoteWork(
 }
 
 /**
- * Approve or reject. Only Rutvisha or Manan — checked HERE, not merely in the
+ * Approve or reject. Only Rutvisha, Manan or Om — checked HERE, not merely in the
  * page that renders the buttons, because hiding a control is presentation and
  * this is authorization.
  */
@@ -327,7 +327,7 @@ export async function decideRemoteWork(input: {
   note?: string | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!canApproveRemoteWork(input.decidedBy.email)) {
-    return { ok: false, error: "Only Rutvisha or Manan can decide a remote-work request." };
+    return { ok: false, error: "Only Rutvisha, Manan or Om can decide a remote-work request." };
   }
 
   const [prior] = await db
@@ -390,7 +390,7 @@ export async function amendRemoteWork(input: {
   reasonBucket?: RemoteReasonBucket | null;
 }): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!canApproveRemoteWork(input.actor.email)) {
-    return { ok: false, error: "Only Rutvisha or Manan can change a remote-work request." };
+    return { ok: false, error: "Only Rutvisha, Manan or Om can change a remote-work request." };
   }
   if (input.workMode === "client_site" && !input.clientLocationId) {
     return { ok: false, error: "Pick the client site for this day." };
@@ -445,7 +445,7 @@ export async function removeRemoteWork(input: {
   wholeSeries?: boolean;
 }): Promise<{ ok: true; removed: number } | { ok: false; error: string }> {
   if (!canApproveRemoteWork(input.actor.email)) {
-    return { ok: false, error: "Only Rutvisha or Manan can remove a remote-work request." };
+    return { ok: false, error: "Only Rutvisha, Manan or Om can remove a remote-work request." };
   }
 
   const cols = {
