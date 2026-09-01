@@ -891,7 +891,6 @@ export function PlanBoard({ target, payload, dashboardHref, quickDock }: Props) 
       tabs={payload.tabs}
       windowStart={windowStart}
       windowOffsets={days.map((d) => d.offset)}
-      stripDays={payload.stripDays}
       maxWindowStart={maxWindowStart}
       minWindowStart={minWindowStart}
       windowDays={windowDays}
@@ -1345,7 +1344,6 @@ function DaySwitcher({
   tabs,
   windowStart,
   windowOffsets,
-  stripDays,
   maxWindowStart,
   minWindowStart,
   windowDays,
@@ -1360,8 +1358,6 @@ function DaySwitcher({
   tabs: PlanDayTab[];
   windowStart: number;
   windowOffsets: number[];
-  /** How many days one page of the strip covers — ‹ / › move by this. */
-  stripDays: number;
   maxWindowStart: number;
   /** Negative — the strip pages four weeks back as well as forward. */
   minWindowStart: number;
@@ -1377,9 +1373,18 @@ function DaySwitcher({
   onSpan: (days: number) => void;
   onToggleRail: () => void;
 }) {
-  // The strip starts on the board's leftmost day, so paging it a week at a time
-  // is just moving that day — which is what the arrows do (Sir). Today snaps the
-  // whole thing home from wherever you've wandered to.
+  /* ONE DAY PER CLICK, not one week.
+
+     These arrows used to page by `stripDays` -- a whole week -- which made them
+     the one control on the board that could not do the ordinary thing: move to
+     tomorrow, or back to yesterday. Getting to Wednesday meant finding and
+     clicking its tab, and the arrows only ever jumped clean over the week the
+     tabs were showing.
+
+     Nothing is lost by the change. The tabs are still one click to ANY day in
+     the strip, which is the fast way across a week, and "Today" still snaps
+     home from wherever you have wandered to -- so the week-sized jump the
+     arrows used to make is the one motion the strip already did better. */
   const canPrev = windowStart > minWindowStart;
   const canNext = windowStart < maxWindowStart;
   const page = (delta: number) =>
@@ -1388,9 +1393,9 @@ function DaySwitcher({
   return (
     <div className="mb-2.5 flex items-stretch gap-1.5">
       <StripNavButton
-        label="Previous week"
+        label="Previous day"
         disabled={!canPrev}
-        onClick={() => page(-stripDays)}
+        onClick={() => page(-1)}
         icon={<ChevronLeft size={15} />}
       />
 
@@ -1413,9 +1418,9 @@ function DaySwitcher({
       </div>
 
       <StripNavButton
-        label="Next week"
+        label="Next day"
         disabled={!canNext}
-        onClick={() => page(stripDays)}
+        onClick={() => page(1)}
         icon={<ChevronRight size={15} />}
       />
 

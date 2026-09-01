@@ -284,8 +284,10 @@ function buildColumns(
   me: { id: string; isAdmin: boolean; canChangeDoer?: boolean },
   statusLabels: StatusLabels,
   statusTones: StatusTones,
-  /** Present only when the list opens records in the drawer. */
+  /** DOUBLE-click / Enter — open the record in full. */
   onOpenTask?: (id: string) => void,
+  /** SINGLE click — select the row and expand it in place. */
+  onSelectTask?: (id: string) => void,
 ): TaskCol[] {
   return [
     {
@@ -359,7 +361,7 @@ function buildColumns(
       header: "Task",
       meta: { wide: true },
       cell: ({ row }) => (
-        <TaskTitleCell row={row.original} onOpen={onOpenTask} />
+        <TaskTitleCell row={row.original} onOpen={onOpenTask} onSelect={onSelectTask} />
       ),
     },
     // TIMER — takes the slot the Start Time / End Time columns held. Those two
@@ -501,6 +503,32 @@ function buildColumns(
       },
     },
     {
+      /* MANAGER STATUS — the admin's verdict, and the reason "Mark Approved"
+         looked broken.
+
+         The bulk bar's Manager Status menu writes `approval_status`, which is
+         deliberately a DIFFERENT column from `status` (see the Doer Status
+         header above) — and this table rendered no column for it. So approving
+         a selection wrote the rows correctly and then changed nothing on
+         screen: the Doer Status chips still read exactly as before, which from
+         the outside is indistinguishable from the action having failed. The
+         only visible effect was the Approved pill's count ticking up at the
+         top of the page, which is easy to miss and does not tell you WHICH
+         rows took the verdict.
+
+         Sits immediately right of Doer Status because the pair is the point:
+         what the doer says about the work, then what the manager said about
+         it. Sorted by the same rank the chips are ordered in, so sorting
+         groups verdicts rather than sorting them alphabetically. */
+      accessorKey: "approvalStatus",
+      header: "Manager Status",
+      meta: { align: "center" },
+      sortingFn: (a, b) =>
+        (APPROVAL_RANK[a.original.approvalStatus ?? "none"] ?? 99) -
+        (APPROVAL_RANK[b.original.approvalStatus ?? "none"] ?? 99),
+      cell: ({ row }) => <ApprovalCell value={row.original.approvalStatus} />,
+    },
+    {
       accessorKey: "createdAt",
       header: "Created",
       meta: { mobileHide: true, align: "center" },
@@ -588,6 +616,18 @@ export function TaskTable({
   const resolvedLabels = statusLabels ?? STATUS_LABELS_FALLBACK;
   const resolvedTones = statusTones ?? STATUS_TONES_FALLBACK;
 
+  /* THE SELECTED ROW.
+
+     One piece of state for two things that were always the same idea: the J/K
+     keyboard highlight, and now the row a single click selects. Keeping them
+     separate would let the list show two different "current" rows at once —
+     click one, press J, and which is selected? — so a click simply moves the
+     same highlight the keyboard moves.
+
+     Declared up here rather than beside the other list state because the
+     `columns` memo below closes over `selectTask`. */
+  const [focusedId, setFocusedId] = React.useState<string | null>(null);
+
   // Declared ahead of the `columns` memo below, which closes over `openTask`.
   const drawerRouter = useRouter();
   const pathname = usePathname();
@@ -605,6 +645,30 @@ export function TaskTable({
     },
     [drawerRouter, pathname, searchParams],
   );
+
+  /** SINGLE CLICK — select the row. Cheap, reversible, and it changes nothing
+   *  but what is highlighted and expanded, which is why it can fire
+   *  immediately: there is no need to wait out a double-click timer to find
+   *  out whether the second click is coming. A 250ms delay on every single
+   *  click to serve the rarer gesture is the thing that makes tables like this
+   *  feel slow. */
+  const selectTask = React.useCallback((id: string) => setFocusedId(id), []);
+
+  /** DOUBLE CLICK — open the record in full: the drawer where the list has
+   *  one, otherwise the task's own page. The single click that necessarily
+   *  precedes it has already selected the row, so the two gestures compose
+   *  rather than conflict. */
+  const openFull = React.useCallback(
+    (id: string) => {
+      if (openInDrawer) {
+        openTask(id);
+        return;
+      }
+      drawerRouter.push(`/tasks/${id}` as never);
+    },
+    [openInDrawer, openTask, drawerRouter],
+  );
+
   // Prefer the server-provided rosters; otherwise derive distinct values from
   // the loaded rows so bulk Subject/Client still works on pages that don't
   // pass the full picker lists (e.g. Archived).
@@ -631,9 +695,10 @@ export function TaskTable({
         me,
         resolvedLabels,
         resolvedTones,
-        openInDrawer ? openTask : undefined,
+        openFull,
+        selectTask,
       ),
-    [employees, me, resolvedLabels, resolvedTones, openInDrawer, openTask],
+    [employees, me, resolvedLabels, resolvedTones, openFull, selectTask],
   );
 
   // #11 — per-user column visibility, persisted in localStorage. Seeded from
@@ -733,9 +798,8 @@ export function TaskTable({
   // Multi-select (bulk actions). Keyed by task id via getRowId, so selection
   // survives sorting, paging, and grouping.
   const [rowSelection, setRowSelection] = React.useState<RowSelectionState>({});
-  // Keyboard list navigation: J/K move a highlight, Enter opens, F → Focus
-  // mode. Tracked by task id so it survives re-sorts.
-  const [focusedId, setFocusedId] = React.useState<string | null>(null);
+  // (`focusedId` — the J/K highlight and the single-click selection — is
+  //  declared above the `columns` memo, which closes over `selectTask`.)
   const router = useRouter();
   // Which page, and how big. Both are LOCAL rather than URL params — see the
   // note on `pageCount` below for why this list does not page on the server.
@@ -1301,32 +1365,43 @@ export function TaskTable({
                  (rgba(60,44,40,0.07)) that made the list read as one block.
                  `last:border-b-0` is dropped — a closing rule under the final
                  row is what makes the table look finished rather than cut off. */
-              // Row click opens the drawer, so the whole row is the target and
-              // not just the title link. Guarded below against clicks that
-              // started on a control.
-              onClick={
-                openInDrawer
-                  ? (e) => {
-                      // Never hijack a click that belongs to something else:
-                      // the select checkbox, the inline status editor, the
-                      // Manage cluster, or the title link (which handles
-                      // modifier-clicks to open a new tab itself).
-                      const el = e.target as HTMLElement;
-                      if (el.closest("a, button, input, select, textarea, [role='button'], [role='menuitem']"))
-                        return;
-                      // A drag-select of cell text should not open the record.
-                      if (window.getSelection()?.toString()) return;
-                      openTask(row.original.id);
-                    }
-                  : undefined
-              }
+              /* SINGLE CLICK SELECTS, DOUBLE CLICK OPENS.
+
+                 A single click used to open the drawer outright, which made
+                 reading a truncated title cost a full navigation and a trip
+                 back. Now it selects: the row highlights and expands in place
+                 to show the whole task. Opening the record is the double
+                 click.
+
+                 No timer between the two. `click` fires before `dblclick`, so
+                 a double click selects and then opens — and because selecting
+                 is instant and reversible, that sequence is harmless. The
+                 alternative, holding every single click for ~250ms to see
+                 whether a second one lands, would tax the common gesture to
+                 serve the rare one.
+
+                 Both handlers share one guard: a click that started on a
+                 control belongs to that control. */
+              onClick={(e) => {
+                if (!isRowClick(e)) return;
+                selectTask(row.original.id);
+              }}
+              onDoubleClick={(e) => {
+                if (startedOnControl(e)) return;
+                // Drop the word the double click just selected. Leaving it
+                // highlighted behind the opening record is visible mess, and
+                // the next single click on the row would then be read as a
+                // drag-select and ignored.
+                window.getSelection()?.removeAllRanges();
+                openFull(row.original.id);
+              }}
               // border-l-4 transparent by default so turning it red on hover
               // costs no layout shift — a border that appears would push every
               // cell 4px right. See the note in globals.css for why this is a
               // border and not a box-shadow.
-              className={`task-row border-b border-l-4 border-gray-200 border-l-transparent hover:border-l-red-600 ${
-                openInDrawer ? "is-clickable" : ""
-              } ${row.original.id === focusedId ? "is-focused bg-altus-red/[0.06]" : ""}`}
+              className={`task-row is-clickable border-b border-l-4 border-gray-200 border-l-transparent hover:border-l-red-600 ${
+                row.original.id === focusedId ? "is-focused bg-altus-red/[0.06]" : ""
+              }`}
               style={{
                 boxShadow:
                   [
@@ -1404,6 +1479,57 @@ export function TaskTable({
                 );
               })}
             </tr>
+
+            {/* THE FULL TASK, in place. What the single click is FOR: the Task
+                column caps at 64ch and ellipsizes, so on this list a long
+                title is unreadable without either hovering for the tooltip or
+                opening the record. This is the same content the hover tooltip
+                carries, but pinned by the selection instead of tied to where
+                the pointer happens to rest — so it can be read, scrolled past
+                and returned to.
+
+                A second `<tr>` rather than growing the row itself: every cell
+                in the row is `whitespace-nowrap`, and the frozen columns have
+                exact widths, so a row that grew taller would drag the sticky
+                Client/Subject block out of alignment with its neighbours. */}
+            {row.original.id === focusedId && (
+              <tr data-task-detail={row.original.id}>
+                <td
+                  colSpan={visibleCols}
+                  className="border-b border-l-4 border-gray-200 border-l-altus-red px-5 py-3 max-md:px-3"
+                  style={{ background: "color-mix(in srgb, var(--color-altus-red) 3.5%, #fff)" }}
+                >
+                  <div className="max-w-[110ch] whitespace-normal">
+                    <p className="text-[14.5px] font-bold leading-snug text-ink-strong">
+                      {row.original.title}
+                    </p>
+                    {row.original.description?.trim() ? (
+                      <p className="mt-1.5 whitespace-pre-wrap text-[13.5px] leading-relaxed text-ink-soft">
+                        {row.original.description.trim()}
+                      </p>
+                    ) : (
+                      <p className="mt-1.5 text-[12.5px] font-semibold text-ink-subtle">
+                        No description added yet.
+                      </p>
+                    )}
+                    {/* Says how to get the rest. A gesture nobody is told about
+                        is a gesture nobody uses, and "double click" is not
+                        guessable from a row that already responds to a single
+                        one. */}
+                    <button
+                      type="button"
+                      onClick={() => openFull(row.original.id)}
+                      className="mt-2.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[12px] font-bold text-altus-red transition-colors hover:bg-altus-red/10"
+                    >
+                      Open full task
+                      <span aria-hidden className="font-semibold text-ink-subtle">
+                        (or double-click the row)
+                      </span>
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            )}
             </React.Fragment>
           );
           })}
@@ -1855,13 +1981,102 @@ function taskCellLabel(row: TaskListRow): string {
  * pure overhead, so if either of those ever stops being stable, this stops
  * helping and should be revisited rather than left as decoration.
  */
+/**
+ * The manager's verdict as a chip.
+ *
+ * NULL is the common case — most tasks have never been ruled on — and it
+ * renders as a quiet dash rather than a word. A column where every row shouts
+ * "Pending" would out-weigh the Doer Status chip beside it, which is the one
+ * that actually changes as work moves.
+ *
+ * Colours follow the meanings already used across the app: emerald for
+ * approved, the brand red for not-approved (the same verdict the dashboard's
+ * "Sent Back" section counts), slate for the two terminal-but-neutral rulings.
+ */
+const APPROVAL_LOOK: Record<
+  NonNullable<TaskListRow["approvalStatus"]>,
+  { label: string; bg: string; fg: string; border: string }
+> = {
+  approved: { label: "Approved", bg: "#ECFDF5", fg: "#047857", border: "#A7F3D0" },
+  not_approved: {
+    label: "Not Approved",
+    bg: "color-mix(in srgb, var(--color-altus-red) 8%, #fff)",
+    fg: "var(--color-altus-red)",
+    border: "color-mix(in srgb, var(--color-altus-red) 28%, transparent)",
+  },
+  cancelled: { label: "Cancelled", bg: "#F1F5F9", fg: "#475569", border: "#CBD5E1" },
+  transferred: { label: "Transferred", bg: "#F1F5F9", fg: "#475569", border: "#CBD5E1" },
+};
+
+/** Sort order for the Manager Status column — verdicts first, unruled last. */
+const APPROVAL_RANK: Record<string, number> = {
+  approved: 0,
+  not_approved: 1,
+  cancelled: 2,
+  transferred: 3,
+  none: 4,
+};
+
+function ApprovalCell({ value }: { value: TaskListRow["approvalStatus"] }) {
+  if (!value) {
+    return (
+      <span className="text-ink-subtle" aria-label="No manager verdict yet">
+        —
+      </span>
+    );
+  }
+  const look = APPROVAL_LOOK[value];
+  return (
+    <span
+      className="inline-flex items-center whitespace-nowrap rounded-pill border px-2.5 py-0.5 text-[12px] font-bold"
+      style={{ background: look.bg, color: look.fg, borderColor: look.border }}
+    >
+      {look.label}
+    </span>
+  );
+}
+
+/**
+ * Did this gesture start on something that handles its own clicks — the select
+ * checkbox, an inline status editor, the Manage cluster, the title link? Those
+ * belong to the control, never to the row.
+ *
+ * Shared by the row's click and double-click handlers so the two can never
+ * disagree about which targets the row owns.
+ */
+function startedOnControl(e: React.MouseEvent<HTMLElement>): boolean {
+  const el = e.target as HTMLElement;
+  return Boolean(
+    el.closest("a, button, input, select, textarea, [role='button'], [role='menuitem']"),
+  );
+}
+
+/**
+ * A SINGLE click the row should act on.
+ *
+ * Also excludes the case where text is selected: dragging across a cell to
+ * copy a value ends in a click, and moving the selection out from under
+ * someone mid-drag is the wrong response to that.
+ *
+ * Deliberately NOT reused by the double-click handler. A double click selects
+ * the word under the pointer as a matter of browser behaviour, so this check
+ * is true of literally every double click — sharing it would have made
+ * double-click-to-open silently never fire.
+ */
+function isRowClick(e: React.MouseEvent<HTMLElement>): boolean {
+  return !startedOnControl(e) && !window.getSelection()?.toString();
+}
+
 const TaskTitleCell = React.memo(function TaskTitleCell({
   row,
   onOpen,
+  onSelect,
 }: {
   row: TaskListRow;
-  /** When set, a plain click opens the drawer instead of navigating. */
+  /** Double click — open the record in full. */
   onOpen?: (id: string) => void;
+  /** Single click — select the row and expand it in place. */
+  onSelect?: (id: string) => void;
 }) {
   // Gmail's unread rule: never-opened tasks read heavier than the rest.
   // `firstReadAt` is the same column the NOT READ KPI counts, so the two
@@ -1870,12 +2085,23 @@ const TaskTitleCell = React.memo(function TaskTitleCell({
   const link = (
     <Link
       href={`/tasks/${row.id}` as Route}
+      /* The title obeys the row's rule — single selects, double opens — so
+         clicking the words is not a different gesture from clicking the space
+         beside them. It keeps its own handlers only because it is an `<a>`,
+         which the row's guard deliberately skips.
+
+         `href` stays real: ⌘/Ctrl/middle-click still opens the task in a new
+         tab, and the link is still a link to a crawler and to the keyboard.
+         Only the plain left click is intercepted. */
       onClick={(e) => {
-        // Let ⌘/Ctrl/middle-click and new-tab intents through untouched —
-        // only a plain left click is rerouted into the drawer.
-        if (!onOpen || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
-        onOpen(row.id);
+        onSelect?.(row.id);
+      }}
+      onDoubleClick={(e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        onOpen?.(row.id);
       }}
       className="task-title-link text-body underline-offset-2 transition-colors"
       style={{

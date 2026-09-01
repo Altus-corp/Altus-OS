@@ -47,23 +47,35 @@ export function CascadeToolbar({
         </div>
       )}
 
-      <div className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface-card p-1">
+      {/* THE HOUSE FY STEPPER. This was the last year control in the module
+          still on its own recipe — a rounded-FULL pill with the lighter
+          `hairline` border, size-7 circular buttons and a `font-black` label,
+          against the squared `rounded-lg` / `hairline-strong` / `border-x` box
+          the Yearly, Quarterly, Monthly and Review headers all use. Same
+          control, same job, four differences.
+
+          The labels were off too: "Previous year" / "Next year" where every
+          other one says "financial year" — which is the distinction that
+          matters when the thing being stepped runs Apr–Mar. */}
+      <div className="inline-flex items-center overflow-hidden rounded-lg border border-hairline-strong bg-surface-card">
         <button
           type="button"
           onClick={() => go({ fy: fyStartYear - 1 })}
-          className="wg-btn flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-black/[0.05] hover:text-ink-strong"
-          aria-label="Previous year"
+          className="cursor-pointer px-2 py-1.5 text-ink-subtle transition-colors hover:bg-surface-soft hover:text-altus-red"
+          aria-label="Previous financial year"
         >
-          <ChevronLeft size={16} />
+          <ChevronLeft size={15} strokeWidth={2.4} />
         </button>
-        <span className="px-2 text-[13.5px] font-black text-ink-strong tabular-nums">{fyLabel(fyStartYear)}</span>
+        <span className="whitespace-nowrap border-x border-hairline-strong px-2.5 py-1.5 text-[13px] font-bold tabular-nums text-ink-strong">
+          {fyLabel(fyStartYear)}
+        </span>
         <button
           type="button"
           onClick={() => go({ fy: fyStartYear + 1 })}
-          className="wg-btn flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-black/[0.05] hover:text-ink-strong"
-          aria-label="Next year"
+          className="cursor-pointer px-2 py-1.5 text-ink-subtle transition-colors hover:bg-surface-soft hover:text-altus-red"
+          aria-label="Next financial year"
         >
-          <ChevronRight size={16} />
+          <ChevronRight size={15} strokeWidth={2.4} />
         </button>
       </div>
     </div>

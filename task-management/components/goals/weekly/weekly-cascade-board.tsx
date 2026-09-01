@@ -31,6 +31,7 @@ import { Select } from "@/components/ui/select";
 import { DateInput } from "@/components/ui/date-input";
 import { ViewingSelect } from "@/components/goals/shared/viewing-select";
 import { WeekSelect, formatWeekRangeShort } from "./week-select";
+import { weekNoOf, weekStartOfFyWeek } from "@/lib/goals/fy-calendar";
 import { TeamWeightsField, type TeamMemberWeight } from "@/components/goals/board/team-weights-field";
 import { CascadeGoalCard } from "./cascade-goal-card";
 import { GoalTableView, ALL_VISIBLE_COLS, QUARTER_TYPE_OPTIONS } from "@/components/goals/board/goal-table-view";
@@ -444,7 +445,20 @@ export function WeeklyCascadeBoard({
         {/* Week selector + Add Goal + the person picker, all grouped on the
             RIGHT: ..... [ W19 · 10 Aug – 16 Aug ▾ ] [ + Add Goal ] [ Viewing ]. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <WeekSelect value={weekStart} thisWeek={thisWeek} onPick={goWeek} />
+          {/* Stepping the YEAR keeps the week NUMBER and moves the year, which
+              is the only reading that makes sense on a board numbered W1–W52:
+              "show me this same week of last year". `weekStartOfFyWeek` clamps
+              W53 onto a 52-week year's last week rather than running past its
+              end. */}
+          <WeekSelect
+            value={weekStart}
+            thisWeek={thisWeek}
+            onPick={goWeek}
+            fyStartYear={fyStartYear}
+            onFyStep={(delta) =>
+              goWeek(weekStartOfFyWeek(fyStartYear + delta, weekNoOf(weekStart)))
+            }
+          />
 
           <button
             type="button"

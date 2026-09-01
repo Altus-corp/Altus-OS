@@ -402,6 +402,13 @@ const WORKSPACE_NAV: Record<WorkspaceId, WorkspaceNav> = {
     // level navigator. The rituals sit below. Level pages need GOALS_CANVAS_ON
     // (they redirect to /goals when off).
     top: [
+      // GOALS DASHBOARD — first, because it is the read-only overview you open
+      // BEFORE deciding which level to go and work in. The module's other
+      // dashboard is a tab inside each level board and only ever sees that
+      // level; this one spans all five. `canvasOnly` like the level pages it
+      // reports on — without the canvas flag those boards redirect away, and a
+      // dashboard pointing at pages nobody can open is a dead end.
+      { href: "/goals/dashboard" as Route, label: "Goals Dashboard", Icon: Gauge, canvasOnly: true },
       // yearly rootView — the FY's YEAR objectives themselves (drill → Quarterly).
       { href: "/goals/yearly" as Route, label: "Yearly Goals", Icon: Trophy, canvasOnly: true },
       { href: "/goals/quarterly" as Route, label: "Quarterly Goals", Icon: Target, canvasOnly: true },

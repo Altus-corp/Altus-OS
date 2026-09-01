@@ -5,6 +5,7 @@ import { CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight } from "luc
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { addDays, weekEnd, nextWeekStart, prevWeekStart } from "@/lib/weekly-goals/week";
 import { weekNoOf } from "@/lib/goals/fy-calendar";
+import { fyLabel } from "@/components/goals/cascade/util";
 
 /**
  * The Weekly board's period control — the Weekly analogue of the level boards'
@@ -60,9 +61,23 @@ export interface WeekSelectProps {
   /** The LIVE week's Monday — the pivot the list is generated around. */
   thisWeek: string;
   onPick: (weekStart: string) => void;
+  /**
+   * The FY the viewed week belongs to. Pass it WITH `onFyStep` to grow a year
+   * half on the right of this control; omit both and the box is the week
+   * stepper alone, exactly as before.
+   *
+   * Optional because the FY is DERIVED here, not selected: on the Weekly board
+   * the year follows the week (`fyStartYearOf(weekStart)`), so a surface that
+   * has no opinion about years simply doesn't ask for the half.
+   */
+  fyStartYear?: number;
+  /** Step the year by ±1. The caller decides which week that lands on — see
+   *  `weekStartOfFyWeek` — because "the same week next year" is a statement
+   *  about the board, not about this control. */
+  onFyStep?: (delta: number) => void;
 }
 
-export function WeekSelect({ value, thisWeek, onPick }: WeekSelectProps) {
+export function WeekSelect({ value, thisWeek, onPick, fyStartYear, onFyStep }: WeekSelectProps) {
   const [open, setOpen] = React.useState(false);
 
   // The list: a window of Mondays around the live week, plus the viewed week
@@ -142,6 +157,43 @@ export function WeekSelect({ value, thisWeek, onPick }: WeekSelectProps) {
       >
         <ChevronRight size={11} strokeWidth={2.4} />
       </button>
+
+      {/* THE YEAR HALF — same box, one seam, exactly as the Quarterly and
+          Monthly headers pair their period stepper with their FY stepper. The
+          Weekly board was the one level of the module showing a year (its W1–W52
+          numbering is the FY calendar) with no way to move to another one: you
+          could walk weeks one at a time, or deep-link, and that was all.
+
+          Reading order matches the rest of the module — fine on the left, coarse
+          on the right. */}
+      {fyStartYear !== undefined && onFyStep && (
+        <>
+          <span
+            aria-hidden
+            className="my-1 w-px shrink-0"
+            style={{ background: "var(--color-hairline-strong)" }}
+          />
+          <button
+            type="button"
+            aria-label="Previous financial year"
+            onClick={() => onFyStep(-1)}
+            className={`cursor-pointer px-1 py-0.5 text-ink-subtle transition-colors hover:bg-surface-soft hover:text-altus-red ${FOCUS_RING}`}
+          >
+            <ChevronLeft size={11} strokeWidth={2.4} />
+          </button>
+          <span className="whitespace-nowrap border-x border-hairline-strong px-1.5 py-0.5 text-[10.5px] font-bold tabular-nums text-ink-strong">
+            {fyLabel(fyStartYear)}
+          </span>
+          <button
+            type="button"
+            aria-label="Next financial year"
+            onClick={() => onFyStep(1)}
+            className={`cursor-pointer px-1 py-0.5 text-ink-subtle transition-colors hover:bg-surface-soft hover:text-altus-red ${FOCUS_RING}`}
+          >
+            <ChevronRight size={11} strokeWidth={2.4} />
+          </button>
+        </>
+      )}
     </div>
   );
 }

@@ -72,6 +72,25 @@ export function weekNoOf(monday: string): number {
   return Math.floor(diffDays / 7) + 1;
 }
 
+/**
+ * The Monday of week `weekNo` in `fyStartYear` — the inverse of `weekNoOf`.
+ *
+ * What the Weekly board's YEAR stepper moves along: stepping the FY there means
+ * "the same week of the next year", so it needs a week number turned back into
+ * a Monday. Going through `fyWeeks` rather than `firstMondayOfFy + n*7` is what
+ * makes the CLAMP correct — an FY holds 52 or 53 weeks depending on where its
+ * Mondays fall, so W53 of a 53-week year has no counterpart in a 52-week one
+ * and lands on that year's last week instead of a date past its end.
+ */
+export function weekStartOfFyWeek(fyStartYear: number, weekNo: number): string {
+  const weeks = fyWeeks(fyStartYear);
+  const index = Math.min(Math.max(weekNo, 1), weeks.length) - 1;
+  // The fallback is unreachable — an FY always holds 52+ weeks, so the clamped
+  // index is always in range — but `noUncheckedIndexedAccess` is right to make
+  // it explicit rather than let a bad index become `undefined.mondayISO`.
+  return weeks[index]?.mondayISO ?? firstMondayOfFy(fyStartYear);
+}
+
 /** How many weeks a month owns in the FY (4 or 5) — the week-cascade divisor. */
 export function weeksInMonth(fyStartYear: number, monthIndex: number): number {
   return fyWeeks(fyStartYear).filter((w) => w.monthIndex === monthIndex).length;
