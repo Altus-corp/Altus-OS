@@ -23,6 +23,7 @@ import { documentInstances, documentSignatures } from "@/db/schema";
 import { requireUser } from "@/lib/auth/current";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { getEntity } from "@/lib/hr/entities";
+import { policyEntityForEmployee } from "./employee-entity";
 import { loadPublishedPolicy } from "./load-db";
 import { markPolicyPending, currentPolicyVersion } from "./compliance-sync";
 
@@ -33,8 +34,6 @@ const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : S
 export interface AcknowledgePolicyInput {
   /** The policy key (must be a registered, authored policy). */
   key?: string;
-  /** The paying entity the reader signed under (branding only). */
-  entity?: string;
 }
 
 /**
@@ -59,7 +58,11 @@ export async function acknowledgePolicy(
   const policy = await loadPublishedPolicy(key);
   if (!policy) return { ok: false, error: "This policy isn't published yet." };
 
-  const resolvedEntity = getEntity(input.entity ?? policy.entityDefault ?? null);
+  // The legal entity is read from the signed-in employee record. A caller may
+  // not choose it through a crafted API payload or an HR preview selector.
+  const resolvedEntity = getEntity(
+    await policyEntityForEmployee(me, policy.entityDefault ?? "altus-corp"),
+  );
 
   try {
     // Which version is published RIGHT NOW. An instance is only reusable when it

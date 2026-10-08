@@ -3,6 +3,7 @@ import { requireWorkspace } from "@/lib/auth/workspace-access";
 import { isHrStaff } from "@/lib/hr/access";
 import { getPolicyCard, isComingSoon } from "@/lib/hr/policies/registry";
 import { loadPublishedPolicy } from "@/lib/hr/policies/load-db";
+import { policyEntityForEmployee } from "@/lib/hr/policies/employee-entity";
 import { PageShell } from "@/components/layout/page-shell";
 import { PolicyView } from "@/components/hr/policies/policy-view";
 import { PolicySignOffBox } from "@/components/hr/policies/policy-sign-off-box";
@@ -38,6 +39,9 @@ export default async function PolicyPage({
   // them straight back here. Reading stays open to everyone (2026-09-17).
   const canEdit = await isHrStaff(me);
   const showDoc = Boolean(policy) && !comingSoon;
+  const entity = policy
+    ? await policyEntityForEmployee(me, policy.entityDefault ?? "altus-corp")
+    : "altus-corp";
   // Has the CURRENT viewer already signed this policy? Drives the "Signed · date"
   // state so they don't re-sign just to check (self-scoped, best-effort).
   // `outdated` = signed, but a NEWER version has been published since — the view
@@ -69,6 +73,8 @@ export default async function PolicyPage({
           <>
             <PolicyView
               doc={policy}
+              entity={entity}
+              canPreviewEntities={canEdit}
               signedAt={signedAt}
               outdated={outdated}
               backHref="/policies"

@@ -18,9 +18,9 @@
  * ── Read + sign, NOT a form ────────────────────────────────────────────────
  * Policies are READ and then SIGNED on day one (via the existing
  * document_signatures / DigiLocker flow). There is deliberately no inline
- * editing here — the body is legal text, identical on every render. The only
- * variable is the paying `entityDefault` (which the reader can swap live to
- * re-brand the letterhead).
+ * editing here — the body is legal text, identical on every render. The
+ * letterhead comes from the reader's assigned paying entity; a policy's
+ * `entityDefault` is only the safe fallback for an unassigned or unmapped row.
  *
  * PURE + CLIENT-SAFE: no db / node / server-only imports. The client reader, the
  * page and any print/PDF path all import this, so it must stay load-neutral.

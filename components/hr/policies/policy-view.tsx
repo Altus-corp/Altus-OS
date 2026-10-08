@@ -14,8 +14,8 @@ const RED_DEEP = "#A80400";
 
 /**
  * The interactive policy reading + signing surface. Renders the frozen policy on
- * the shared <Letterhead> via <PolicyDocument>, lets the reader swap the paying
- * entity (re-brands the letterhead), Export a PDF (browser print → Save as PDF —
+ * the shared <Letterhead> via <PolicyDocument>, binds the reader to their
+ * assigned paying entity (while HR can preview other letterheads), Export a PDF (browser print → Save as PDF —
  * long policies print across pages via the letterhead's print CSS), and Sign /
  * Acknowledge on day one: this files a policy acknowledgement + starts a pending
  * signature (via /api/hr/policies/acknowledge), then hands off to the universal
@@ -27,19 +27,25 @@ const RED_DEEP = "#A80400";
  */
 export function PolicyView({
   doc,
+  entity,
+  canPreviewEntities = false,
   signedAt,
   outdated = false,
   backHref,
   editHref,
 }: {
   doc: PolicyDoc;
+  /** Server-resolved legal entity for the current employee. */
+  entity: EntityId;
+  /** HR staff may preview another letterhead, but signing remains server-bound. */
+  canPreviewEntities?: boolean;
   signedAt?: string | null;
   /** Signed, but only an OLDER version — a newer one has been published since. */
   outdated?: boolean;
   backHref?: string;
   editHref?: string;
 }) {
-  const [entity, setEntity] = useState<EntityId>(doc.entityDefault ?? "altus-corp");
+  const [previewEntity, setPreviewEntity] = useState<EntityId>(entity);
   const [signing, setSigning] = useState(false);
   // A stale signature must NOT read as done — it prompts to sign the new version.
   const isSigned = Boolean(signedAt) && !outdated;
@@ -50,7 +56,9 @@ export function PolicyView({
       const r = await fetch("/api/hr/policies/acknowledge", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ key: doc.key, entity }),
+        // The server resolves the signer's entity from their employee record.
+        // Never trust a browser-selected preview value for a legal document.
+        body: JSON.stringify({ key: doc.key }),
       });
       const res = (await r.json().catch(() => ({ ok: false }))) as
         | { ok: true; docId: string }
@@ -88,21 +96,26 @@ export function PolicyView({
 
       {/* ── Toolbar (does not print) ─────────────────────────────── */}
       <div className="apv-toolbar no-print">
-        <label className="apv-pick">
+        <div className="apv-pick">
           <Building2 size={15} strokeWidth={2.2} aria-hidden />
           <span className="apv-pick-label">Issuing Entity</span>
-          <select
-            value={entity}
-            onChange={(e) => setEntity(e.target.value as EntityId)}
-            aria-label="Issuing entity"
-          >
-            {ENTITY_LIST.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
+          {canPreviewEntities ? (
+            <select
+              value={previewEntity}
+              onChange={(e) => setPreviewEntity(e.target.value as EntityId)}
+              aria-label="Preview issuing entity"
+            >
+              {ENTITY_LIST.map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.displayName}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <strong className="apv-entity-readout">{ENTITY_LIST.find((e) => e.id === entity)?.displayName}</strong>
+          )}
+          {canPreviewEntities && <span className="apv-preview-note">Preview only</span>}
+        </div>
 
         <div className="apv-actions">
           <button type="button" className="apv-btn apv-btn-ghost" onClick={() => window.print()}>
@@ -158,7 +171,7 @@ export function PolicyView({
 
       {/* ── The policy on its letterhead ─────────────────────────── */}
       <div className="apv-stage">
-        <PolicyDocument doc={doc} entity={entity} />
+        <PolicyDocument doc={doc} entity={canPreviewEntities ? previewEntity : entity} />
       </div>
     </div>
   );
@@ -197,6 +210,12 @@ const VIEW_CSS = `
   cursor:pointer;
 }
 .apv-pick select:focus{outline:none;border-color:${RED};box-shadow:0 0 0 3px rgba(225,6,0,.14);}
+.apv-entity-readout{
+  display:inline-flex;align-items:center;min-width:220px;max-width:320px;min-height:38px;
+  padding:8px 12px;border:1px solid var(--color-hairline-strong, #cbd5e1);border-radius:10px;
+  background:#fff;color:var(--color-ink-strong, #0f172a);font-size:14px;font-weight:700;
+}
+.apv-preview-note{font-size:10px;font-weight:700;color:#b45309;}
 .apv-actions{margin-left:auto;display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
 .apv-btn{
   display:inline-flex;align-items:center;gap:7px;
