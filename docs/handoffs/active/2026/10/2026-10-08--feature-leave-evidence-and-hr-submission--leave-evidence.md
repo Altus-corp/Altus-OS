@@ -60,6 +60,8 @@ Do not run this migration against production solely for preview testing. Apply i
 - `NODE_OPTIONS=--max-old-space-size=4096 tsc --noEmit -p tsconfig.json` — passed.
 - Targeted ESLint on all changed TypeScript/TSX files — no errors; two pre-existing `react-hooks/set-state-in-effect` warnings remain in `employee-detail.tsx`.
 - `vitest run tests/unit/leave-half-days.test.ts tests/unit/leave-cycle.test.ts tests/unit/leave-payroll-chain.test.ts` — 3 files, 69 tests passed.
+- Initial Vercel preview deployment `DSRrKuXRr65hUAAM9xkZXctZ61mY` failed before compilation because the project build command expected `build:turbopack`, which was absent from this older branch base.
+- Added the same `build:turbopack` package script already present on `Altus-corp/main`; no build implementation or dependency was changed.
 
 ## Preview checklist
 
