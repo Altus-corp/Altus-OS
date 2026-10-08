@@ -3,7 +3,9 @@ import { isSuperAdmin } from "@/lib/auth/super-admin";
 import type { CandidateRow } from "@/app/(app)/hr/candidate-actions";
 import { listEmployeeRecords } from "@/app/(app)/hr/record/people";
 import { listSkillLookups, type SkillLookupOptions } from "@/lib/hr/skills";
+import { listAllHrForms } from "@/lib/hr/forms/list-all";
 import { HrRecordScreen } from "@/components/hr/record/hr-record-screen";
+import type { FilledFormRow } from "@/components/hr/forms/filled-forms-table";
 import { HrTitleBar } from "@/components/hr/console/hr-title-bar";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +18,7 @@ export const dynamic = "force-dynamic";
  * their document dossier. Reached from the "HR Record" card on the HR front door,
  * and the home for the Letters library.
  */
-export default async function HrRecordPage() {
+export default async function HrRecordPage({ searchParams }: { searchParams: Promise<{ view?: string | string[] }> }) {
   const me = await requireHrStaff();
   const isAdmin = me.isAdmin || isSuperAdmin(me.email);
 
@@ -47,12 +49,16 @@ export default async function HrRecordPage() {
     skillOptions = emptySkills;
   }
 
+  let allForms: FilledFormRow[] = [];
+  try { allForms = await listAllHrForms(); } catch { allForms = []; }
+  const initialView = (await searchParams).view === "forms" ? "forms" : "people";
+
   return (
     <div className="min-h-full" style={{ background: "#faf9fb" }}>
       <HrTitleBar
       />
 
-      <HrRecordScreen candidates={candidates} skillOptions={skillOptions} isAdmin={isAdmin} />
+      <HrRecordScreen candidates={candidates} skillOptions={skillOptions} allForms={allForms} initialView={initialView} isAdmin={isAdmin} />
     </div>
   );
 }

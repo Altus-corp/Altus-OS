@@ -283,6 +283,7 @@ export async function saveOnboardingSubmission(
   revalidatePath("/c/onboarding");
   revalidatePath("/hr/my-forms");
   revalidatePath("/hr/all-forms");
+  revalidatePath("/hr/record");
   return { ok: true, status };
 }
 

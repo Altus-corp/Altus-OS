@@ -8,6 +8,8 @@ export interface PolicySignRow {
   key: string;
   title: string;
   signed: boolean;
+  signedPdfUrl: string | null;
+  signedAt: string | null;
 }
 
 export interface PolicySignStatus {

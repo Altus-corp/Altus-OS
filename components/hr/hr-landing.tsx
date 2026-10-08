@@ -12,7 +12,6 @@ import {
   X,
   IdCard,
   Inbox,
-  ClipboardList,
   Plus,
   Target,
   ScrollText,
@@ -78,11 +77,7 @@ const CARDS: Card[] = [
   { slug: "/hr/record", title: "HR Record", Icon: IdCard },
   { slug: "/hr/directory", title: "Directory", Icon: BookUser },
   { slug: "/hr/kpi", title: "KPI Management", Icon: Target },
-  // Saved form submissions (staff-only view of everyone's). This MUST live on
-  // this deck: the HR module is rail-less (see the Help Desk note below), so a
-  // sidebar entry is never shown and this grid is the only way into the surface.
-  // ("My Filled Forms" was removed from the HR home per Sir.)
-  { slug: "/hr/all-forms", title: "All Filled Forms", Icon: ClipboardList },
+  // The HR-wide Forms Register now lives inside HR Record.
 ];
 
 // The limited deck a NORMAL employee sees: only their own HR record (the /portal

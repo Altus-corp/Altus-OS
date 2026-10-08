@@ -78,6 +78,7 @@ import { formatDateHr } from "@/lib/format";
 import { CollapsibleSearch } from "@/components/ui/collapsible-search";
 import { downloadRecordsZip } from "@/components/hr/records-backup/download-records-zip";
 import { FormPreviewModal } from "@/components/hr/forms/form-preview-modal";
+import { FilledFormsTable, type FilledFormRow } from "@/components/hr/forms/filled-forms-table";
 
 const EMPTY_SKILLS: SkillSelection = { technical: [], nonTechnical: [] };
 
@@ -148,10 +149,14 @@ function maToInput(ma: ManagementAssessmentState, skills: SkillSelection) {
 export function HrRecordScreen({
   candidates,
   skillOptions,
+  allForms,
+  initialView,
   isAdmin,
 }: {
   candidates: CandidateRow[];
   skillOptions: SkillLookupOptions;
+  allForms: FilledFormRow[];
+  initialView: "people" | "forms";
   isAdmin: boolean;
 }) {
   const [candidateId, setCandidateId] = React.useState("");
@@ -174,6 +179,7 @@ export function HrRecordScreen({
   const [files, setFiles] = React.useState<PersonFiles>(EMPTY_PERSON_FILES);
   const [filesLoading, setFilesLoading] = React.useState(false);
   const [query, setQuery] = React.useState("");
+  const [overview, setOverview] = React.useState<"people" | "forms">(initialView);
 
   const maRef = React.useRef<ManagementAssessmentState | null>(null);
   const skillsRef = React.useRef(skills); skillsRef.current = skills;
@@ -445,12 +451,13 @@ export function HrRecordScreen({
 
         {/* Body */}
         {!candidateId ? (
-          <Roster
-            candidates={candidates}
-            query={query}
-            onQuery={setQuery}
-            onSelect={(id) => void selectCandidate(id)}
-          />
+          <section className="mt-6 rec-fade">
+            <div className="mb-4 flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-hairline bg-white p-4">
+              <div><p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ink-soft">HR workspace</p><h2 className="mt-1 text-[20px] font-black tracking-[-0.02em] text-ink-strong">{overview === "forms" ? "Forms Register" : "Employee Records"}</h2><p className="mt-1 text-[13px] font-medium text-ink-muted">{overview === "forms" ? "See who completed each HR form, then open the saved response." : "Choose a person to see their forms, signed policies, letters and HR workflow."}</p></div>
+              <div className="inline-flex rounded-xl border border-hairline bg-surface-soft p-1"><button type="button" onClick={() => setOverview("people")} className={`rounded-lg px-3 py-2 text-[12.5px] font-bold ${overview === "people" ? "bg-white text-ink-strong shadow-sm" : "text-ink-muted"}`}>People</button><button type="button" onClick={() => setOverview("forms")} className={`rounded-lg px-3 py-2 text-[12.5px] font-bold ${overview === "forms" ? "bg-white text-ink-strong shadow-sm" : "text-ink-muted"}`}>Forms Register</button></div>
+            </div>
+            {overview === "forms" ? <div id="forms-register" className="rounded-2xl border border-hairline bg-white p-4"><FilledFormsTable rows={allForms} variant="all" />{allForms.length === 500 ? <p className="mt-3 text-[12.5px] text-ink-subtle">Showing the 500 most recent submissions.</p> : null}</div> : <Roster candidates={candidates} query={query} onQuery={setQuery} onSelect={(id) => void selectCandidate(id)} />}
+          </section>
         ) : loading ? (
           <div className="mt-6 grid place-items-center rounded-2xl border border-hairline bg-white py-24 text-ink-muted">
             <Loader2 className="animate-spin" style={{ color: RED }} />
@@ -637,30 +644,10 @@ export function HrRecordScreen({
               </RecordCard>
             </section>
 
-            {/* Policies signed record */}
-            <section className="col-span-12 rec-fade">
-              <RecordCard
-                n={6}
-                icon={<ScrollText size={18} />}
-                title="Policy Signatures"
-                sub="How many firm policies this person has signed - and what's still pending."
-                right={
-                  <span
-                    className="inline-flex items-center gap-1.5 rounded-pill px-2.5 py-1 text-[12px] font-bold"
-                    style={{ background: "color-mix(in srgb, var(--color-altus-red) 10%, white)", color: RED_DEEP }}
-                  >
-                    {policy ? policy.policies.filter((p) => p.signed).length : 0} / {policy ? policy.policies.length : 0} signed
-                  </span>
-                }
-              >
-                <PoliciesSigned status={policy} loading={policyLoading} />
-              </RecordCard>
-            </section>
-
             {/* Exit & Handover record */}
             <section className="col-span-12 rec-fade">
               <RecordCard
-                n={7}
+                n={6}
                 icon={<LogOut size={18} />}
                 title="Exit & Handover"
                 sub="This person's exit interview and handover clearance - populated once their separation begins."
@@ -680,7 +667,7 @@ export function HrRecordScreen({
             {/* Skills requirement checklist */}
             <section className="col-span-12 rec-fade">
               <RecordCard
-                n={8}
+                n={7}
                 icon={<Sparkles size={18} />}
                 title="Skills requirement checklist"
                 sub="The bare-minimum skills this role demands - tick what they can genuinely do. Add or remove options inline."
@@ -717,10 +704,10 @@ export function HrRecordScreen({
             {/* Records — the already-filled Onboarding + Candidate details. */}
             <section className="col-span-12 rec-fade">
               <RecordCard
-                n={9}
+                n={8}
                 icon={<Contact size={18} />}
-                title="Records"
-                sub="Everything this person has filled - open it, read the actual answers, and correct them against their record."
+                title="Forms & Policy Record"
+                sub="Everything this person has filled and every policy they have signed - in one place."
               >
                 <RecordsPanel
                   records={records}
@@ -728,6 +715,8 @@ export function HrRecordScreen({
                   employeeId={workflow?.employeeId ?? null}
                   forms={files.forms}
                   filesLoading={filesLoading}
+                  policy={policy}
+                  policyLoading={policyLoading}
                 />
               </RecordCard>
             </section>
@@ -832,6 +821,8 @@ function PoliciesSigned({ status, loading }: { status: PolicySignStatus | null; 
                   >
                     {p.signed ? "Signed" : "Pending"}
                   </span>
+                  {p.signed && p.signedPdfUrl ? <a href={p.signedPdfUrl} target="_blank" rel="noopener noreferrer" className="inline-flex shrink-0 items-center gap-1 rounded-pill border border-hairline-strong bg-white px-2.5 py-1 text-[11px] font-bold text-ink-strong"><Eye size={12} /> Open signed copy</a> : null}
+                  {p.signed && p.signedAt ? <span className="shrink-0 text-[11px] font-semibold text-ink-subtle">{formatDateHr(p.signedAt)}</span> : null}
                 </div>
               ))}
             </div>
@@ -1284,6 +1275,8 @@ function RecordsPanel({
   employeeId,
   forms,
   filesLoading,
+  policy,
+  policyLoading,
 }: {
   records: PersonRecords | null;
   loading: boolean;
@@ -1292,6 +1285,8 @@ function RecordsPanel({
   /** Every indexed submission on file for that same person. */
   forms: FiledFormRow[];
   filesLoading: boolean;
+  policy: PolicySignStatus | null;
+  policyLoading: boolean;
 }) {
   if (loading) return <StepSpinner />;
   return (
@@ -1327,6 +1322,10 @@ function RecordsPanel({
         />
       </div>
       <SavedFormsList forms={forms} loading={filesLoading} />
+      <div className="rounded-xl border border-hairline bg-surface-card p-4">
+        <div className="mb-3 flex items-center gap-2.5"><span className="grid h-8 w-8 place-items-center rounded-lg text-white" style={{ background: `linear-gradient(135deg, ${RED}, ${RED_DEEP})` }}><ScrollText size={15} /></span><div className="min-w-0 flex-1"><h3 className="text-[14.5px] font-black text-ink-strong">Policy Signatures</h3><p className="text-[11.5px] font-medium text-ink-subtle">Signed policies open the archived PDF; pending policies remain status-only.</p></div></div>
+        <PoliciesSigned status={policy} loading={policyLoading} />
+      </div>
       <BackgroundCheckCard employeeId={employeeId} />
     </div>
   );

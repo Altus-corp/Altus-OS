@@ -42,7 +42,7 @@ export default async function HrFormSubmissionPage({
     groups.set(key, list);
   }
 
-  const backHref = (loaded.isHrStaff ? "/hr/all-forms" : "/hr/my-forms") as Route;
+  const backHref = (loaded.isHrStaff ? "/hr/record?view=forms" : "/hr/my-forms") as Route;
 
   return (
     <>
@@ -52,7 +52,7 @@ export default async function HrFormSubmissionPage({
           href={backHref}
           className="mb-4 inline-flex items-center gap-1.5 rounded-lg border border-hairline-strong bg-surface-card px-3 py-1.5 text-[12.5px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
         >
-          <ArrowLeft size={14} /> Back to {loaded.isHrStaff ? "All Filled Forms" : "My Filled Forms"}
+          <ArrowLeft size={14} /> Back to {loaded.isHrStaff ? "Forms Register" : "My Filled Forms"}
         </Link>
         <header className="mb-5 border-b border-hairline pb-4">
           <div className="flex flex-wrap items-start justify-between gap-3">

@@ -143,6 +143,7 @@ export async function saveExitRecord(input: z.input<typeof SaveSchema>): Promise
     revalidatePath("/hr/exit/interview");
     revalidatePath("/hr/my-forms");
     revalidatePath("/hr/all-forms");
+    revalidatePath("/hr/record");
     return { ok: true, id: recordId };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "Save failed." };

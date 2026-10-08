@@ -11,7 +11,6 @@ import {
   LifeBuoy,
   FolderOpen,
   Target,
-  Files,
   Receipt,
   ClipboardList,
   BookUser,
@@ -136,7 +135,7 @@ const standalone: Array<{ id: string; title: string; Icon: LucideIcon; href: str
   { id: "address-book", title: "Address Book", Icon: BookUser, href: "/hr/address-book" },
   { id: "asset-register", title: "Asset Register", Icon: Package, href: "/hr/assets" },
   { id: "kpi-management", title: "KPI Management", Icon: Target, href: "/hr/kpi" },
-  { id: "all-filled-forms", title: "All Filled Forms", Icon: Files, href: "/hr/all-forms" },
+  // The HR-wide forms register is a mode inside HR Record, not a second module.
   // Per-person ZIP download + the scheduled Google Drive save (0225). HR admins only.
   { id: "records-backup", title: "Records Backup", Icon: FolderArchive, href: "/hr/records-backup" },
 ];
