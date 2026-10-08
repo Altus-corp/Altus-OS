@@ -118,12 +118,16 @@ export function AttendanceDashboardTable({
   year,
   month,
   canWipe = false,
+  canMarkLeave = false,
+  leaveCategories = [],
 }: {
   rows: DashboardRow[];
   year: number;
   month: number;
   /** Super-admin only: mounts the hidden `*` company-wide attendance reset. */
   canWipe?: boolean;
+  canMarkLeave?: boolean;
+  leaveCategories?: readonly { id: string; name: string; requiresMedicalCertificate: boolean }[];
 }) {
   const [query, setQuery] = React.useState("");
   // `source` decides the drill-down: "sheet" rows open the SHEET daily log (sheet
@@ -476,6 +480,8 @@ export function AttendanceDashboardTable({
           employeeName={selected?.name ?? ""}
           year={year}
           month={month}
+          canMarkLeave={canMarkLeave}
+          leaveCategories={leaveCategories}
         />
       )}
     </section>

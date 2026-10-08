@@ -136,6 +136,8 @@ export function EmployeeDetailDialog({
   employeeName,
   year,
   month,
+  canMarkLeave,
+  leaveCategories,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -143,6 +145,8 @@ export function EmployeeDetailDialog({
   employeeName: string;
   year: number;
   month: number;
+  canMarkLeave: boolean;
+  leaveCategories: readonly { id: string; name: string; requiresMedicalCertificate: boolean }[];
 }) {
   const router = useRouter();
   const [data, setData] = useState<EmployeeMonthStatus | null>(null);
@@ -376,12 +380,13 @@ export function EmployeeDetailDialog({
                   })}
                 </tbody>
               </table>
-              {employeeId && (
+              {employeeId && canMarkLeave && (
                 <LeaveCompOffPanel
                   employeeId={employeeId}
                   year={year}
                   month={month}
                   onDone={afterMutation}
+                  categories={leaveCategories}
                 />
               )}
             </div>
@@ -630,17 +635,22 @@ function LeaveCompOffPanel({
   year,
   month,
   onDone,
+  categories,
 }: {
   employeeId: string;
   year: number;
   month: number;
   onDone: () => void | Promise<void>;
+  categories: readonly { id: string; name: string; requiresMedicalCertificate: boolean }[];
 }) {
   const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
   const [kind, setKind] = useState<LeaveKind>("paid");
   const [startDate, setStartDate] = useState(monthStart);
   const [endDate, setEndDate] = useState(monthStart);
   const [reason, setReason] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [proofFiles, setProofFiles] = useState<File[]>([]);
+  const [medicalFiles, setMedicalFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
 
   const [credits, setCredits] = useState<CompOffRow[]>([]);
@@ -671,18 +681,33 @@ function LeaveCompOffPanel({
       fireToast({ message: "End date can't be before start.", type: "error" });
       return;
     }
+    if (!categoryId) {
+      fireToast({ message: "Pick a leave category.", type: "error" });
+      return;
+    }
+    if (proofFiles.length === 0) {
+      fireToast({ message: "Attach the employee's email or screenshot.", type: "error" });
+      return;
+    }
     setBusy(true);
     try {
+      const { uploadLeaveFiles } = await import("@/components/attendance/leave/upload-leave-files");
+      const proof = await uploadLeaveFiles(proofFiles, "on_behalf_proof");
+      const medical = await uploadLeaveFiles(medicalFiles, "medical_certificate");
       const res = await adminMarkLeave({
         employeeId,
         kind,
         startDate,
         endDate,
+        categoryId,
+        attachments: [...proof, ...medical],
         ...(reason.trim() ? { reason: reason.trim() } : {}),
       });
       if (res.ok) {
         fireToast({ message: `${LEAVE_KIND_LABELS[kind]} marked.` });
         setReason("");
+        setProofFiles([]);
+        setMedicalFiles([]);
         await onDone();
       } else {
         fireToast({ message: res.error ?? "Could not mark leave.", type: "error" });
@@ -756,6 +781,20 @@ function LeaveCompOffPanel({
           <p className="text-[13px] font-bold text-ink-strong mb-2">Mark Leave</p>
           <div className="flex flex-wrap items-end gap-2">
             <label className="block">
+              <span className={labelCls}>Category</span>
+              <select
+                value={categoryId}
+                onChange={(event) => setCategoryId(event.target.value)}
+                className={fieldCls}
+                required
+              >
+                <option value="">Select</option>
+                {categories.map((category) => (
+                  <option key={category.id} value={category.id}>{category.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
               <span className={labelCls}>Type</span>
               <select
                 value={kind}
@@ -788,6 +827,26 @@ function LeaveCompOffPanel({
                 disabled={busy}
                 onChange={(e) => setEndDate(e.target.value)}
                 className={`${fieldCls} tabular-nums`}
+              />
+            </label>
+          </div>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+            <label className="block text-[12px] font-semibold text-ink-soft">
+              Email / screenshot proof *
+              <input
+                type="file"
+                accept="image/*,.pdf,.doc,.docx"
+                className="mt-1 block w-full text-[12px]"
+                onChange={(event) => setProofFiles(Array.from(event.target.files ?? []).slice(0, 5))}
+              />
+            </label>
+            <label className="block text-[12px] font-semibold text-ink-soft">
+              Doctor&apos;s certificate (medical leave over 3 working days)
+              <input
+                type="file"
+                accept="image/*,.pdf,.doc,.docx"
+                className="mt-1 block w-full text-[12px]"
+                onChange={(event) => setMedicalFiles(Array.from(event.target.files ?? []).slice(0, 5))}
               />
             </label>
           </div>

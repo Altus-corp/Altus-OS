@@ -12,6 +12,8 @@ import { loadLiveStatus } from "@/lib/attendance/analytics/live-status";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import { AttendanceMonthSelector } from "@/components/attendance/dashboard/month-selector";
 import { GenerateSalaryButton } from "@/components/attendance/dashboard/generate-salary-button";
+import { listLeaveCategories } from "@/lib/attendance/leave-categories";
+import { isHrStaff } from "@/lib/hr/access";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +51,8 @@ export default async function AttendanceDashboardPage({ searchParams }: PageProp
   // admin/super-admin only (the button is hidden for accounts-only viewers).
   const me = await requireFinanceAccess();
   const canManage = me.isAdmin || isSuperAdmin(me.email);
+  const canMarkLeave = me.isAdmin && (await isHrStaff(me));
+  const leaveCategories = canMarkLeave ? await listLeaveCategories() : [];
 
   const todayISO = localDateString(DEFAULT_TZ);
   const { year, month } = resolveMonth(sp, todayISO);
@@ -205,7 +209,14 @@ export default async function AttendanceDashboardPage({ searchParams }: PageProp
             </p>
           </div>
         ) : (
-          <AttendanceDashboardTable rows={rows} year={year} month={month} canWipe={isSuperAdmin(me.email)} />
+          <AttendanceDashboardTable
+            rows={rows}
+            year={year}
+            month={month}
+            canWipe={isSuperAdmin(me.email)}
+            canMarkLeave={canMarkLeave}
+            leaveCategories={leaveCategories}
+          />
         )}
 
         {live ? (

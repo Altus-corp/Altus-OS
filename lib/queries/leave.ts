@@ -2,7 +2,8 @@ import "server-only";
 import { and, asc, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db";
-import { employees, leaveCategories, leaveRequests } from "@/db/schema";
+import { employees, leaveCategories, leaveRequests, leaveRequestAttachments } from "@/db/schema";
+import { DOCUMENTS_BUCKET, getSupabaseAdmin } from "@/lib/supabase/admin";
 import type {
   LeaveKind,
   LeaveStatus,
@@ -70,6 +71,42 @@ export interface LeaveRow {
   decidedAt: Date | null;
   decisionNote: string | null;
   createdAt: Date;
+  attachments?: Array<{
+    id: string;
+    kind: "supporting_document" | "medical_certificate" | "on_behalf_proof";
+    fileName: string;
+    url: string | null;
+  }>;
+}
+
+async function withAttachments(rows: LeaveRow[]): Promise<LeaveRow[]> {
+  if (rows.length === 0) return rows;
+  const attachments = await db
+    .select({
+      id: leaveRequestAttachments.id,
+      leaveRequestId: leaveRequestAttachments.leaveRequestId,
+      kind: leaveRequestAttachments.kind,
+      fileName: leaveRequestAttachments.fileName,
+      storagePath: leaveRequestAttachments.storagePath,
+    })
+    .from(leaveRequestAttachments)
+    .where(inArray(leaveRequestAttachments.leaveRequestId, rows.map((row) => row.id)));
+  const paths = [...new Set(attachments.map((attachment) => attachment.storagePath))];
+  const signed = paths.length
+    ? await getSupabaseAdmin().storage.from(DOCUMENTS_BUCKET).createSignedUrls(paths, 600)
+    : { data: [] };
+  const urls = new Map((signed.data ?? []).map((item) => [item.path, item.signedUrl]));
+  return rows.map((row) => ({
+    ...row,
+    attachments: attachments
+      .filter((attachment) => attachment.leaveRequestId === row.id)
+      .map((attachment) => ({
+        id: attachment.id,
+        kind: attachment.kind,
+        fileName: attachment.fileName,
+        url: urls.get(attachment.storagePath) ?? null,
+      })),
+  }));
 }
 
 /**
@@ -291,12 +328,12 @@ async function selectLeaveRows(
 
 /** My leave requests, newest first. */
 export async function listMyLeave(employeeId: string): Promise<LeaveRow[]> {
-  return selectLeaveRows(eq(leaveRequests.employeeId, employeeId), "newest");
+  return withAttachments(await selectLeaveRows(eq(leaveRequests.employeeId, employeeId), "newest"));
 }
 
 /** All pending leave requests (admin), oldest-first (queue order). */
 export async function listPendingLeave(): Promise<LeaveRow[]> {
-  return selectLeaveRows(eq(leaveRequests.status, "pending"), "by_start");
+  return withAttachments(await selectLeaveRows(eq(leaveRequests.status, "pending"), "by_start"));
 }
 
 /**
@@ -416,7 +453,7 @@ export async function listLeaveRequestsForReview(
       desc(leaveRequests.createdAt),
     );
 
-  return toLeaveRows(rows as RawLeaveRow[]);
+  return withAttachments(toLeaveRows(rows as RawLeaveRow[]));
 }
 
 /**

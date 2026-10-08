@@ -89,6 +89,11 @@ function Row({ row }: { row: LeaveRow }) {
       </Td>
       <Td className="max-w-[320px] text-ink-soft">
         {row.reason || <span className="text-ink-subtle">—</span>}
+        {(row.attachments?.length ?? 0) > 0 && (
+          <span className="mt-1 block text-[11px] font-semibold text-ink-subtle">
+            {row.attachments?.length} attachment{row.attachments?.length === 1 ? "" : "s"}
+          </span>
+        )}
         {row.decisionNote && (
           <span className="mt-0.5 block text-[12px] text-ink-subtle">
             {row.decidedByName ? `${row.decidedByName}: ` : ""}

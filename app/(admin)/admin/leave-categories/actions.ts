@@ -34,6 +34,7 @@ const SaveSchema = z
     id: z.string().uuid().optional(),
     name: z.string().trim().min(1, "Give the category a name.").max(120, "That name is too long."),
     sortOrder: z.coerce.number().int().min(0).max(10_000).optional(),
+    requiresMedicalCertificate: z.boolean().optional(),
   })
   .strict();
 

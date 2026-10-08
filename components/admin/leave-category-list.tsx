@@ -77,6 +77,11 @@ export function LeaveCategoryList({ rows }: { rows: LeaveCategoryRow[] }) {
                     Retired
                   </span>
                 )}
+                {r.requiresMedicalCertificate && (
+                  <span className="rounded-full bg-red-50 px-2 py-0.5 text-[11.5px] font-bold text-red-700">
+                    Certificate rule
+                  </span>
+                )}
               </span>
             ),
           },
@@ -156,6 +161,9 @@ function CategoryForm({
     initial ? String(initial.sortOrder) : "",
   );
   const [busy, setBusy] = React.useState(false);
+  const [requiresMedicalCertificate, setRequiresMedicalCertificate] = React.useState(
+    initial?.requiresMedicalCertificate ?? false,
+  );
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -167,6 +175,7 @@ function CategoryForm({
         // Blank means "put it at the end" — resolved server-side, so the admin
         // never has to know what the current highest number is.
         ...(sortOrder.trim() ? { sortOrder: Number(sortOrder) } : {}),
+        requiresMedicalCertificate,
       });
       if (!res.ok) {
         fireToast({ message: res.error, type: "error" });
@@ -213,6 +222,14 @@ function CategoryForm({
       </label>
 
       <div className="flex items-center gap-2">
+        <label className="mr-2 inline-flex items-center gap-2 text-[12.5px] font-bold text-ink-muted">
+          <input
+            type="checkbox"
+            checked={requiresMedicalCertificate}
+            onChange={(event) => setRequiresMedicalCertificate(event.target.checked)}
+          />
+          Medical certificate rules apply
+        </label>
         <button
           type="submit"
           disabled={busy}

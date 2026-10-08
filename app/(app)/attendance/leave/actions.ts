@@ -3,10 +3,11 @@
 import { revalidatePath } from "next/cache";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { leaveRequests, employeeEvents, employees } from "@/db/schema";
+import { leaveRequests, leaveRequestAttachments, leaveCategories, employeeEvents, employees } from "@/db/schema";
 import type { NotificationKind } from "@/db/schema";
 import { LEAVE_KIND_LABELS } from "@/db/enums";
-import { requireAdmin, requireUser } from "@/lib/auth/current";
+import { requireUser } from "@/lib/auth/current";
+import { isHrStaff } from "@/lib/hr/access";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { notify } from "@/lib/notifications/dispatch";
 import { leaveDays } from "@/lib/attendance/leave-cycle";
@@ -23,6 +24,13 @@ import {
 } from "@/lib/queries/leave";
 import { localDateString } from "@/lib/format";
 import { refreshPayForRange } from "@/lib/salary/refresh-run";
+import { listHolidayDateSetBetween } from "@/lib/queries/holidays";
+import { isWorkingDay, resolveEffectiveConfig } from "@/lib/attendance/effective-config";
+import {
+  checkLeaveFile,
+  employeeIdFromLeavePath,
+  type LeaveUploadRef,
+} from "@/lib/attendance/leave-evidence";
 import {
   RequestLeave,
   DecideLeave,
@@ -111,6 +119,7 @@ type LeaveExtrasInput = {
   availPersonalPhone?: boolean | null;
   availOfficePhone?: "yes" | "no" | "na" | null;
   availComputer?: boolean | null;
+  attachments?: LeaveUploadRef[];
 };
 
 function extraColumns(input: LeaveExtrasInput) {
@@ -134,6 +143,81 @@ async function categoryRefusal(categoryId: string | null | undefined): Promise<s
   return (await isSelectableLeaveCategory(categoryId))
     ? null
     : "That leave category is no longer available — pick another.";
+}
+
+async function categoryRule(categoryId: string | null | undefined) {
+  if (!categoryId) return null;
+  return db.query.leaveCategories.findFirst({
+    where: eq(leaveCategories.id, categoryId),
+    columns: { id: true, isActive: true, requiresMedicalCertificate: true },
+  });
+}
+
+function utcDate(ymd: string): Date {
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
+
+async function scheduledLeaveDays(
+  employeeId: string,
+  input: { startDate: string; endDate: string; startHalfDay?: boolean; endHalfDay?: boolean },
+): Promise<number> {
+  const employee = await db.query.employees.findFirst({
+    where: eq(employees.id, employeeId),
+    columns: {
+      workerType: true,
+      weeklyOff: true,
+      attendanceApplicable: true,
+      sat1Working: true,
+      sat2Working: true,
+      sat3Working: true,
+      sat4Working: true,
+      sat5Working: true,
+    },
+  });
+  if (!employee) return 0;
+  const cfg = resolveEffectiveConfig(employee);
+  const holidays = await listHolidayDateSetBetween(input.startDate, input.endDate);
+  let total = 0;
+  for (let day = utcDate(input.startDate); day <= utcDate(input.endDate); day.setUTCDate(day.getUTCDate() + 1)) {
+    const ymd = day.toISOString().slice(0, 10);
+    if (holidays.has(ymd) || !isWorkingDay(cfg, day.getUTCDay(), day.getUTCDate())) continue;
+    let value = 1;
+    if (ymd === input.startDate && input.startHalfDay) value -= 0.5;
+    if (ymd === input.endDate && input.endHalfDay) value -= 0.5;
+    total += Math.max(0, value);
+  }
+  return total;
+}
+
+function attachmentRefusal(
+  actorId: string,
+  refs: LeaveUploadRef[] | undefined,
+  requiredKind?: LeaveUploadRef["kind"],
+): string | null {
+  const attachments = refs ?? [];
+  for (const ref of attachments) {
+    const check = checkLeaveFile({ name: ref.fileName, size: ref.size });
+    if (!check.ok) return check.error;
+    if (employeeIdFromLeavePath(ref.path) !== actorId) return "Invalid leave attachment.";
+  }
+  if (requiredKind && !attachments.some((ref) => ref.kind === requiredKind)) {
+    return requiredKind === "medical_certificate"
+      ? "Attach a doctor's certificate for medical leave longer than 3 working days."
+      : "Attach the employee's email or screenshot before recording leave on their behalf.";
+  }
+  return null;
+}
+
+function attachmentRows(requestId: string, actorId: string, refs: LeaveUploadRef[] | undefined) {
+  return (refs ?? []).map((ref) => ({
+    leaveRequestId: requestId,
+    kind: ref.kind,
+    storagePath: ref.path,
+    fileName: ref.fileName,
+    mime: ref.mime,
+    sizeBytes: ref.size,
+    uploadedById: actorId,
+  }));
 }
 
 /**
@@ -178,6 +262,17 @@ export async function requestLeave(
   const refusal = await categoryRefusal(parsed.data.categoryId);
   if (refusal) return { ok: false, error: refusal };
 
+  const rule = await categoryRule(parsed.data.categoryId);
+  const workingDays = rule?.requiresMedicalCertificate
+    ? await scheduledLeaveDays(me.id, parsed.data)
+    : 0;
+  const evidenceRefusal = attachmentRefusal(
+    me.id,
+    parsed.data.attachments,
+    workingDays > 3 ? "medical_certificate" : undefined,
+  );
+  if (evidenceRefusal) return { ok: false, error: evidenceRefusal };
+
   // Halves included — a leave that starts after lunch costs 0.5, not 1.
   const days = leaveDays(parsed.data);
 
@@ -193,18 +288,25 @@ export async function requestLeave(
 
   let inserted;
   try {
-    [inserted] = await db
-      .insert(leaveRequests)
-      .values({
-        employeeId: me.id,
-        kind: parsed.data.kind,
-        startDate: parsed.data.startDate,
-        endDate: parsed.data.endDate,
-        days: String(days),
-        reason: parsed.data.reason ? parsed.data.reason : null,
-        ...extraColumns(parsed.data),
-      })
-      .returning({ id: leaveRequests.id });
+    inserted = await db.transaction(async (tx) => {
+      const [request] = await tx
+        .insert(leaveRequests)
+        .values({
+          employeeId: me.id,
+          submittedById: me.id,
+          kind: parsed.data.kind,
+          startDate: parsed.data.startDate,
+          endDate: parsed.data.endDate,
+          days: String(days),
+          reason: parsed.data.reason ? parsed.data.reason : null,
+          ...extraColumns(parsed.data),
+        })
+        .returning({ id: leaveRequests.id });
+      if (!request) throw new Error("Insert returned no row");
+      const rows = attachmentRows(request.id, me.id, parsed.data.attachments);
+      if (rows.length > 0) await tx.insert(leaveRequestAttachments).values(rows);
+      return request;
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: `DB: ${msg}` };
@@ -332,7 +434,10 @@ export async function adminMarkLeave(
     reason?: string;
   } & LeaveExtrasInput,
 ): Promise<ActionResult<{ id: string }>> {
-  const me = await requireAdmin();
+  const me = await requireUser();
+  if (!me.isAdmin || !(await isHrStaff(me))) {
+    return { ok: false, error: "Only an HR administrator can record leave for another employee." };
+  }
   const limited = rateLimitOrError(me.id, "write");
   if (limited) return limited;
 
@@ -349,6 +454,19 @@ export async function adminMarkLeave(
   const refusal = await categoryRefusal(parsed.data.categoryId);
   if (refusal) return { ok: false, error: refusal };
 
+  const proofRefusal = attachmentRefusal(me.id, parsed.data.attachments, "on_behalf_proof");
+  if (proofRefusal) return { ok: false, error: proofRefusal };
+  const rule = await categoryRule(parsed.data.categoryId);
+  const workingDays = rule?.requiresMedicalCertificate
+    ? await scheduledLeaveDays(parsed.data.employeeId, parsed.data)
+    : 0;
+  const medicalRefusal = attachmentRefusal(
+    me.id,
+    parsed.data.attachments,
+    workingDays > 3 ? "medical_certificate" : undefined,
+  );
+  if (medicalRefusal) return { ok: false, error: medicalRefusal };
+
   const days = leaveDays(parsed.data);
 
   if (parsed.data.kind === "paid") {
@@ -363,21 +481,28 @@ export async function adminMarkLeave(
 
   let inserted;
   try {
-    [inserted] = await db
-      .insert(leaveRequests)
-      .values({
-        employeeId: parsed.data.employeeId,
-        kind: parsed.data.kind,
-        startDate: parsed.data.startDate,
-        endDate: parsed.data.endDate,
-        days: String(days),
-        reason: parsed.data.reason ? parsed.data.reason : null,
-        ...extraColumns(parsed.data),
-        status: "approved",
-        decidedById: me.id,
-        decidedAt: new Date(),
-      })
-      .returning({ id: leaveRequests.id });
+    inserted = await db.transaction(async (tx) => {
+      const [request] = await tx
+        .insert(leaveRequests)
+        .values({
+          employeeId: parsed.data.employeeId,
+          submittedById: me.id,
+          kind: parsed.data.kind,
+          startDate: parsed.data.startDate,
+          endDate: parsed.data.endDate,
+          days: String(days),
+          reason: parsed.data.reason ? parsed.data.reason : null,
+          ...extraColumns(parsed.data),
+          status: "approved",
+          decidedById: me.id,
+          decidedAt: new Date(),
+        })
+        .returning({ id: leaveRequests.id });
+      if (!request) throw new Error("Insert returned no row");
+      const rows = attachmentRows(request.id, me.id, parsed.data.attachments);
+      if (rows.length > 0) await tx.insert(leaveRequestAttachments).values(rows);
+      return request;
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, error: `DB: ${msg}` };

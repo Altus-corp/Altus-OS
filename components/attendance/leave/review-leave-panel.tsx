@@ -215,6 +215,25 @@ export function ReviewLeavePanel({
               {row.reason || "No reason given."}
             </p>
           </div>
+          {(row.attachments?.length ?? 0) > 0 && (
+            <div className="mt-4">
+              <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-ink-subtle">Evidence</p>
+              <div className="flex flex-wrap gap-2">
+                {row.attachments?.map((attachment) => (
+                  <a
+                    key={attachment.id}
+                    href={attachment.url ?? undefined}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-disabled={!attachment.url}
+                    className="rounded-lg border border-hairline px-3 py-2 text-[12px] font-semibold text-ink-soft hover:text-ink-strong aria-disabled:pointer-events-none aria-disabled:opacity-50"
+                  >
+                    {attachment.fileName}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
 
           {availability.length > 0 && (
             <div className="mt-4">

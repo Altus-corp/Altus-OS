@@ -4095,6 +4095,9 @@ export const leaveCategories = pgTable(
     /** Explicit, so the dropdown reads in the order the org thinks in. */
     sortOrder: integer("sort_order").notNull().default(100),
     isActive: boolean("is_active").notNull().default(true),
+    requiresMedicalCertificate: boolean("requires_medical_certificate")
+      .notNull()
+      .default(false),
     createdById: uuid("created_by_id").references(() => employees.id, {
       onDelete: "set null",
     }),
@@ -4127,6 +4130,10 @@ export const leaveRequests = pgTable(
     employeeId: uuid("employee_id")
       .notNull()
       .references(() => employees.id, { onDelete: "cascade" }),
+    /** Actor who filed it. Null only for historical rows predating migration 0269. */
+    submittedById: uuid("submitted_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
     kind: text("kind").$type<"paid" | "unpaid">().notNull(),
     /** The human reason, from the admin-editable list (0208). Null on every row
      *  that predates it, and on one whose category was since retired. */
@@ -4188,6 +4195,38 @@ export const leaveRequests = pgTable(
 
 export type LeaveRequest = typeof leaveRequests.$inferSelect;
 export type NewLeaveRequest = typeof leaveRequests.$inferInsert;
+
+export const leaveRequestAttachments = pgTable(
+  "leave_request_attachments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    leaveRequestId: uuid("leave_request_id")
+      .notNull()
+      .references(() => leaveRequests.id, { onDelete: "cascade" }),
+    kind: text("kind")
+      .$type<"supporting_document" | "medical_certificate" | "on_behalf_proof">()
+      .notNull(),
+    storagePath: text("storage_path").notNull(),
+    fileName: text("file_name").notNull(),
+    mime: text("mime"),
+    sizeBytes: integer("size_bytes"),
+    uploadedById: uuid("uploaded_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("leave_request_attachments_request_idx").on(t.leaveRequestId, t.createdAt),
+    uniqueIndex("leave_request_attachments_storage_path_uq").on(t.storagePath),
+    check(
+      "leave_request_attachments_kind_chk",
+      sql`${t.kind} in ('supporting_document', 'medical_certificate', 'on_behalf_proof')`,
+    ),
+  ],
+);
+
+export type LeaveRequestAttachment = typeof leaveRequestAttachments.$inferSelect;
+export type NewLeaveRequestAttachment = typeof leaveRequestAttachments.$inferInsert;
 
 export const compOffCredits = pgTable(
   "comp_off_credits",

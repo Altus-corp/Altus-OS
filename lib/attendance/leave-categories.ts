@@ -33,6 +33,7 @@ export interface LeaveCategoryRow {
   name: string;
   sortOrder: number;
   isActive: boolean;
+  requiresMedicalCertificate: boolean;
 }
 
 /** The dropdown, in the order the business thinks in. */
@@ -45,6 +46,7 @@ export async function listLeaveCategories(
       name: leaveCategories.name,
       sortOrder: leaveCategories.sortOrder,
       isActive: leaveCategories.isActive,
+      requiresMedicalCertificate: leaveCategories.requiresMedicalCertificate,
     })
     .from(leaveCategories)
     .where(opts.includeInactive ? undefined : eq(leaveCategories.isActive, true))
@@ -83,6 +85,7 @@ export async function saveLeaveCategory(input: {
   name: string;
   sortOrder?: number;
   actorId: string;
+  requiresMedicalCertificate?: boolean;
 }): Promise<SaveResult> {
   const name = input.name.trim();
   if (!name) return { ok: false, error: "Give the category a name." };
@@ -108,6 +111,7 @@ export async function saveLeaveCategory(input: {
           name,
           ...(input.sortOrder != null ? { sortOrder: input.sortOrder } : {}),
           updatedAt: new Date(),
+          requiresMedicalCertificate: input.requiresMedicalCertificate ?? false,
         })
         .where(eq(leaveCategories.id, input.id))
         .returning({ id: leaveCategories.id });
@@ -123,6 +127,7 @@ export async function saveLeaveCategory(input: {
         // seven the business already reads in a fixed order.
         sortOrder: input.sortOrder ?? (await nextSortOrder()),
         createdById: input.actorId,
+        requiresMedicalCertificate: input.requiresMedicalCertificate ?? false,
       })
       .returning({ id: leaveCategories.id });
     if (!row) return { ok: false, error: "Could not save the category." };

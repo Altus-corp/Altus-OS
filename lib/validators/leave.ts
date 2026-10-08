@@ -7,6 +7,14 @@ const DateSchema = z
 
 const ReasonSchema = z.string().trim().max(1000).optional();
 
+const LeaveAttachmentSchema = z.object({
+  path: z.string().trim().min(1).max(500),
+  fileName: z.string().trim().min(1).max(255),
+  mime: z.string().trim().max(150).nullable(),
+  size: z.number().int().positive().max(25 * 1024 * 1024),
+  kind: z.enum(["supporting_document", "medical_certificate", "on_behalf_proof"]),
+}).strict();
+
 /**
  * The half-day boundaries and reachability answers added in 0208.
  *
@@ -22,6 +30,7 @@ const LeaveExtras = {
   availPersonalPhone: z.boolean().nullable().optional(),
   availOfficePhone: z.enum(OFFICE_PHONE_AVAILABILITY).nullable().optional(),
   availComputer: z.boolean().nullable().optional(),
+  attachments: z.array(LeaveAttachmentSchema).max(5).optional(),
 };
 
 /**

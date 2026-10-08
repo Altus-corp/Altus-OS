@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { AlertCircle, Check, Mic, X } from "lucide-react";
+import { AlertCircle, Check, Mic, Paperclip, X } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import {
   LEAVE_KIND_LABELS,
@@ -14,6 +14,8 @@ import {
 import { leaveDays } from "@/lib/attendance/leave-cycle";
 import { requestLeave } from "@/app/(app)/attendance/leave/actions";
 import { useDictation } from "@/components/ui/use-dictation";
+import { LEAVE_ACCEPT_ATTR } from "@/lib/attendance/leave-evidence";
+import { uploadLeaveFiles } from "./upload-leave-files";
 import {
   LEAVE_INPUT_CLASS,
   LEAVE_INPUT_RING,
@@ -78,7 +80,7 @@ export interface ApplyLeaveDialogProps {
   cycleLabel: string;
   beforeProbation: boolean;
   /** The admin-editable dropdown (0208). Empty ⇒ the field is not rendered. */
-  categories: readonly { id: string; name: string }[];
+  categories: readonly { id: string; name: string; requiresMedicalCertificate: boolean }[];
 }
 
 /**
@@ -121,6 +123,7 @@ export function ApplyLeaveDialog({
   const [personalPhone, setPersonalPhone] = useState("");
   const [officePhone, setOfficePhone] = useState("");
   const [computer, setComputer] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -165,6 +168,7 @@ export function ApplyLeaveDialog({
     setPersonalPhone("");
     setOfficePhone("");
     setComputer("");
+    setFiles([]);
     setError(null);
   }
 
@@ -182,6 +186,19 @@ export function ApplyLeaveDialog({
       return;
     }
     startTransition(async () => {
+      const selectedCategory = categories.find((category) => category.id === categoryId);
+      let attachments;
+      try {
+        attachments = await uploadLeaveFiles(
+          files,
+          selectedCategory?.requiresMedicalCertificate
+            ? "medical_certificate"
+            : "supporting_document",
+        );
+      } catch (uploadError) {
+        setError(uploadError instanceof Error ? uploadError.message : "Could not upload the attachment.");
+        return;
+      }
       const res = await requestLeave({
         kind,
         categoryId: categoryId || null,
@@ -195,6 +212,7 @@ export function ApplyLeaveDialog({
         availPersonalPhone: personalPhone ? personalPhone === "yes" : null,
         availOfficePhone: (officePhone || null) as OfficePhoneAvailability | null,
         availComputer: computer ? computer === "yes" : null,
+        attachments,
       });
       if (!res.ok) {
         setError(res.error);
@@ -445,6 +463,34 @@ export function ApplyLeaveDialog({
                       </button>
                     )}
                   </div>
+                </LeaveField>
+
+                <LeaveField
+                  label={
+                    categories.find((category) => category.id === categoryId)?.requiresMedicalCertificate
+                      ? "Doctor's Certificate / Evidence"
+                      : "Supporting Attachment"
+                  }
+                  hint="optional unless required by policy"
+                  htmlFor="leave-attachments"
+                >
+                  <label className={`${LEAVE_INPUT_CLASS} flex cursor-pointer items-center gap-2`}>
+                    <Paperclip size={15} aria-hidden />
+                    <span className="min-w-0 flex-1 truncate">
+                      {files.length ? files.map((file) => file.name).join(", ") : "Choose photo or document"}
+                    </span>
+                    <input
+                      id="leave-attachments"
+                      type="file"
+                      multiple
+                      accept={LEAVE_ACCEPT_ATTR}
+                      className="sr-only"
+                      onChange={(event) => setFiles(Array.from(event.target.files ?? []).slice(0, 5))}
+                    />
+                  </label>
+                  <p className="mt-1 text-[11px] text-ink-subtle">
+                    A doctor&apos;s certificate is required for medical leave exceeding 3 scheduled working days.
+                  </p>
                 </LeaveField>
 
                 <fieldset className="space-y-2.5">
