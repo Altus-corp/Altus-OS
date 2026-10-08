@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Check, Gift, Pencil, Plus, Trash2, X } from "lucide-react";
+import { CalendarDays, Check, FileCheck2, Gift, HeartPulse, Paperclip, Pencil, Plus, ShieldCheck, Trash2, X } from "lucide-react";
 import {
   fetchEmployeeMonthDetail,
   fetchCompOff,
@@ -766,21 +766,32 @@ function LeaveCompOffPanel({
   }
 
   const fieldCls =
-    "rounded-md border border-hairline bg-surface-card px-2 py-1.5 text-[13px] font-semibold text-ink-strong disabled:opacity-60";
+    "h-10 w-full rounded-lg border border-hairline bg-surface-card px-3 text-[13px] font-semibold text-ink-strong shadow-sm outline-none transition focus:border-[color:var(--color-altus-red)] focus:ring-2 focus:ring-[color:color-mix(in_srgb,var(--color-altus-red)_14%,transparent)] disabled:opacity-60";
   const labelCls =
-    "block text-[10px] uppercase tracking-wide font-bold text-ink-subtle mb-1";
+    "mb-1.5 block text-[10px] font-bold uppercase tracking-[0.08em] text-ink-subtle";
 
   return (
-    <div className="mt-6 rounded-lg border border-hairline bg-surface-soft p-4">
-      <p className="text-[11px] uppercase tracking-[0.06em] font-bold text-ink-subtle mb-3">
-        Leave / Comp-off
-      </p>
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        {/* Mark leave */}
+    <div className="mt-6 space-y-4 border-t border-hairline pt-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-[13px] font-bold text-ink-strong mb-2">Mark Leave</p>
-          <div className="flex flex-wrap items-end gap-2">
-            <label className="block">
+          <p className="flex items-center gap-2 text-[15px] font-extrabold text-ink-strong">
+            <CalendarDays size={18} className="text-[color:var(--color-altus-red)]" />
+            Record leave for this employee
+          </p>
+          <p className="mt-1 text-[12.5px] font-medium text-ink-subtle">
+            HR evidence is required. A valid submission is approved automatically.
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[color:color-mix(in_srgb,var(--color-teal-deep)_20%,transparent)] bg-[color:var(--color-teal-bg)] px-2.5 py-1 text-[11px] font-bold text-[color:var(--color-teal-deep)]">
+          <ShieldCheck size={13} /> HR + Admin only
+        </span>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(280px,0.85fr)]">
+        {/* Mark leave */}
+        <div className="rounded-xl border border-hairline bg-surface-card p-4 shadow-sm sm:p-5">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block min-w-0">
               <span className={labelCls}>Category</span>
               <select
                 value={categoryId}
@@ -794,7 +805,7 @@ function LeaveCompOffPanel({
                 ))}
               </select>
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className={labelCls}>Type</span>
               <select
                 value={kind}
@@ -809,7 +820,7 @@ function LeaveCompOffPanel({
                 ))}
               </select>
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className={labelCls}>From</span>
               <input
                 type="date"
@@ -819,7 +830,7 @@ function LeaveCompOffPanel({
                 className={`${fieldCls} tabular-nums`}
               />
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className={labelCls}>To</span>
               <input
                 type="date"
@@ -830,27 +841,41 @@ function LeaveCompOffPanel({
               />
             </label>
           </div>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <label className="block text-[12px] font-semibold text-ink-soft">
-              Email / screenshot proof *
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            <label className="group relative flex min-h-[104px] cursor-pointer flex-col justify-center rounded-xl border border-dashed border-hairline-strong bg-surface-soft px-4 py-3 transition hover:border-[color:var(--color-altus-red)] hover:bg-[color:color-mix(in_srgb,var(--color-altus-red)_3%,var(--color-surface-soft))]">
+              <span className="flex items-center gap-2 text-[12.5px] font-bold text-ink-strong">
+                <span className="inline-flex size-8 items-center justify-center rounded-lg bg-[color:var(--color-red-bg)] text-[color:var(--color-altus-red)]"><Paperclip size={16} /></span>
+                Email or screenshot proof <span className="text-[color:var(--color-altus-red)]">*</span>
+              </span>
+              <span className="mt-2 text-[11.5px] font-medium text-ink-subtle">
+                {proofFiles.length > 0 ? `${proofFiles.length} file${proofFiles.length === 1 ? "" : "s"} selected` : "Choose image, PDF or document · up to 5 files"}
+              </span>
               <input
                 type="file"
+                multiple
                 accept="image/*,.pdf,.doc,.docx"
-                className="mt-1 block w-full text-[12px]"
+                className="absolute inset-0 cursor-pointer opacity-0"
                 onChange={(event) => setProofFiles(Array.from(event.target.files ?? []).slice(0, 5))}
               />
             </label>
-            <label className="block text-[12px] font-semibold text-ink-soft">
-              Doctor&apos;s certificate (medical leave over 3 working days)
+            <label className="group relative flex min-h-[104px] cursor-pointer flex-col justify-center rounded-xl border border-dashed border-hairline-strong bg-surface-soft px-4 py-3 transition hover:border-[color:var(--color-altus-red)] hover:bg-[color:color-mix(in_srgb,var(--color-altus-red)_3%,var(--color-surface-soft))]">
+              <span className="flex items-center gap-2 text-[12.5px] font-bold text-ink-strong">
+                <span className="inline-flex size-8 items-center justify-center rounded-lg bg-[color:var(--color-red-bg)] text-[color:var(--color-altus-red)]"><HeartPulse size={16} /></span>
+                Doctor&apos;s certificate
+              </span>
+              <span className="mt-2 text-[11.5px] font-medium text-ink-subtle">
+                {medicalFiles.length > 0 ? `${medicalFiles.length} file${medicalFiles.length === 1 ? "" : "s"} selected` : "Required for medical leave over 3 working days"}
+              </span>
               <input
                 type="file"
+                multiple
                 accept="image/*,.pdf,.doc,.docx"
-                className="mt-1 block w-full text-[12px]"
+                className="absolute inset-0 cursor-pointer opacity-0"
                 onChange={(event) => setMedicalFiles(Array.from(event.target.files ?? []).slice(0, 5))}
               />
             </label>
           </div>
-          <label className="block mt-2">
+          <label className="mt-4 block">
             <span className={labelCls}>Reason (optional)</span>
             <input
               type="text"
@@ -862,27 +887,32 @@ function LeaveCompOffPanel({
               className={`${fieldCls} w-full`}
             />
           </label>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={markLeave}
-            className={`mt-2.5 inline-flex items-center gap-1.5 rounded-md bg-altus-red py-1.5 px-3 text-[12px] font-bold text-white disabled:opacity-60 transition-opacity ${FOCUS_RING}`}
-          >
-            <Check size={13} strokeWidth={2.6} /> Mark Leave
-          </button>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-4">
+            <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-ink-subtle">
+              <FileCheck2 size={14} /> The submission and evidence are retained for review.
+            </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={markLeave}
+              className={`inline-flex h-10 items-center gap-2 rounded-lg bg-altus-red px-5 text-[13px] font-bold text-white shadow-sm transition hover:brightness-95 disabled:opacity-60 ${FOCUS_RING}`}
+            >
+              <Check size={15} strokeWidth={2.6} /> {busy ? "Saving…" : "Record & approve leave"}
+            </button>
+          </div>
         </div>
 
         {/* Redeem comp-off */}
-        <div>
-          <p className="text-[13px] font-bold text-ink-strong mb-2">Redeem Comp-Off</p>
+        <div className="rounded-xl border border-hairline bg-surface-soft p-4 sm:p-5">
+          <p className="flex items-center gap-2 text-[13px] font-bold text-ink-strong"><Gift size={16} /> Comp-off</p>
           {openCredits.length === 0 ? (
-            <p className="text-[13px] text-ink-subtle font-semibold">
-              No open comp-off credits. Convert a worked holiday / weekly-off above to earn one.
+            <p className="mt-2 rounded-lg border border-hairline bg-surface-card p-3 text-[12.5px] font-medium leading-relaxed text-ink-subtle">
+              No open credits. Convert an eligible worked holiday or weekly off from the daily log first.
             </p>
           ) : (
             <>
-              <div className="flex flex-wrap items-end gap-2">
-                <label className="block">
+              <div className="mt-3 grid gap-3">
+                <label className="block min-w-0">
                   <span className={labelCls}>Credit (earned)</span>
                   <select
                     value={creditId}
@@ -897,7 +927,7 @@ function LeaveCompOffPanel({
                     ))}
                   </select>
                 </label>
-                <label className="block">
+                <label className="block min-w-0">
                   <span className={labelCls}>Redeem on</span>
                   <input
                     type="date"
@@ -912,7 +942,7 @@ function LeaveCompOffPanel({
                 type="button"
                 disabled={busy}
                 onClick={redeem}
-                className={`mt-2.5 inline-flex items-center gap-1.5 rounded-md py-1.5 px-3 text-[12px] font-bold text-white disabled:opacity-60 transition-opacity ${FOCUS_RING}`}
+                className={`mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[12px] font-bold text-white disabled:opacity-60 transition-opacity ${FOCUS_RING}`}
                 style={{ background: "var(--color-teal-deep)" }}
               >
                 <Gift size={13} strokeWidth={2.4} /> Redeem
@@ -923,8 +953,8 @@ function LeaveCompOffPanel({
 
         {/* Manage / remove comp-off credits */}
         {credits.length > 0 && (
-          <div>
-            <p className="text-[13px] font-bold text-ink-strong mb-2">Comp-Off Credits</p>
+          <div className="xl:col-start-2 rounded-xl border border-hairline bg-surface-card p-4">
+            <p className="text-[13px] font-bold text-ink-strong mb-2">Comp-off credit history</p>
             <div className="flex flex-col gap-1.5">
               {credits.map((c) => (
                 <div key={c.id} className="flex items-center gap-2 rounded-md border border-hairline px-2.5 py-1.5">

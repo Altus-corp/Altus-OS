@@ -62,6 +62,8 @@ Do not run this migration against production solely for preview testing. Apply i
 - `vitest run tests/unit/leave-half-days.test.ts tests/unit/leave-cycle.test.ts tests/unit/leave-payroll-chain.test.ts` — 3 files, 69 tests passed.
 - Initial Vercel preview deployment `DSRrKuXRr65hUAAM9xkZXctZ61mY` failed before compilation because the project build command expected `build:turbopack`, which was absent from this older branch base.
 - Added the same `build:turbopack` package script already present on `Altus-corp/main`; no build implementation or dependency was changed.
+- Redesigned the HR-on-behalf panel in `employee-detail.tsx` into a responsive leave card with grouped fields, accessible styled evidence pickers, explicit auto-approval guidance, and a visually separate comp-off card. Submission behavior, permissions, and schema are unchanged.
+- After the UI redesign, targeted ESLint completed with zero errors and the same two pre-existing `react-hooks/set-state-in-effect` warnings; `tsc --noEmit -p tsconfig.json` passed.
 
 ## Preview checklist
 
