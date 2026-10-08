@@ -3,6 +3,7 @@
 - Date: 2026-10-08
 - Branch: `feature/hr-record-workspace`
 - Status: implementation ready for review
+- Commit: `e87c7ff6`
 
 ## Summary
 
@@ -10,7 +11,7 @@ HR Record now owns the company-wide forms register and the selected employee's f
 
 ## Verification
 
-- `git diff --check` pending.
+- `git diff --check`: passed.
 - Typecheck pending dependency availability.
 
 ## Rollback
