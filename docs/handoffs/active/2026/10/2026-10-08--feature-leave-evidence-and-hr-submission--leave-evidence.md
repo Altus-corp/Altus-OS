@@ -3,7 +3,9 @@
 - Date: 2026-10-08
 - Branch: `feature/leave-evidence-and-hr-submission`
 - Base: `wms-local/main` at `545e1755`
-- Status: Implemented and locally verified; preview database migration is still required before functional preview testing.
+- Status: Implemented and locally verified; prepared for an `Altus-corp/Altus-OS` feature-branch preview. The preview database migration is still required before functional preview testing.
+- Review target: `Altus-corp/Altus-OS` `main` through a pull request; do not merge or deploy without explicit approval.
+- Ancestry check: the feature commit is based on `545e1755`; the locally fetched `origin/main` is 74 commits ahead of that base and the feature branch is one commit ahead. No unrelated history is included by the feature commit.
 
 ## Objective
 
@@ -68,6 +70,12 @@ Do not run this migration against production solely for preview testing. Apply i
 5. Test Sick Leave across three and four scheduled working days, including a holiday/weekly off.
 6. Test that HR-only and admin-only users cannot submit on behalf; an HR+admin user can, but only with proof.
 7. Confirm the auto-approved record affects attendance/payroll exactly once and exposes evidence only to the owner/reviewer.
+
+## Push and release notes
+
+- Push the feature branch to the `origin` remote configured for `Altus-corp/Altus-OS`.
+- Do not push this work to `localaltuscorp-os/wms-local` when authenticated as `Altus-corp`.
+- A branch push is for review and Vercel preview only. Production remains unchanged until the pull request, migration, and release are explicitly approved.
 
 ## Rollback
 
