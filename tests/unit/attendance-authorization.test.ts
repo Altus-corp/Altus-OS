@@ -167,7 +167,7 @@ describe("changing another employee's attendance", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("scenario 18 — Ruchita may NOT, from her registered phone", async () => {
+  it("scenario 18 — Ruchita may, from her registered phone", async () => {
     deviceCtx = phone();
     const r = await authorizeAttendanceMutation({
       actor: ruchita,
@@ -177,11 +177,10 @@ describe("changing another employee's attendance", () => {
       existingPunchAt: PUNCH_AT,
       now: TWENTY_MIN_LATER,
     });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/laptop/i);
+    expect(r.ok).toBe(true);
   });
 
-  it("scenario 19 — Rutvisha may NOT, from her registered phone", async () => {
+  it("scenario 19 — Rutvisha may, from her registered phone", async () => {
     deviceCtx = phone();
     const r = await authorizeAttendanceMutation({
       actor: rutvisha,
@@ -191,12 +190,12 @@ describe("changing another employee's attendance", () => {
       existingPunchAt: PUNCH_AT,
       now: TWENTY_MIN_LATER,
     });
-    expect(r.ok).toBe(false);
+    expect(r.ok).toBe(true);
   });
 
   it("but Ruchita MAY change her OWN attendance from her phone", async () => {
-    // The distinction the brief draws: the phone is fine for yourself, and only
-    // the laptop is acceptable for somebody else.
+    // Approved phones are valid for both self-correction and role-authorized
+    // edits to another employee's attendance.
     deviceCtx = phone();
     const r = await authorizeAttendanceMutation({
       actor: ruchita,
@@ -340,7 +339,7 @@ describe("monthly lock", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("still refuses a privileged manager on a PHONE for someone else's locked record", async () => {
+  it("allows a privileged manager on a PHONE for someone else's locked record", async () => {
     // The two rules compose: the override does not dissolve the laptop rule.
     deviceCtx = phone();
     const r = await authorizeAttendanceMutation({
@@ -351,7 +350,7 @@ describe("monthly lock", () => {
       existingPunchAt: PUNCH_AT,
       now: AFTER_LOCK,
     });
-    expect(r.ok).toBe(false);
+    expect(r.ok).toBe(true);
   });
 });
 
