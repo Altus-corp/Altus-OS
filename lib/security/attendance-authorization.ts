@@ -98,25 +98,13 @@ export async function authorizeAttendanceMutation(
     return { ok: false, error: ATTENDANCE_OTHERS_REFUSAL };
   }
 
-  /* ── 3. THE LAPTOP RULE for managing someone else's attendance. ─────────── */
+  /* ── 3. DEVICE-AGNOSTIC MANAGER EDITS. ─────────────────────────────────── */
   //
-  // A privileged manager may use their phone for their OWN attendance and the
-  // rest of the WMS, but another employee's attendance may only be changed from
-  // their registered laptop. Editing someone else's record is a considered act
-  // performed at a desk, not something to be done one-handed on a phone; the
-  // narrower surface is the point.
+  // A privileged manager may use any approved device for their OWN attendance
+  // and for another employee's attendance. The general device gate above still
+  // rejects unknown, pending, or revoked devices.
   //
-  // A device-exempt actor has no registered device to read a kind from, so the
-  // rule cannot be applied to them and is not: their exemption is recorded in
-  // the audit context instead, which is the honest account of why it did not.
-  if (!isSelf && !device.exempt && device.kind !== "laptop") {
-    return {
-      ok: false,
-      error:
-        "Another employee's attendance can only be changed from your registered laptop, " +
-        "not from a phone. Use your laptop for this change.",
-    };
-  }
+  // Any approved device is valid for a role-authorized attendance change.
 
   /* ── 4. THE MONTHLY LOCK. ───────────────────────────────────────────────── */
   const monthLocked = isMonthLocked(req.logDate, now);
