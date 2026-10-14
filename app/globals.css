@@ -38,6 +38,9 @@
   --color-surface-card:    #ffffff;
   --color-surface-soft:    #f8f6f4;
   --color-surface-track:   #efecea;
+  /* Shared interactive-row hover: the cool, very light gray used by the
+     manager workload table. Keep it separate from warm surface-soft. */
+  --color-dashboard-row-hover: #fafafa;
 
   /* ink ramp */
   --color-ink-strong:      #0f172a;
@@ -303,21 +306,30 @@
     --app-topbar-h: 56px;
   }
 
-  /* The module switcher lives above the sticky app bar. While visible, both
-     the app bar and page-level sticky controls sit below its in-flow height. */
-  body:has(.module-top-nav[data-hidden="false"]) {
+  /* Opening the centre chevron adds the modules row in flow, so every sticky
+     page control remains correctly positioned below it. */
+  body:has(.module-top-nav[data-expanded="true"]) {
     --app-topbar-h: 101px;
   }
 
-  body:has(.module-top-nav[data-hidden="false"]) .aura-topbar {
+  body:has(.module-top-nav[data-expanded="true"]) .aura-topbar {
     top: 45px;
   }
 
-  /* HR uses the same two-column frame as the other workspaces: its navigation
-     rail owns the full left edge, while both top rows begin at the rail edge.
-     The value is published by HrConsoleShell, so resizing or collapsing its
-     rail keeps the module navbar and page-title/action ribbon aligned. */
-  body:has(.hr-shell) :is(.module-top-nav, .app-topbar) {
+  body:has(.module-top-nav[data-expanded="true"]) .aura-app {
+    min-height: calc(100dvh - 45px);
+  }
+
+  /* The full-width module tray sits above BOTH columns. Keep the sticky rail
+     below it while open so its controls never slide underneath the tray. */
+  body:has(.module-top-nav[data-expanded="true"]) .sidebar-rail {
+    top: 45px;
+    height: calc(100dvh - 45px);
+  }
+
+  /* Keep the HR page-title/action ribbon aligned with its own rail. The shared
+     modules navbar deliberately stays viewport-wide, matching every module. */
+  body:has(.hr-shell) .app-topbar {
     width: calc(100% - var(--hr-console-rail-width, 228px));
     margin-left: var(--hr-console-rail-width, 228px);
   }
@@ -325,12 +337,6 @@
 /* Opt-in class for page headers that were `sticky top-0`. */
 .sticky-below-topbar {
   top: var(--app-topbar-h);
-}
-
-/* An HR page may supply a more specific title through HrTitleBar. In that
-   case it replaces the route-derived sidebar title rather than duplicating it. */
-.hr-rail-title-slot:has(.hr-rail-page-title) .hr-rail-default-title {
-  display: none;
 }
 
 /* ── Top-edge module navigation ────────────────────────────────────────────
@@ -343,43 +349,139 @@
   z-index: 70;
   flex: none;
   width: 100%;
-  height: 45px;
-  overflow: hidden;
-  background: linear-gradient(180deg, #fdfdff, #f3f5fc);
-  box-shadow: 0 1px 0 rgba(255,255,255,0.95) inset, 0 8px 24px -18px rgba(22,32,68,0.55);
-  transition: height 200ms cubic-bezier(0.2, 0.8, 0.3, 1), background-color 160ms ease, box-shadow 160ms ease;
+  height: 0;
+  overflow: visible;
+  background: transparent;
+  transition: height 200ms cubic-bezier(0.2, 0.8, 0.3, 1);
 }
 
-.module-top-nav[data-hidden="true"] {
-  height: 0;
-  background: transparent;
-  box-shadow: none;
+.module-top-nav[data-expanded="true"] {
+  height: 45px;
+}
+
+/* The full, very thin top border is also the reveal target. This lets people
+   open the modules tray from anywhere along the top edge, while the small
+   centre chevron remains a clear visual cue. */
+.module-top-nav-hover-zone {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 75;
+  height: 16px;
+}
+.module-top-nav[data-expanded="true"] .module-top-nav-hover-zone {
+  pointer-events: none;
 }
 
 .module-top-nav-links {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
   display: flex;
   height: 45px;
   align-items: center;
-  gap: 2px;
+  gap: 0;
   overflow-x: auto;
-  padding: 0 24px;
+  padding: 0 16px;
+  background: linear-gradient(180deg, #fdfdff, #f3f5fc);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.95) inset, 0 8px 24px -18px rgba(22,32,68,0.55);
   scrollbar-width: none;
-  opacity: 1;
-  transform: translateY(0);
-  transition: opacity 130ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1), visibility 0s linear 0s;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-8px);
+  visibility: hidden;
+  transition: opacity 130ms ease, transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1), visibility 0s linear 200ms;
 }
 
 .module-top-nav-links::-webkit-scrollbar { display: none; }
 
-.module-top-nav[data-hidden="true"] .module-top-nav-links {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-45px);
-  visibility: hidden;
-  transition: opacity 110ms ease, transform 180ms cubic-bezier(0.2, 0.8, 0.3, 1), visibility 0s linear 180ms;
+/* Desktop: each module receives an equal share of the full-width tray. This
+   removes the empty right side while keeping the complete navbar on one line. */
+@media (min-width: 1181px) {
+  .module-top-nav-links > :not(.module-top-nav-logo) {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+  }
+  .module-top-nav-logo {
+    margin-right: 0;
+    padding-right: 0;
+    border-right: 0;
+  }
+}
+
+/* A compact Altus mark starts every full modules tray and leaves a clear gap
+   before WMS. The mark returns to the Hub; no extra label is needed. */
+.module-top-nav-logo {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-right: 7px;
+  padding-right: 9px;
+  border-right: 1px solid rgba(22,32,68,0.12);
+  text-decoration: none;
+}
+.module-top-nav-logo:hover { opacity: 0.78; }
+.module-top-nav-logo:focus-visible {
+  outline: 2px solid var(--color-altus-red);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.module-top-nav[data-expanded="true"] .module-top-nav-links {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+  visibility: visible;
+  transition: opacity 150ms ease 70ms, transform 200ms cubic-bezier(0.2, 0.8, 0.3, 1), visibility 0s linear 0s;
+}
+
+/* The precise, top-centre affordance requested for the hidden full navbar.
+   It remains visible when the tray is closed and becomes the close control
+   once the module links are open. */
+.module-top-nav-handle {
+  /* Fixed to the viewport rather than the module content column: sidebars have
+     different widths, but this cue should always sit in the centre of the
+     entire page. */
+  position: fixed;
+  /* A small tab on the top border is a cue that the modules tray exists. It
+     stays out of the page-title ribbon and consumes no layout space. */
+  top: 0;
+  left: 50vw;
+  z-index: 80;
+  display: grid;
+  width: 26px;
+  height: 12px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid rgba(22,32,68,0.14);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  background: linear-gradient(180deg, #fff, #f1f4fb);
+  color: #53617c;
+  box-shadow: 0 5px 12px -10px rgba(22,32,68,0.58);
+  cursor: pointer;
+  transform: translateX(-50%);
+  transition: color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+.module-top-nav-handle:hover,
+.module-top-nav-handle:focus-visible {
+  background: #fff;
+  color: var(--color-altus-red);
+  box-shadow: 0 6px 14px -9px rgba(168,4,0,0.42);
+  outline: none;
+}
+.module-top-nav-handle:focus-visible {
+  outline: 2px solid var(--color-altus-red);
+  outline-offset: 2px;
 }
 
 @media (max-width: 767px) {
+  /* Phones already have their own compact module drawer in DashboardSidebar. */
+  .module-top-nav { display: none; }
   .module-top-nav-links { padding: 0 16px; }
 }
 
@@ -1312,7 +1414,7 @@ html {
 /* ────────────────────────────────────────────────────────────────────────
    DASHBOARD SECTION TOOLBAR — one order for every section.
 
-   Left to right:  tools · search · WhatsApp+email · minimise/maximise
+   Left to right: tools · WhatsApp+email · transpose · minimise/maximise · search
 
    "Tools" is everything a section supplies itself — a date-range picker,
    Expand all, Transpose, a sort control — and it is the DEFAULT, so a section
@@ -1325,9 +1427,10 @@ html {
    span rather than display:contents.
    ──────────────────────────────────────────────────────────────────────── */
 .section-actions > *                 { order: 1; }  /* the section's own tools */
-.section-actions > [data-sec="search"]   { order: 2; }
-.section-actions > [data-sec="dispatch"] { order: 3; }
-.section-actions > [data-sec="fold"]     { order: 4; }
+.section-actions > [data-sec="dispatch"] { order: 2; }
+.section-actions > [data-sec="transpose"] { order: 3; }
+.section-actions > [data-sec="fold"]      { order: 4; }
+.section-actions > [data-sec="search"]    { order: 5; }
 
 /* Pill-card filter trigger — icon badge + value/sublabel + chevron. */
 /* Compressed so the whole ribbon (date · filters · view toggle · switcher ·
@@ -1727,7 +1830,7 @@ html {
   --vp-cyan-tint:   rgba(225, 6, 0, 0.08);
   /* Neutral row-hover wash. Deliberately NOT --vp-cyan-tint: that one is red,
      and red on this surface already means overdue / not-approved / critical. */
-  --task-row-hover-tint: rgba(15, 23, 42, 0.045);
+  --task-row-hover-tint: var(--color-dashboard-row-hover);
 }
 
 /* The strip's substrate band. Light warm-white gradient with a soft
@@ -1963,14 +2066,14 @@ html {
     transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .leader-row:hover {
-  background: var(--color-surface-card);
+  background: var(--color-dashboard-row-hover);
   border-color: var(--color-hairline-strong);
   transform: translateX(3px);
 }
 
-/* Status by Doer/Initiator table — click-anywhere rows. Hover paints a
-   cyan left rail + tints the row + the chevron slides right to
-   telegraph the navigation target. */
+/* Status by Doer/Initiator table — click-anywhere rows. Hover uses the
+   same neutral gray as the dashboard action buttons, while the left rail
+   and chevron still telegraph the navigation target. */
 .status-row {
   transition:
     background-color 180ms ease-out,
@@ -1978,15 +2081,21 @@ html {
   position: relative;
 }
 .status-row:hover {
-  background: var(--vp-cyan-tint);
+  background: var(--color-dashboard-row-hover);
   box-shadow: inset 3px 0 0 rgb(var(--vp-cyan));
+}
+.status-row:hover > td.sticky {
+  background: var(--color-dashboard-row-hover);
 }
 .status-row:focus-visible {
   outline: none;
-  background: var(--vp-cyan-tint);
+  background: var(--color-dashboard-row-hover);
   box-shadow:
     inset 3px 0 0 rgb(var(--vp-cyan)),
     inset 0 0 0 2px rgb(var(--vp-cyan) / 0.4);
+}
+.status-row:focus-visible > td.sticky {
+  background: var(--color-dashboard-row-hover);
 }
 .status-row-chevron > svg {
   transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -2009,11 +2118,11 @@ html {
     box-shadow 140ms ease-out;
 }
 .aging-lane:hover {
-  background-color: var(--color-surface-soft);
+  background-color: var(--color-dashboard-row-hover);
 }
 .aging-lane:focus-visible {
   outline: none;
-  background-color: var(--color-surface-soft);
+  background-color: var(--color-dashboard-row-hover);
   box-shadow: inset 0 0 0 2px rgb(var(--vp-cyan) / 0.55);
 }
 .aging-lane-chevron > svg {
@@ -2094,7 +2203,7 @@ html {
   background: transparent;
 }
 .aging-popover-row:hover {
-  background: var(--color-surface-soft);
+  background: var(--color-dashboard-row-hover);
 }
 
 /* Tasks table row — cyan hover rail (matches Status by Doer). */
@@ -2102,9 +2211,9 @@ html {
    token whose value is Altus red at 8% (see the --vp-cyan block), so every
    hovered row used to wash red — which competed with the red that actually
    means something here (overdue accents, Not Approved pills, the Critical
-   badge). Slate at 4.5% reads as "you are on this row" without claiming
-   urgency; the red is spent on the left accent instead, where it anchors the
-   eye without tinting the content.
+   badge). The shared light-gray row state reads as "you are on this row"
+   without claiming urgency; the red is spent on the left accent instead,
+   where it anchors the eye without tinting the content.
 
    The left accent itself is a `border-l-4` on the row (see task-table.tsx), NOT
    a box-shadow: the row already carries an INLINE box-shadow for overdue/today
@@ -3378,6 +3487,22 @@ table {
 .table-scroll.table-scroll-bold::-webkit-scrollbar:horizontal,
 .kanban-scroll::-webkit-scrollbar:horizontal {
   display: none;
+  height: 0;
+}
+
+/* WMS dashboard horizontal table rails are intentionally invisible, matching
+   the footer's clean edge. Scrolling is unchanged (wheel, touch, shift-wheel,
+   keyboard, and programmatic scrollLeft still work). Unlike `table-scroll`,
+   this targets only horizontal wrappers, so vertically scrolling task drawers
+   keep their scrollbar as an orientation cue. Firefox has no horizontal-only
+   scrollbar selector, so its `scrollbar-width` fallback is scoped here too. */
+[data-wms-dashboard] :is(.overflow-x-auto, .overflow-x-scroll, .kanban-scroll) {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+[data-wms-dashboard] :is(.overflow-x-auto, .overflow-x-scroll, .kanban-scroll)::-webkit-scrollbar {
+  display: none;
+  width: 0;
   height: 0;
 }
 
@@ -4734,4 +4859,13 @@ table {
   .billing-print-sheet tr {
     break-inside: avoid;
   }
+}
+/* Keep directory table scrolling available without drawing a scrollbar. */
+.directory-table-scroll {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.directory-table-scroll::-webkit-scrollbar {
+  display: none;
 }
