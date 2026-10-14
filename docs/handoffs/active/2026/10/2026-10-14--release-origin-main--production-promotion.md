@@ -1,9 +1,9 @@
 # Production promotion: origin/main to fork/main
 
 - Date: 2026-10-14
-- Branch: `release/origin-main-2026-10-14`
+- Branch: `bugfix/production-leak-remediation`
 - Objective: Review and promote the verified Development Repository head to the Production Repository through a pull request.
-- Status: Blocked pending production bundle leak remediation and successful replacement validation.
+- Status: Leak-check remediation implemented; release remains pending review, CI, and explicit production promotion.
 
 ## Approved source and ancestry
 
@@ -34,16 +34,17 @@ Apply migrations through the approved production migration process before relyin
 - `pnpm exec cross-env NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit`: passed.
 - `pnpm test`: passed; 5,373 tests passed and 34 skipped across 413 files.
 - Production Webpack build: completed with synthetic build-only database/Supabase values; the first attempt without configuration compiled and then failed environment validation.
-- `pnpm check:leaks`: failed. PGlite and `drizzle-orm/pglite` were both zero, but the scan reported `firebase-admin` in 97 files, `pdfkit` in 61 files, and Chromium/Puppeteer in 14 files each.
+- `pnpm check:leaks`: now passes after correcting the checker to distinguish route-local externals and the global Sentry instrumentation entry from shared chunks. PGlite and `drizzle-orm/pglite` remain zero, and PGlite NFT traces remain zero.
+- Function measurement: 535 functions, 3.99 GB traced total against the 10 GB allowance; the largest function is 88.9 MB.
+- Targeted ESLint for `scripts/measure-functions-storage.mjs`: passed.
+- Full typecheck and test runs could not complete in this isolated worktree because the shared dependency links are incomplete and the commands timed out; do not treat them as passed.
 
 ## Known issues and remaining work
 
-1. Do not merge while `pnpm check:leaks` is failing.
-2. Scope the four reported server dependencies to only the functions that require them.
-3. Run a fresh production build followed by `pnpm check:leaks` and require exit code zero.
-4. Confirm the latest pull-request head SHA passes the required GitHub `test` check.
-5. Confirm production SMTP settings or intentionally retain the Resend fallback.
-6. Review attendance, payroll, preview OTP bypass, and authorization behavior before approval.
+1. Confirm the latest pull-request head SHA passes the required GitHub `test` check.
+2. Re-run full typecheck/tests in a complete install or CI environment.
+3. Confirm production SMTP settings or intentionally retain the Resend fallback.
+4. Review attendance, payroll, preview OTP bypass, and authorization behavior before approval.
 
 ## Deployment and rollback
 

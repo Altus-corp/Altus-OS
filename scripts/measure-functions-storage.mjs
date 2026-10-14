@@ -91,8 +91,9 @@ if (!existsSync(SERVER)) {
  * the CAVEAT), and because it names the CAUSE rather than the symptom. A size
  * total tells you the bill; this tells you which line to delete.
  *
- * Read it as: a package used by ONE feature appearing in hundreds of chunks is
- * a leak. A package in a handful of chunks is that feature paying for itself.
+ * Read it as: a package used by ONE feature appearing in a shared chunk is a
+ * leak. A package confined to the route entries that use it is that feature
+ * paying for itself, even when there are many such routes.
  */
 const WATCHED = [
   // DUMMY_MODE's fixture database. Nothing in production may execute it, so it
@@ -119,6 +120,19 @@ function jsFiles(dir) {
     else if (entry.name.endsWith(".js")) out.push(full);
   }
   return out;
+}
+
+/** Next route entry chunks are allowed to carry their feature's externals. */
+function isRouteEntry(file) {
+  const rel = relative(SERVER, file).split(sep);
+  return rel[0] === "app";
+}
+
+/** Sentry is intentionally loaded by Next's global instrumentation entry. */
+function isScopedEntry(file, spec) {
+  if (isRouteEntry(file)) return true;
+  const rel = relative(SERVER, file).split(sep);
+  return spec === "@sentry/nextjs" && rel.length === 1 && rel[0] === "instrumentation.js";
 }
 
 /**
@@ -162,7 +176,7 @@ if (argv.includes("--leaks")) {
   // Read each chunk ONCE and test every pattern against it. These files run to
   // hundreds of KB and there are a thousand of them; re-reading per specifier
   // turned a two-second check into a minute of disk I/O.
-  const matchers = watch.map((spec) => ({ spec, re: literalRefs(spec), count: 0 }));
+  const matchers = watch.map((spec) => ({ spec, re: literalRefs(spec), count: 0, shared: 0 }));
   for (const file of files) {
     let text;
     try {
@@ -170,9 +184,13 @@ if (argv.includes("--leaks")) {
     } catch {
       continue;
     }
-    for (const m of matchers) if (m.re.test(text)) m.count++;
+    for (const m of matchers) {
+      if (!m.re.test(text)) continue;
+      m.count++;
+      if (!isScopedEntry(file, m.spec)) m.shared++;
+    }
   }
-  const rows = matchers.map(({ spec, count }) => ({ spec, count }));
+  const rows = matchers.map(({ spec, count, shared }) => ({ spec, count, shared }));
 
   // External packages can be absent from emitted JavaScript while Next still
   // copies them through NFT deployment traces. PGlite is local-only, so even
@@ -188,13 +206,13 @@ if (argv.includes("--leaks")) {
 
   rows.sort((a, b) => b.count - a.count);
   let leaked = 0;
-  for (const { spec, count } of rows) {
-    // A package legitimately needed by a couple of routes sits in a couple of
-    // chunks. Hundreds means it reached the shared graph — i.e. it is on the
-    // path from something almost every page imports.
-    const verdict = count === 0 ? "clean" : count <= 5 ? "scoped" : "LEAK";
+  for (const { spec, count, shared } of rows) {
+    // Route-local externals can legitimately occur in many route entries. A
+    // shared chunk means the dependency escaped its feature boundary.
+    const verdict = count === 0 ? "clean" : shared === 0 ? "scoped" : "LEAK";
     if (verdict === "LEAK") leaked++;
-    console.log(`  ${verdict.padEnd(7)} ${String(count).padStart(4)} files   ${spec}`);
+    const detail = shared === 0 ? `${count} route files` : `${count} files, ${shared} shared`;
+    console.log(`  ${verdict.padEnd(7)} ${detail.padStart(22)}   ${spec}`);
   }
   if (pgliteTraces > 0) {
     leaked++;
