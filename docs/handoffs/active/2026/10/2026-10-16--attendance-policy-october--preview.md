@@ -3,7 +3,7 @@
 - Date: 2026-10-16
 - Branch: `feature/attendance-policy-october`
 - Objective: Preview the attendance and payroll rules effective 1 October 2026.
-- Status: Implemented locally; preview push/deployment pending.
+- Status: Preview deployed successfully.
 
 ## Implemented
 
@@ -40,6 +40,14 @@ No migration or production database change was made. Recovery is currently calcu
 - ESLint on changed files: passed.
 - TypeScript: blocked by pre-existing generated `.next` missing-page errors and an unrelated security-role test error.
 - Production build: timed out during the existing Next.js webpack build; no deployment was performed.
+
+## Preview deployment
+
+- Commit deployed: `417b05e7`
+- Deployment: `dpl_CBLVrxVcpzeWDLG8R5yxqXq3Mtfm`
+- Preview URL: https://altus-n8uqmqgmc-altus-corp1.vercel.app
+- Vercel status: Ready; HTTPS response verified with HTTP 200.
+- Production domain was not aliased.
 
 ## Release notes
 
