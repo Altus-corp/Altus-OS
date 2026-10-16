@@ -34,6 +34,8 @@ export interface DayContext {
   autoClosed?: boolean;
   /** The calendar day has ended, so an unmatched check-in is no longer live. */
   dayClosed?: boolean;
+  /** The calendar day has not happened yet; stored punches cannot earn time. */
+  future?: boolean;
 }
 
 export interface DayCodeResult {
@@ -54,10 +56,19 @@ export interface DayPunchInput {
   openInAt?: string | null;
 }
 
+function completedForDay(punch: DayPunchInput): number {
+  return punch.workedMinutes ?? (punch.inAt && punch.outAt
+    ? Math.max(0, toMin(punch.outAt) - toMin(punch.inAt))
+    : 0);
+}
+
 function workedForDay(punch: DayPunchInput, refNow: string): number {
-  const completed = punch.workedMinutes ?? (punch.inAt ? Math.max(0, (punch.outAt ? toMin(punch.outAt) : toMin(refNow)) - toMin(punch.inAt)) : 0);
+  const completed = completedForDay(punch);
+  const legacyOpen = punch.workedMinutes == null && punch.inAt && !punch.outAt
+    ? Math.max(0, toMin(refNow) - toMin(punch.inAt))
+    : 0;
   const open = punch.openInAt ? Math.max(0, toMin(refNow) - toMin(punch.openInAt)) : 0;
-  return Math.max(0, completed + open);
+  return Math.max(0, completed + legacyOpen + open);
 }
 
 /**
@@ -79,6 +90,7 @@ export function computeDayCode(
   refNow: string,
 ): DayCodeResult {
   const { inAt, outAt } = punch;
+  const completedWorked = completedForDay(punch);
   const worked = workedForDay(punch, refNow);
   const hasOpenSession = !!punch.openInAt || (!!inAt && !outAt && punch.workedMinutes == null);
 
@@ -99,10 +111,18 @@ export function computeDayCode(
   if (ctx.compOffRedeemed) {
     return { code: "CO", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
+  // Keep the existing internal zero-value code for a future ordinary day, but
+  // never let malformed or prematurely imported punches mint worked hours.
+  if (ctx.future && !ctx.isHoliday && !ctx.isWeeklyOff) {
+    return { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+  }
   // 3. Holiday or weekly-off. Working on one earns holiday-pay (HP, 2×) or a
   //    holiday half-day (H-H/D, 1.5×); not working credits a plain H / W/O day.
   if (ctx.isHoliday || ctx.isWeeklyOff) {
-    if (inAt || worked > 0) {
+    // Holiday work and its higher pay/comp-off path require completed minutes.
+    // Preserve main's multi-session total while excluding an open lone check-in
+    // and any prematurely imported future punches.
+    if (!ctx.future && !hasOpenSession && worked > 0) {
       const late = inAt ? toMin(inAt) > toMin(sched.lateAfter) : false;
       // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
       // cutoff is on time, never early.
@@ -162,7 +182,10 @@ export function computeDayCode(
   // The nightly job stamps its out-punch at the check-in time and marks it as a
   // system close. Policy: forgetting to punch out makes the day Absent and must
   // never contribute artificial punch-in-to-midnight hours to the weekly total.
-  if (ctx.autoClosed) {
+  // Old admin edits changed only the timestamp and could leave the system
+  // marker behind. The cron's actual auto-close shape is specifically an out
+  // stamped at the check-in time; a different checkout is a corrected pair.
+  if (ctx.autoClosed && outAt === inAt) {
     return { code: "A", dayValue: 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 

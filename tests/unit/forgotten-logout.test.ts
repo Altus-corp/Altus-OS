@@ -113,10 +113,14 @@ describe("how a forgotten logout grades", () => {
   });
 
   it("Case 5 — an admin correction releases the absent classification", () => {
-    // Ruchita re-times the check-out to 19:30. Her row carries `recordedById`,
+    // Test Admin re-times the check-out to 19:30. The row carries `recordedById`,
     // so `autoClosed` is false and the day grades on its real hours again.
     expect(
-      isSystemAutoPunchOut({ source: "admin", reason: "forgot", recordedById: "ruchita" }),
+      isSystemAutoPunchOut({
+        source: "admin",
+        reason: "forgot",
+        recordedById: "22222222-2222-4222-8222-222222222222",
+      }),
     ).toBe(false);
     const r = computeDayCode(
       { inAt: "10:00", outAt: "19:30" },
@@ -125,6 +129,33 @@ describe("how a forgotten logout grades", () => {
       "23:59",
     );
     expect(r.code).toBe("P");
+  });
+
+  it("regrades an older corrected pair even when its legacy auto-close marker remains", () => {
+    const r = computeDayCode(
+      { inAt: "10:00", outAt: "19:30" },
+      sched,
+      { autoClosed: true } as never,
+      "23:59",
+    );
+    expect(r).toMatchObject({ code: "P", dayValue: 1, workedMinutes: 570 });
+  });
+
+  it("the admin edit action attributes both corrected punch timestamps", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync("app/(app)/attendance/actions.ts", "utf8");
+    const editAction = source.slice(
+      source.indexOf("export async function adminEditDayTimes"),
+      source.indexOf("export async function adminDeletePunch"),
+    );
+    expect(editAction.match(/recordedById: me\.id/g)).toHaveLength(2);
+  });
+
+  it("the comp-off action requires a complete pair and refuses future dates", async () => {
+    const { readFileSync } = await import("node:fs");
+    const source = readFileSync("app/(app)/attendance/dashboard/actions.ts", "utf8");
+    expect(source).toContain("hasCompletePunchPairOn(employeeId, earnedDate)");
+    expect(source).toContain("earnedDate > localDateString(emp.timezone || DEFAULT_TZ)");
   });
 });
 

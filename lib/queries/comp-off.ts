@@ -101,25 +101,25 @@ export async function getCompOffMapForRange(
 }
 
 /**
- * True if the employee has at least one `in` punch on `date` — a light
- * "did they actually work" check for the convert action. Whether the day is a
+ * True if the employee has both an `in` and an `out` punch on `date` — the
+ * minimum evidence required by the convert action. Whether the day is a
  * holiday or the employee's weekly-off is the action's responsibility (it holds
- * the holiday set + the employee's weeklyOff); this only proves the work part.
+ * the holiday set + the employee's weeklyOff); this proves the punch pair.
  */
-export async function hasInPunchOn(
+export async function hasCompletePunchPairOn(
   employeeId: string,
   date: string,
 ): Promise<boolean> {
   const rows = await db
-    .select({ id: attendanceLogs.id })
+    .select({ kind: attendanceLogs.kind })
     .from(attendanceLogs)
     .where(
       and(
         eq(attendanceLogs.employeeId, employeeId),
         eq(attendanceLogs.logDate, date),
-        eq(attendanceLogs.kind, "in"),
       ),
     )
-    .limit(1);
-  return rows.length > 0;
+    .limit(2);
+  const kinds = new Set(rows.map((row) => row.kind));
+  return kinds.has("in") && kinds.has("out");
 }

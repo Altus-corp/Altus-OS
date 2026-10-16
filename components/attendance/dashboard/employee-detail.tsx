@@ -120,12 +120,12 @@ function FlagPill({ label, tone }: { label: string; tone: "red" | "amber" | "blu
 
 const TIME_RE = /^\d{2}:\d{2}$/;
 
-/** A worked holiday or weekly-off can be converted to a comp-off credit. Worked
- *  holidays grade HP / H-H/D; a worked weekly-off keeps Phase A's "P" code, so
- *  we also allow isWeeklyOff + an in-punch. (The action re-validates server-side.) */
+/** A completed worked holiday or weekly-off can become a comp-off credit.
+ *  Future days and incomplete punch pairs are rejected here and server-side. */
 function isConvertible(d: DayRow): boolean {
+  if (d.future || !d.inAt || !d.outAt) return false;
   if (d.code === "HP" || d.code === "H-H/D") return true;
-  if (d.isWeeklyOff && d.inAt) return true;
+  if (d.isWeeklyOff) return true;
   return false;
 }
 
@@ -326,19 +326,25 @@ export function EmployeeDetailDialog({
                         </td>
                         <Td>{d.inAt ?? "-"}</Td>
                         <Td>{d.outAt ?? "-"}</Td>
-                        <Td align="right">{hmm(d.workedMinutes)}</Td>
+                        <Td align="right">{d.future ? "-" : hmm(d.workedMinutes)}</Td>
                         <td className="px-3 py-2.5">
-                          <CodePill code={d.code} />
+                          {d.future ? (
+                            <span className="inline-flex items-center rounded-pill bg-surface-track px-2.5 py-1 text-[12px] font-bold text-ink-soft whitespace-nowrap">
+                              Upcoming
+                            </span>
+                          ) : (
+                            <CodePill code={d.code} />
+                          )}
                         </td>
                         <td className="px-3 py-2.5">
                           <span className="inline-flex flex-wrap items-center gap-1.5">
-                            {d.late && !d.lateWaived && (
+                            {!d.future && d.late && !d.lateWaived && (
                               <FlagPill label="Late" tone="red" />
                             )}
-                            {d.lateWaived && (
+                            {!d.future && d.lateWaived && (
                               <FlagPill label="Late · Waived" tone="amber" />
                             )}
-                            {d.leftEarly && (
+                            {!d.future && d.leftEarly && (
                               <FlagPill label="Left Early" tone="blue" />
                             )}
                           </span>

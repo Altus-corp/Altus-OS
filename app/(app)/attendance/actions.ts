@@ -778,7 +778,9 @@ export async function superAdminQuickPunch(
 /**
  * Edit the existing in/out punch times for an employee+day. Only the supplied
  * side(s) are touched; a missing punch row is left as-is (use `adminUpsertPunch`
- * to create one). The reason on the existing rows is preserved.
+ * to create one). The reason on the existing rows is preserved, while
+ * `recordedById` identifies the administrator who made the correction. That
+ * attribution also releases a corrected system checkout from auto-close rules.
  */
 export async function adminEditDayTimes(
   input: unknown,
@@ -836,7 +838,10 @@ export async function adminEditDayTimes(
     if (inHHmm) {
       await db
         .update(attendanceLogs)
-        .set({ loggedAt: zonedWallClockToUtc(logDate, inHHmm, tz) })
+        .set({
+          loggedAt: zonedWallClockToUtc(logDate, inHHmm, tz),
+          recordedById: me.id,
+        })
         .where(
           and(
             eq(attendanceLogs.employeeId, employeeId),
@@ -848,7 +853,10 @@ export async function adminEditDayTimes(
     if (outHHmm) {
       await db
         .update(attendanceLogs)
-        .set({ loggedAt: zonedWallClockToUtc(logDate, outHHmm, tz) })
+        .set({
+          loggedAt: zonedWallClockToUtc(logDate, outHHmm, tz),
+          recordedById: me.id,
+        })
         .where(
           and(
             eq(attendanceLogs.employeeId, employeeId),
