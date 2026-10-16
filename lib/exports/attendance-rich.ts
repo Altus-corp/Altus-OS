@@ -110,3 +110,60 @@ export function toMatrixRow(
   for (let d = 1; d <= n; d++) row.push(byDay.get(d) ?? "");
   return row;
 }
+
+// ── Daily detail (one employee/day per row) ────────────────────────────────
+
+const WEEKDAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+export const DAILY_DETAIL_HEADERS = [
+  "Employee",
+  "Date",
+  "Day",
+  "In",
+  "Out",
+  "Worked (h:mm)",
+  "Code",
+] as const;
+
+export interface AttendanceExportDetail {
+  name: string;
+  detail: EmployeeMonthStatus;
+}
+
+export interface AttendanceDailyExportRow {
+  employee: string;
+  date: string;
+  day: string;
+  inAt: string;
+  outAt: string;
+  worked: string;
+  code: string;
+}
+
+/** Minutes → an unambiguous spreadsheet/PDF duration such as "9:19". */
+export function workedDuration(minutes: number): string {
+  if (minutes <= 0) return "-";
+  const hours = Math.floor(minutes / 60);
+  return `${hours}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** Flatten employee month details without recalculating attendance data. */
+export function toDailyDetailRows(
+  details: readonly AttendanceExportDetail[],
+): AttendanceDailyExportRow[] {
+  return details.flatMap(({ name, detail }) =>
+    detail.days.map((day) => ({
+      employee: name,
+      date: day.logDate,
+      day: WEEKDAY_LABELS[day.weekday] ?? "",
+      inAt: day.inAt ?? "-",
+      outAt: day.outAt ?? "-",
+      worked: day.future ? "-" : workedDuration(day.workedMinutes),
+      code: day.future ? "Upcoming" : dayCell(day.code) || "-",
+    })),
+  );
+}
+
+export function toDailyDetailAoaRow(row: AttendanceDailyExportRow): string[] {
+  return [row.employee, row.date, row.day, row.inAt, row.outAt, row.worked, row.code];
+}

@@ -12,6 +12,9 @@ import {
   toSummaryRow,
   matrixHeaders,
   toMatrixRow,
+  DAILY_DETAIL_HEADERS,
+  toDailyDetailRows,
+  toDailyDetailAoaRow,
   attendanceExportFilename,
   monthTitle,
 } from "@/lib/exports/attendance-rich";
@@ -97,9 +100,27 @@ export async function GET(request: Request): Promise<Response> {
     ...Array(matrixAoa[0]!.length - 1).fill({ wch: 4 }),
   ];
 
+  // Normalized daily rows make punch times and worked duration filterable and
+  // auditable without replacing the compact status-code matrix.
+  const dailyAoa: string[][] = [
+    [...DAILY_DETAIL_HEADERS],
+    ...toDailyDetailRows(details).map(toDailyDetailAoaRow),
+  ];
+  const dailyWs = XLSX.utils.aoa_to_sheet(dailyAoa);
+  dailyWs["!cols"] = [
+    { wch: 26 },
+    { wch: 12 },
+    { wch: 7 },
+    { wch: 9 },
+    { wch: 9 },
+    { wch: 10 },
+    { wch: 16 },
+  ];
+
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, summaryWs, "Summary");
   XLSX.utils.book_append_sheet(wb, matrixWs, "Daily Matrix");
+  XLSX.utils.book_append_sheet(wb, dailyWs, "Daily Detail");
 
   const buffer: Buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
 

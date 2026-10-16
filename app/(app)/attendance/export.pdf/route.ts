@@ -6,11 +6,15 @@ import { localDateString, formatDate } from "@/lib/format";
 import { apiViewDenial } from "@/lib/permissions/api-guard";
 import {
   getMonthDashboard,
+  getEmployeeMonthStatus,
   type DashboardRow,
 } from "@/lib/queries/attendance-status";
 import {
   attendanceExportFilename,
   monthTitle,
+  toDailyDetailRows,
+  type AttendanceDailyExportRow,
+  type AttendanceExportDetail,
 } from "@/lib/exports/attendance-rich";
 
 /**
@@ -57,7 +61,16 @@ export async function GET(request: Request): Promise<Response> {
   const todayISO = localDateString(DEFAULT_TZ);
 
   const rows = await getMonthDashboard(year, month, todayISO);
-  const pdfBuffer = await renderPdf(rows, {
+  // Keep database pressure bounded exactly like the XLSX route: each detail
+  // query fans out internally, so load employees sequentially.
+  const details: AttendanceExportDetail[] = [];
+  for (const row of rows) {
+    details.push({
+      name: row.name,
+      detail: await getEmployeeMonthStatus(row.employeeId, year, month, todayISO),
+    });
+  }
+  const pdfBuffer = await renderPdf(rows, details, {
     title: monthTitle(year, month),
     generatedBy: me.name,
   });
@@ -91,8 +104,16 @@ interface ColSpec {
   align?: "left" | "right";
 }
 
+interface DailyColSpec {
+  key: keyof AttendanceDailyExportRow;
+  label: string;
+  width: number;
+  align?: "left" | "right";
+}
+
 async function renderPdf(
   rows: DashboardRow[],
+  details: AttendanceExportDetail[],
   meta: { title: string; generatedBy: string },
 ): Promise<Buffer> {
   const doc = new PDFDocument({
@@ -138,6 +159,20 @@ async function renderPdf(
   const scale = pageWidth / totalColWidth;
   for (const c of columns) c.width *= scale;
 
+  const dailyColumns: DailyColSpec[] = [
+    { key: "employee", label: "EMPLOYEE", width: 210 },
+    { key: "date", label: "DATE", width: 100 },
+    { key: "day", label: "DAY", width: 60 },
+    { key: "inAt", label: "IN", width: 80, align: "right" },
+    { key: "outAt", label: "OUT", width: 80, align: "right" },
+    { key: "worked", label: "WORKED", width: 90, align: "right" },
+    { key: "code", label: "CODE", width: 110 },
+  ];
+  const dailyScale = pageWidth / dailyColumns.reduce((sum, col) => sum + col.width, 0);
+  for (const column of dailyColumns) column.width *= dailyScale;
+
+  let section: "summary" | "daily" = "summary";
+
   drawBrandStripe(doc);
   drawMasthead(doc, meta);
   drawStatBand(doc, rows, pageLeft, pageRight);
@@ -148,7 +183,12 @@ async function renderPdf(
     drawBrandStripe(doc);
     doc.y = doc.page.margins.top + 6;
     drawContinuationHeader(doc, pageLeft, pageRight);
-    drawTableHeader(doc, columns, pageLeft);
+    if (section === "summary") {
+      drawTableHeader(doc, columns, pageLeft);
+    } else {
+      drawSectionRule(doc, pageLeft, pageRight, "PER-EMPLOYEE · DAILY PUNCH DETAIL");
+      drawDailyTableHeader(doc, dailyColumns, pageLeft);
+    }
   });
 
   if (rows.length === 0) {
@@ -167,6 +207,21 @@ async function renderPdf(
     }
     drawRow(doc, row, columns, pageLeft, pageRight, doc.y, ROW_H);
     doc.y += ROW_H;
+  }
+
+  const dailyRows = toDailyDetailRows(details);
+  if (dailyRows.length > 0) {
+    section = "daily";
+    doc.addPage({ size: "A4", layout: "landscape", margin: 40 });
+
+    const DAILY_ROW_H = 18;
+    for (const row of dailyRows) {
+      if (doc.y + DAILY_ROW_H > pageBottom - 24) {
+        doc.addPage({ size: "A4", layout: "landscape", margin: 40 });
+      }
+      drawDailyRow(doc, row, dailyColumns, pageLeft, pageRight, doc.y, DAILY_ROW_H);
+      doc.y += DAILY_ROW_H;
+    }
   }
 
   const range = doc.bufferedPageRange();
@@ -373,6 +428,44 @@ function drawTableHeader(
   doc.y = y + HEADER_H + 4;
 }
 
+function drawDailyTableHeader(
+  doc: PDFKit.PDFDocument,
+  columns: DailyColSpec[],
+  left: number,
+): void {
+  const y = doc.y;
+  const headerHeight = 18;
+  const totalWidth = columns.reduce((sum, column) => sum + column.width, 0);
+  doc
+    .save()
+    .strokeColor(COLORS.ink)
+    .lineWidth(0.6)
+    .moveTo(left, y)
+    .lineTo(left + totalWidth, y)
+    .stroke()
+    .restore();
+  let x = left;
+  doc.font("Helvetica-Bold").fontSize(7).fillColor(COLORS.inkMuted);
+  for (const column of columns) {
+    doc.text(column.label, x + 8, y + 5, {
+      width: column.width - 16,
+      characterSpacing: 1.2,
+      align: column.align ?? "left",
+      lineBreak: false,
+    });
+    x += column.width;
+  }
+  doc
+    .save()
+    .strokeColor(COLORS.ink)
+    .lineWidth(0.4)
+    .moveTo(left, y + headerHeight)
+    .lineTo(left + totalWidth, y + headerHeight)
+    .stroke()
+    .restore();
+  doc.y = y + headerHeight + 4;
+}
+
 function drawContinuationHeader(
   doc: PDFKit.PDFDocument,
   left: number,
@@ -475,6 +568,40 @@ function drawRow(
     .lineWidth(0.4)
     .moveTo(pageLeft, y + rowH)
     .lineTo(pageRight, y + rowH)
+    .stroke()
+    .restore();
+}
+
+function drawDailyRow(
+  doc: PDFKit.PDFDocument,
+  row: AttendanceDailyExportRow,
+  columns: DailyColSpec[],
+  pageLeft: number,
+  pageRight: number,
+  y: number,
+  rowHeight: number,
+): void {
+  let x = pageLeft;
+  for (const column of columns) {
+    const value = row[column.key];
+    doc
+      .font(column.key === "employee" ? "Helvetica-Bold" : "Helvetica")
+      .fontSize(8)
+      .fillColor(COLORS.ink)
+      .text(value, x + 8, y + 5, {
+        width: column.width - 16,
+        align: column.align ?? "left",
+        lineBreak: false,
+        ellipsis: true,
+      });
+    x += column.width;
+  }
+  doc
+    .save()
+    .strokeColor(COLORS.hairline)
+    .lineWidth(0.35)
+    .moveTo(pageLeft, y + rowHeight)
+    .lineTo(pageRight, y + rowHeight)
     .stroke()
     .restore();
 }
