@@ -47,6 +47,8 @@ No permission is widened. Existing attendance mutation authorization remains in 
 - Follow-up validation on 2026-10-16: focused attendance tests passed (3 files, 39 tests). Targeted ESLint completed with zero errors and two pre-existing React effect warnings in `employee-detail.tsx`.
 - Typecheck with a 4 GB Node heap reached TypeScript; attendance files had no errors. It remains blocked by three stale `.next/types/validator.ts` route imports and an unrelated uncommitted security-role test/catalogue mismatch.
 - GitHub CLI authentication for `Altus-corp` is invalid, so the follow-up has not been pushed or preview-deployed.
+- Main-based promotion validation: focused attendance tests passed (3 files, 44 tests); targeted ESLint completed with zero errors and the same two pre-existing React effect warnings.
+- Main-based typecheck reached TypeScript and reported only the unrelated missing installed `nodemailer` module/types in `lib/email/transport.ts`; no attendance type errors were reported.
 
 - The environment variable remains named `FORGOTTEN_LOGOUT_HALF_DAY` for deployment compatibility even though the enabled policy now marks Absent.
 - Confirm the policy owner expects the salary impact: a forgotten logout contributes zero hours and zero attendance for that day.
