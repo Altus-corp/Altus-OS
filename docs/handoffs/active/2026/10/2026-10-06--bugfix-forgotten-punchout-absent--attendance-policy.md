@@ -3,7 +3,7 @@
 - Date: 2026-10-16 (updated; original work began 2026-10-06)
 - Work item/branch: `bugfix/forgotten-punchout-absent`
 - Objective: Prevent invalid punch boundaries from producing false attendance, and ensure an administrator's corrected automatic checkout regrades normally.
-- Status: Implemented, focused validation passed, and approved for direct production promotion.
+- Status: Implemented, validated, and promoted directly to production `origin/main` with explicit approval.
 
 ## Summary
 
@@ -46,7 +46,7 @@ No permission is widened. Existing attendance mutation authorization remains in 
 
 - Follow-up validation on 2026-10-16: focused attendance tests passed (3 files, 39 tests). Targeted ESLint completed with zero errors and two pre-existing React effect warnings in `employee-detail.tsx`.
 - Typecheck with a 4 GB Node heap reached TypeScript; attendance files had no errors. It remains blocked by three stale `.next/types/validator.ts` route imports and an unrelated uncommitted security-role test/catalogue mismatch.
-- GitHub CLI authentication for `Altus-corp` is invalid, so the follow-up has not been pushed or preview-deployed.
+- GitHub CLI token status was invalid, but the configured Git credential successfully completed the authorized fast-forward push to `Altus-corp/Altus-OS`.
 - Main-based promotion validation: focused attendance tests passed (3 files, 44 tests); targeted ESLint completed with zero errors and the same two pre-existing React effect warnings.
 - Main-based typecheck reached TypeScript and reported only the unrelated missing installed `nodemailer` module/types in `lib/email/transport.ts`; no attendance type errors were reported.
 
@@ -63,3 +63,4 @@ Deploy through the development repository review flow. No migration is required.
 - Existing forgotten-logout implementation on `origin/main`: `5aeedffa`.
 - Verified follow-up source commit: `a4c47149`.
 - Main-based follow-up promotion commit: `2e12ecc8`.
+- Production `main` after the code and validation-handoff push: `3a54a657`.
