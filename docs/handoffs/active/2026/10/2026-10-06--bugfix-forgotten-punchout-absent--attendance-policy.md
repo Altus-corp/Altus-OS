@@ -1,13 +1,17 @@
 # Forgotten punch-out attendance policy
 
-- Date: 2026-10-06
+- Date: 2026-10-16 (updated; original work began 2026-10-06)
 - Work item/branch: `bugfix/forgotten-punchout-absent`
-- Objective: Prevent a forgotten punch-out from contributing punch-in-to-midnight hours; classify the closed day as Absent.
-- Status: Implemented and focused validation passed.
+- Objective: Prevent invalid punch boundaries from producing false attendance, and ensure an administrator's corrected automatic checkout regrades normally.
+- Status: Implemented, focused validation passed, and approved for direct production promotion.
 
 ## Summary
 
 The attendance grader previously treated a system auto-closed forgotten logout as Half Day. If the nightly cron did not create that row, a past unmatched check-in was measured through 23:59 and could inflate the weekly 54-hour total. The shared grader now returns `A`, zero day value, and zero worked minutes for both a marked system auto-close and a past unmatched check-in. A currently open shift remains live until the day closes.
+
+The 2026-10-16 follow-up closed two related gaps visible in the employee daily log. Editing an automatic checkout previously changed only its timestamp, leaving its system marker intact and causing a valid corrected pair to remain Absent. Edited punches now record the correcting administrator, which both preserves attribution and releases the automatic-close classification. Future dates can no longer earn worked minutes from stored punches; the dialog labels them Upcoming. Holiday/weekly-off work and Comp-off conversion now require a complete check-in/check-out pair, and the server refuses future Comp-off earnings.
+
+For already-corrected legacy rows, the grader applies the automatic-close rule only when checkout still equals check-in, the exact row shape written by the cron. A genuinely corrected checkout therefore regrades without a migration or manual data rewrite.
 
 ## Files/components changed
 
@@ -17,6 +21,11 @@ The attendance grader previously treated a system auto-closed forgotten logout a
 - `app/api/cron/attendance-autoout/route.ts`: updated cron and audit descriptions to the Absent policy.
 - `lib/goals/flag.ts`: documented that the legacy flag name now controls the Absent policy.
 - `tests/unit/attendance-auto-half-day.test.ts`, `tests/unit/forgotten-logout.test.ts`: updated regression coverage.
+- `app/(app)/attendance/actions.ts`: attributes edited punches to the correcting administrator so corrected auto-checkouts regrade normally.
+- `app/(app)/attendance/dashboard/actions.ts`, `lib/queries/comp-off.ts`: require a complete, non-future punch pair before creating Comp-off credit.
+- `components/attendance/dashboard/employee-detail.tsx`: displays future rows as Upcoming and suppresses invalid Comp-off actions.
+- `lib/attendance/status.ts`, `lib/queries/attendance-status.ts`: carry explicit future-day context and prevent future/incomplete holiday punches from minting hours or holiday-present status.
+- `tests/unit/attendance-status.test.ts`, `tests/unit/forgotten-logout.test.ts`: cover future punches, incomplete holiday work, correction attribution, and Comp-off server guards.
 
 ## Database and migrations
 
@@ -24,7 +33,7 @@ None. Existing auto-punch rows retain the same recognizable stamp and are regrad
 
 ## Security and authorization
 
-None. Cron authentication, attendance mutation authorization, and correction permissions are unchanged.
+No permission is widened. Existing attendance mutation authorization remains in place. Corrected punch rows now store the authorized administrator as `recordedById`; existing audit records remain. Comp-off validation is stricter because incomplete and future earnings are rejected server-side.
 
 ## Testing
 
@@ -34,6 +43,10 @@ None. Cron authentication, attendance mutation authorization, and correction per
 - `pnpm.cmd exec cross-env NODE_OPTIONS=--max-old-space-size=4096 tsc --noEmit` — reached TypeScript and reported three pre-existing stale `.next/types/validator.ts` imports for missing Control Panel and Client Engagement pages. None is in the attendance change. The generated `.next` directory was not deleted because it may belong to other active work.
 
 ## Known issues and remaining work
+
+- Follow-up validation on 2026-10-16: focused attendance tests passed (3 files, 39 tests). Targeted ESLint completed with zero errors and two pre-existing React effect warnings in `employee-detail.tsx`.
+- Typecheck with a 4 GB Node heap reached TypeScript; attendance files had no errors. It remains blocked by three stale `.next/types/validator.ts` route imports and an unrelated uncommitted security-role test/catalogue mismatch.
+- GitHub CLI authentication for `Altus-corp` is invalid, so the follow-up has not been pushed or preview-deployed.
 
 - The environment variable remains named `FORGOTTEN_LOGOUT_HALF_DAY` for deployment compatibility even though the enabled policy now marks Absent.
 - Confirm the policy owner expects the salary impact: a forgotten logout contributes zero hours and zero attendance for that day.
@@ -45,4 +58,5 @@ Deploy through the development repository review flow. No migration is required.
 
 ## Commit/release SHA
 
-Not committed.
+- Verified attendance fix commit: `a4c47149`
+- Production promotion commit: pending application onto `origin/main`.
