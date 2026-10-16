@@ -1,5 +1,11 @@
 import type { AttendanceCode } from "@/db/enums";
 import type { AttendanceSchedule } from "./schedule";
+import {
+  isOctoberAttendancePolicyDate,
+  octoberMissingCheckoutCode,
+  OCTOBER_FULL_DAY_MINUTES,
+  OCTOBER_HALF_DAY_MINUTES,
+} from "./october-policy";
 
 /** Parse a "HH:mm" clock string into minutes-since-midnight. */
 export function toMin(hhmm: string): number {
@@ -36,6 +42,8 @@ export interface DayContext {
   dayClosed?: boolean;
   /** The calendar day has not happened yet; stored punches cannot earn time. */
   future?: boolean;
+  /** YYYY-MM-DD used to select the effective attendance policy. */
+  policyDate?: string;
 }
 
 export interface DayCodeResult {
@@ -59,6 +67,7 @@ export function computeDayCode(
   refNow: string,
 ): DayCodeResult {
   const { inAt, outAt } = punch;
+  const octoberPolicy = Boolean(ctx.policyDate && isOctoberAttendancePolicyDate(ctx.policyDate));
 
   // ── Phase-B precedence (runs before the Phase-A work logic) ──────────────
   // 1. Approved leave wins outright — paid grants a full day, unpaid is unpaid.
@@ -89,7 +98,9 @@ export function computeDayCode(
     // A lone check-in is evidence to correct, not proof of hours worked.
     if (inAt && outAt && !ctx.future) {
       const worked = Math.max(0, toMin(outAt) - toMin(inAt));
-      const late = toMin(inAt) > toMin(sched.lateAfter);
+      const late = octoberPolicy
+        ? toMin(inAt) >= toMin("10:45")
+        : toMin(inAt) > toMin(sched.lateAfter);
       // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
       // cutoff is on time, never early.
       const leftEarly = outAt != null && toMin(outAt) < toMin(sched.earlyBefore);
@@ -123,7 +134,9 @@ export function computeDayCode(
   }
 
   const worked = Math.max(0, (outAt ? toMin(outAt) : toMin(refNow)) - toMin(inAt));
-  const late = toMin(inAt) > toMin(sched.lateAfter);
+  const late = octoberPolicy
+    ? toMin(inAt) >= toMin("10:45")
+    : toMin(inAt) > toMin(sched.lateAfter);
   // Early = left strictly BEFORE the early-before time (7:30 pm). At exactly the
   // cutoff it is NOT early (Sir: "7:30 ke pehle logout = early").
   const leftEarly = outAt != null && toMin(outAt) < toMin(sched.earlyBefore);
@@ -146,6 +159,17 @@ export function computeDayCode(
   // marker behind. The cron's actual auto-close shape is specifically an out
   // stamped at the check-in time; a different checkout is a corrected pair.
   if (ctx.autoClosed && outAt === inAt) {
+    if (octoberPolicy) {
+      const code = octoberMissingCheckoutCode(inAt);
+      return {
+        code,
+        dayValue: code === "H/D" ? 0.5 : 0,
+        late,
+        leftEarly: false,
+        lateWaived: false,
+        workedMinutes: 0,
+      };
+    }
     return { code: "A", dayValue: 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
@@ -161,11 +185,13 @@ export function computeDayCode(
   //
   // A late arrival / early exit that STILL lands a full day is forgiven
   // (lateWaived) — the hours were made up, so the mark should not also bite.
-  if (worked >= sched.fullDayMinutes) {
+  const fullDayMinutes = octoberPolicy ? OCTOBER_FULL_DAY_MINUTES : sched.fullDayMinutes;
+  const halfDayMinutes = octoberPolicy ? OCTOBER_HALF_DAY_MINUTES : sched.halfDayMinutes;
+  if (worked >= fullDayMinutes) {
     const lateWaived = late || leftEarly;
     return { code: "P", dayValue: 1, late, leftEarly, lateWaived, workedMinutes: worked };
   }
-  if (worked >= sched.halfDayMinutes) {
+  if (worked >= halfDayMinutes) {
     return { code: "H/D", dayValue: 0.5, late, leftEarly, lateWaived: false, workedMinutes: worked };
   }
   // Under the half-day floor. The person punched in, so the marks stay visible

@@ -78,6 +78,8 @@ export interface MonthInputRow {
     payableHoursRaw: number;
     dailyTargetHours: number;
     chargeableHalfDays: number;
+    /** October-policy late penalty, already converted to half-day units. */
+    latePenaltyDays: number;
     /**
      * Days of approved UNPAID leave. The target already excludes them (nobody
      * is asked to work an approved day off back), so without this the month
@@ -148,6 +150,7 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
       // Reported beside the money, never multiplied into it.
       workedHours: r.payroll.payableHoursRaw,
       targetHours: r.payroll.monthlyTargetHours,
+      lateDeductionDays: r.payroll.latePenaltyDays,
     });
   }
   if (r.payBasis === "fixed_fee") {
@@ -244,6 +247,7 @@ export async function assembleMonthInputs(
         payableHoursRaw: pr.payableMinutesRaw / 60,
         dailyTargetHours: pr.dailyTargetMinutes / 60,
         chargeableHalfDays: pr.chargeableHalfDays,
+        latePenaltyDays: pr.latePenaltyDays,
         unpaidLeaveDays: pr.unpaidLeaveDays,
         // Netted across the WHOLE month by `payableHoursForMonth` — a short week
         // cancels a long one, so this is genuine extra time rather than a swing.

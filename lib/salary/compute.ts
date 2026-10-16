@@ -266,6 +266,8 @@ export interface DailySalaryInput {
   tdsMonthly: number;
   advances: number;
   pendingBalanceIn: number;
+  /** Optional date-aware attendance penalty, supplied by the October policy. */
+  lateDeductionDays?: number;
   /** Reported, never priced — the hours engine's figures, carried onto the
    *  breakdown so the payslip can show them beside the money. */
   workedHours?: number;
@@ -278,7 +280,9 @@ export function computeDailySalary(i: DailySalaryInput): SalaryBreakdown {
   // which would otherwise make every day worth Infinity.
   const perDayExact = i.daysInMonth > 0 ? i.monthlySalary / i.daysInMonth : 0;
   const payableDays = Math.max(0, i.payableDayValue);
-  const gross = round2(perDayExact * payableDays);
+  const lateDeductionDays = Math.max(0, i.lateDeductionDays ?? 0);
+  const effectiveDays = Math.max(0, payableDays - lateDeductionDays);
+  const gross = round2(perDayExact * effectiveDays);
   const pt = i.ptExempt ? 0 : PT_AMOUNT;
   const net = round2(gross - pt - i.tdsMonthly - i.advances + i.pendingBalanceIn);
 
@@ -286,11 +290,8 @@ export function computeDailySalary(i: DailySalaryInput): SalaryBreakdown {
     monthlyCtc,
     perDay: round2(perDayExact),
     payableDays,
-    // Late marks no longer cut pay (the day code already reflects a short day),
-    // so there is no late deduction to report and `effectiveDays` is simply the
-    // payable count. Kept on the shape because the payslip renders both.
-    lateDeductionDays: 0,
-    effectiveDays: payableDays,
+    lateDeductionDays,
+    effectiveDays,
     gross,
     pt,
     tds: i.tdsMonthly,

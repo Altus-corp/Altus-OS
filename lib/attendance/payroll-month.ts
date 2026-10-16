@@ -39,6 +39,10 @@ import {
 import { expectsScheduledHours, weekKeyOf } from "./hours-rule";
 import { payableDayValue } from "@/lib/salary/compute";
 import type { EffectiveAttendanceConfig } from "./effective-config";
+import {
+  isOctoberAttendancePolicyDate,
+  octoberPolicyForDays,
+} from "./october-policy";
 
 /**
  * The first month whose pay is derived from PUNCH-GRADED HOURS.
@@ -100,6 +104,8 @@ export interface EmployeePayrollMonth extends PayableHoursResult {
   unpaidLeaveDays: number;
   /** Surplus/deficit carried inside this calendar month only. */
   monthlyHourBalanceMinutes: number;
+  /** Salary penalty days from monthly late marks under the October policy. */
+  latePenaltyDays: number;
   /**
    * Σ day-values over the ELAPSED days of the month — the full-timer's pay
    * input (spec §4). `computeDailySalary` multiplies it by
@@ -171,6 +177,21 @@ export function payrollMonthFor(
   // and counts unpaid leave by walking the same list, and crediting a paid leave
   // booked for next Tuesday would pay for it today.
   const joined = days.filter((d) => d.code !== NOT_JOINED && d.logDate <= refTodayISO);
+  const octoberPolicy = isOctoberAttendancePolicyDate(`${month}-01`);
+  const octoberResult = octoberPolicy
+    ? octoberPolicyForDays(
+        joined.map((d) => ({
+          date: d.logDate,
+          code: d.code,
+          dayValue: d.dayValue,
+          workedMinutes: d.workedMinutes,
+          late: d.late,
+          offDay: d.isWeeklyOff || d.code === "H",
+          elapsed: true,
+        })),
+        joined.filter((d) => d.late && !d.isWeeklyOff && d.code !== "H").length,
+      )
+    : null;
   const graded: GradedDayInput[] = joined.map((d) => ({
     date: d.logDate,
     weekKey: weekKeyOf(d.logDate),
@@ -220,8 +241,9 @@ export function payrollMonthFor(
       monthlyHourBalanceMinutes: recon.monthlyHourBalanceMinutes,
       // `joined` is already bounded to elapsed, gradeable days, so this is the
       // month SO FAR — the same set every other figure above was derived from.
-      payableDayValue: payableDayValue(joined, refTodayISO),
+      payableDayValue: octoberResult?.payableDays ?? payableDayValue(joined, refTodayISO),
       elapsedGradedDays: joined.length,
+      latePenaltyDays: octoberResult?.latePenaltyDays ?? 0,
     },
   };
 }

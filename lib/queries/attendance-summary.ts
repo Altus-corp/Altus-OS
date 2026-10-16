@@ -415,6 +415,7 @@ export async function getSelfAttendanceSummary(
       tdsMonthly: 0,
       advances: 0,
       pendingBalanceIn: 0,
+      lateDeductionDays: payroll.latePenaltyDays,
     });
     // What the elapsed days COULD have earned had none been missed: one full
     // day-value for each day that has happened. Comparing against the whole

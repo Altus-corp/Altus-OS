@@ -29,6 +29,7 @@ import {
   type CompOffRangeMaps,
 } from "@/lib/queries/comp-off";
 import type { AttendanceCode } from "@/db/enums";
+import { isOctoberAttendancePolicyDate, octoberPolicyForDays } from "@/lib/attendance/october-policy";
 
 /**
  * Month-status query layer (Attendance Phase A, Task A3).
@@ -567,7 +568,7 @@ function gradeMonth(
       graded = computeDayCode(
         { inAt: null, outAt: null },
         daySched,
-        { isWeeklyOff, isHoliday, leave, leaveHalf, compOffRedeemed: isRedeemed },
+        { isWeeklyOff, isHoliday, leave, leaveHalf, compOffRedeemed: isRedeemed, policyDate: ymd },
         refNow,
       );
     } else {
@@ -588,6 +589,7 @@ function gradeMonth(
           autoClosed: folded.autoClosed,
           dayClosed: ymd < refTodayISO,
           future: ymd > refTodayISO,
+          policyDate: ymd,
         },
         refNow,
       );
@@ -634,6 +636,26 @@ function gradeMonth(
       })),
     dayMinutes,
   );
+
+  // From 1 October 2026, attendance is graded day-by-day. The old weekly
+  // 54-hour carry/waiver remains available only for historical months.
+  if (isOctoberAttendancePolicyDate(`${year}-${String(month).padStart(2, "0")}-01`)) {
+    const policy = octoberPolicyForDays(
+      days
+        .filter((d) => d.code !== NOT_JOINED_CODE)
+        .map((d) => ({
+          date: d.logDate,
+          code: d.code,
+          dayValue: d.dayValue,
+          workedMinutes: d.workedMinutes,
+          late: d.late,
+          offDay: d.isWeeklyOff || d.code === "H",
+          elapsed: !d.future,
+        })),
+      days.filter((d) => !d.future && d.late && !d.isWeeklyOff && d.code !== "H").length,
+    );
+    summary.payableDays = policy.payableDays;
+  }
 
   return { employeeId: emp.id, days, summary };
 }

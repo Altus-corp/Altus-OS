@@ -23,6 +23,10 @@ import {
   FULL_DAY_MINUTES,
   WEEK_TARGET_MINUTES,
 } from "./hours-rule";
+import {
+  isOctoberAttendancePolicyDate,
+  octoberPolicyForDays,
+} from "./october-policy";
 
 export { WEEK_TARGET_MINUTES };
 
@@ -57,6 +61,43 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+function summarizeOctober(days: SummaryDay[], perDayRate: number): AttendanceSummary {
+  const elapsed = days.filter((d) => d.elapsed);
+  const policy = octoberPolicyForDays(
+    elapsed.map((d) => ({
+      date: d.date,
+      code: d.result.code,
+      dayValue: d.result.dayValue,
+      workedMinutes: d.result.workedMinutes,
+      late: d.result.late,
+      offDay: d.offDay,
+      elapsed: true,
+    })),
+    elapsed.filter((d) => d.result.late && !d.offDay).length,
+  );
+  const workingDays = elapsed.filter((d) => !d.offDay).length;
+  const workedMinutes = elapsed.reduce((n, d) => n + d.result.workedMinutes, 0);
+  const halfDays = elapsed.filter((d) => d.result.dayValue === 0.5).length;
+  const absentDays = elapsed.filter((d) => d.result.code === "A").length;
+  const lateDays = elapsed.filter((d) => d.result.late).length;
+  const earlyDays = elapsed.filter((d) => d.result.leftEarly && !d.result.lateWaived).length;
+  const deductionDays = Math.max(0, workingDays - policy.payableDays) + policy.latePenaltyDays;
+  return {
+    workingDays,
+    presentDays: policy.payableDays,
+    lateDays,
+    earlyDays,
+    halfDays,
+    absentDays,
+    workedHours: round1(workedMinutes / 60),
+    avgHoursPerDay: round1(workedMinutes / 60 / Math.max(1, policy.payableDays)),
+    markDeductionDays: policy.latePenaltyDays,
+    deductionDays: round1(deductionDays),
+    payableDays: policy.payableDays,
+    salaryReduced: Math.round(deductionDays * perDayRate),
+  };
+}
+
 /**
  * @param dayMinutes What ONE day of attendance is worth FOR THIS EMPLOYEE.
  *   Defaults to the full-time 9h so existing callers are unchanged, but a
@@ -70,6 +111,10 @@ export function summarize(
   perDayRate: number,
   dayMinutes: number = FULL_DAY_MINUTES,
 ): AttendanceSummary {
+  const elapsedDates = days.filter((d) => d.elapsed).map((d) => d.date);
+  if (elapsedDates.length && elapsedDates.every(isOctoberAttendancePolicyDate)) {
+    return summarizeOctober(days, perDayRate);
+  }
   // Group the elapsed, non-off days by week so we can test the 54h target.
   const byWeek = new Map<string, SummaryDay[]>();
   for (const d of days) {

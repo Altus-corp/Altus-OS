@@ -25,6 +25,11 @@
 // target.
 
 import { isOrdinaryAttendanceDay } from "./hours-rule";
+import {
+  isOctoberAttendancePolicyDate,
+  octoberPolicyForDays,
+  type OctoberPolicyDay,
+} from "./october-policy";
 
 /** One graded day, exactly as the day engine produced it. Read-only here. */
 export interface GradedDayInput {
@@ -145,6 +150,74 @@ export function weeklyWorkedMinutes(
   return days.reduce((sum, d) => sum + Math.max(0, d.workedMinutes), 0);
 }
 
+/** October 2026 policy reconciliation: no weekly carry or 54-hour waiver. */
+function reconcileOctoberPolicyMonth(
+  inMonth: GradedDayInput[],
+  opts: { month: string; dailyTargetMinutes: number },
+): MonthReconciliation {
+  const policyDays: OctoberPolicyDay[] = inMonth.map((d) => ({
+    date: d.date,
+    code: d.code,
+    dayValue: d.dayValue,
+    workedMinutes: d.workedMinutes,
+    late: d.late,
+    offDay: ["H", "W/O"].includes(d.code),
+    elapsed: true,
+  }));
+  const lateMarks = inMonth.filter((d) => d.late && d.code !== "H" && d.code !== "W/O").length;
+  const policy = octoberPolicyForDays(policyDays, lateMarks);
+  const weekOrder: string[] = [];
+  const byWeek = new Map<string, GradedDayInput[]>();
+  for (const d of inMonth) {
+    const bucket = byWeek.get(d.weekKey);
+    if (bucket) bucket.push(d);
+    else {
+      byWeek.set(d.weekKey, [d]);
+      weekOrder.push(d.weekKey);
+    }
+  }
+
+  let totalTarget = 0;
+  let totalActual = 0;
+  const weeks: WeekReconciliation[] = weekOrder.map((weekKey) => {
+    const week = byWeek.get(weekKey)!;
+    const ordinary = week.filter((d) => isOrdinaryAttendanceDay(d.code));
+    const target = ordinary.length * opts.dailyTargetMinutes;
+    const actual = weeklyWorkedMinutes(week);
+    totalTarget += target;
+    totalActual += actual;
+    return {
+      weekKey,
+      month: opts.month,
+      expectedDays: ordinary.length,
+      weeklyTargetMinutes: target,
+      actualMinutes: actual,
+      carryInMinutes: 0,
+      effectiveTargetMinutes: target,
+      surplusMinutes: Math.max(0, actual - target),
+      deficitMinutes: Math.max(0, target - actual),
+      balanceAppliedMinutes: 0,
+      closingBalanceMinutes: 0,
+      requirementSatisfied: actual >= target,
+      deviationsWaived: false,
+    };
+  });
+
+  return {
+    month: opts.month,
+    weeks,
+    monthlyHourBalanceMinutes: totalActual - totalTarget,
+    totalTargetMinutes: totalTarget,
+    totalActualMinutes: totalActual,
+    // Half-day salary value is already represented by the daily 0.5 value;
+    // late penalties are applied separately by the salary engine.
+    halfDayCharges: [],
+    chargeableHalfDays: 0,
+    warnedHalfDays: 0,
+    waiverAbsorbedHalfDays: policy.recoveredDates.length,
+  };
+}
+
 /**
  * Reconcile one employee's month.
  *
@@ -185,6 +258,13 @@ export function reconcileMonth(
   const inMonth = days
     .filter((d) => monthKeyOf(d.date) === month && (!refToday || d.date <= refToday))
     .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (isOctoberAttendancePolicyDate(`${month}-01`)) {
+    return reconcileOctoberPolicyMonth(inMonth, {
+      month,
+      dailyTargetMinutes: Math.round(weeklyTargetMinutes / Math.max(1, workingDaysPerWeek)),
+    });
+  }
 
   // Group by week, preserving chronological order of first appearance.
   const weekOrder: string[] = [];
