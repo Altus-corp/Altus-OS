@@ -22,7 +22,7 @@ import {
   getEmployeeMonthStatus,
   type EmployeeMonthStatus,
 } from "@/lib/queries/attendance-status";
-import { hasInPunchOn, listCompOff, type CompOffRow } from "@/lib/queries/comp-off";
+import { hasCompletePunchPairOn, listCompOff, type CompOffRow } from "@/lib/queries/comp-off";
 import { listHolidayDateSet } from "@/lib/queries/holidays";
 import {
   ConvertToCompOff,
@@ -191,9 +191,12 @@ export async function convertToCompOff(input: {
 
   const emp = await db.query.employees.findFirst({
     where: eq(employees.id, employeeId),
-    columns: { id: true, weeklyOff: true },
+    columns: { id: true, weeklyOff: true, timezone: true },
   });
   if (!emp) return { ok: false, error: "Employee not found." };
+  if (earnedDate > localDateString(emp.timezone || DEFAULT_TZ)) {
+    return { ok: false, error: "A future day cannot be converted to comp-off." };
+  }
 
   // Holiday/WO eligibility. weekdayOfDate from a pure calendar day (UTC).
   const year = Number(earnedDate.slice(0, 4));
@@ -207,10 +210,10 @@ export async function convertToCompOff(input: {
       error: "Comp-off can only be earned on a holiday or weekly-off.",
     };
   }
-  if (!(await hasInPunchOn(employeeId, earnedDate))) {
+  if (!(await hasCompletePunchPairOn(employeeId, earnedDate))) {
     return {
       ok: false,
-      error: "No check-in on that day — nothing to convert to comp-off.",
+      error: "A complete check-in and check-out are required for comp-off.",
     };
   }
 

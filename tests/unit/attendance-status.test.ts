@@ -51,4 +51,24 @@ describe("computeDayCode", () => {
     const r = computeDayCode({inAt:null,outAt:null}, sched, {isWeeklyOff:true}, "20:00");
     expect(r.code).toBe("W/O"); expect(r.dayValue).toBe(1);
   });
+  it("future punches cannot create worked attendance", () => {
+    const r = computeDayCode(
+      { inAt:"00:00", outAt:"23:59" }, sched,
+      { isWeeklyOff:false, future:true }, "23:59",
+    );
+    expect(r).toMatchObject({ code:"A", dayValue:0, workedMinutes:0 });
+  });
+  it("a holiday requires a complete punch pair before awarding worked-holiday credit", () => {
+    const incomplete = computeDayCode(
+      { inAt:"10:30", outAt:null }, sched,
+      { isWeeklyOff:false, isHoliday:true }, "23:59",
+    );
+    expect(incomplete).toMatchObject({ code:"H", dayValue:1, workedMinutes:0 });
+
+    const future = computeDayCode(
+      { inAt:"00:00", outAt:"23:59" }, sched,
+      { isWeeklyOff:false, isHoliday:true, future:true }, "23:59",
+    );
+    expect(future).toMatchObject({ code:"H", dayValue:1, workedMinutes:0 });
+  });
 });

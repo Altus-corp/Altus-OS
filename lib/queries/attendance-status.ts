@@ -64,6 +64,8 @@ export interface DayRow {
   leftEarly: boolean;
   lateWaived: boolean;
   workedMinutes: number;
+  /** True when this calendar row is later than the caller's local today. */
+  future: boolean;
   /**
    * The APPROVED remote-work mode for this day (wfh / field / client_site), or
    * null for an ordinary office day.
@@ -523,6 +525,7 @@ function gradeMonth(
         leftEarly: false,
         lateWaived: false,
         workedMinutes: 0,
+        future: ymd > refTodayISO,
         remoteMode: null,
       });
       continue;
@@ -584,6 +587,7 @@ function gradeMonth(
           compOffRedeemed: isRedeemed,
           autoClosed: folded.autoClosed,
           dayClosed: ymd < refTodayISO,
+          future: ymd > refTodayISO,
         },
         refNow,
       );
@@ -601,6 +605,7 @@ function gradeMonth(
       leftEarly: graded.leftEarly,
       lateWaived: graded.lateWaived,
       workedMinutes: graded.workedMinutes,
+      future: ymd > refTodayISO,
       remoteMode: dayCtx.remote.get(ymd) ?? null,
     });
   }
