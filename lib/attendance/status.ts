@@ -125,9 +125,10 @@ export function computeDayCode(
   //    holiday half-day (H-H/D, 1.5×); not working credits a plain H / W/O day.
   if (ctx.isHoliday || ctx.isWeeklyOff) {
     // Holiday work and its higher pay/comp-off path require completed minutes.
-    // Preserve main's multi-session total while excluding open-session minutes
-    // and any prematurely imported future punches.
-    if (!ctx.future && completedWorked > 0) {
+    // At least one boundary punch must exist on this calendar date. A malformed
+    // multi-day pair can allocate 24h to an intermediate day with no punches;
+    // those spillover minutes are not attendance for that blank day.
+    if (!ctx.future && (inAt || outAt) && completedWorked > 0) {
       const late = inAt ? toMin(inAt) > toMin(sched.lateAfter) : false;
       // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
       // cutoff is on time, never early.
@@ -155,15 +156,17 @@ export function computeDayCode(
     // was here: something happened at the end of a day they were present for.
     // Grading that ABSENT punishes a missing punch as though it were a missing
     // day. Half a day, exactly like forgetting to punch out.
+    // A day with neither boundary punch is absent, regardless of spillover
+    // minutes from a malformed session spanning multiple calendar dates.
+    if (!outAt) {
+      return { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+    }
     if (worked > 0) {
       if (worked >= sched.fullDayMinutes) return { code: "P", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked };
       if (worked >= sched.halfDayMinutes) return { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked };
       return { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: worked };
     }
-    if (outAt) {
-      return { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
-    }
-    return { code: "A", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+    return { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
   const late = toMin(inAt) > toMin(sched.lateAfter);

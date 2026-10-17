@@ -66,6 +66,24 @@ describe("computeDayCode", () => {
     const r = computeDayCode({inAt:null, outAt:null}, sched, work, "20:00");
     expect(r.code).toBe("A"); expect(r.dayValue).toBe(0);
   });
+  it("rejects phantom spillover minutes on a day with no punches", () => {
+    const r = computeDayCode(
+      { inAt:null, outAt:null, workedMinutes:24 * 60 },
+      sched,
+      work,
+      "23:59",
+    );
+    expect(r).toMatchObject({ code:"A", dayValue:0, workedMinutes:0 });
+  });
+  it("does not award worked-holiday credit to a blank spillover day", () => {
+    const r = computeDayCode(
+      { inAt:null, outAt:null, workedMinutes:24 * 60 },
+      sched,
+      { isHoliday:true },
+      "23:59",
+    );
+    expect(r).toMatchObject({ code:"H", dayValue:1, workedMinutes:0 });
+  });
   it("check-in but no check-out => half day (Sir #12)", () => {
     const r = computeDayCode({inAt:"10:30", outAt:null}, sched, work, "23:59");
     expect(r.code).toBe("H/D"); expect(r.dayValue).toBe(0.5);
