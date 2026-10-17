@@ -160,13 +160,16 @@ async function renderPdf(
   for (const c of columns) c.width *= scale;
 
   const dailyColumns: DailyColSpec[] = [
-    { key: "employee", label: "EMPLOYEE", width: 210 },
-    { key: "date", label: "DATE", width: 100 },
-    { key: "day", label: "DAY", width: 60 },
-    { key: "inAt", label: "IN", width: 80, align: "right" },
-    { key: "outAt", label: "OUT", width: 80, align: "right" },
-    { key: "worked", label: "WORKED", width: 90, align: "right" },
-    { key: "code", label: "CODE", width: 110 },
+    { key: "employee", label: "EMPLOYEE", width: 150 },
+    { key: "date", label: "DATE", width: 82 },
+    { key: "day", label: "DAY", width: 42 },
+    { key: "session", label: "SESSION", width: 58 },
+    { key: "punches", label: "PUNCHES", width: 52, align: "right" },
+    { key: "inAt", label: "IN", width: 58, align: "right" },
+    { key: "outAt", label: "OUT", width: 58, align: "right" },
+    { key: "sessionWorked", label: "SESSION HRS", width: 72, align: "right" },
+    { key: "dayWorked", label: "DAY HRS", width: 64, align: "right" },
+    { key: "code", label: "CODE", width: 74 },
   ];
   const dailyScale = pageWidth / dailyColumns.reduce((sum, col) => sum + col.width, 0);
   for (const column of dailyColumns) column.width *= dailyScale;

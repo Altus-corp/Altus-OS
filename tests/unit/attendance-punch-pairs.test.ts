@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { foldPunchSessions } from "@/lib/attendance/punch-pairs";
+import { displaySessions, foldPunchSessions } from "@/lib/attendance/punch-pairs";
 
 const at = (value: string) => new Date(value);
 
@@ -14,7 +14,25 @@ describe("attendance punch pairs", () => {
       { kind: "out", loggedAt: at("2026-10-08T16:30:00Z") },
     ], "UTC");
 
-    expect(days.get("2026-10-08")).toMatchObject({ workedMinutes: 510, firstInAt: "03:00", lastOutAt: "16:30" });
+    const day = days.get("2026-10-08");
+    expect(day).toMatchObject({ workedMinutes: 510, firstInAt: "03:00", lastOutAt: "16:30" });
+    expect(displaySessions(day?.punches ?? [])).toEqual([
+      { inAt: "03:00", outAt: "06:00", workedMinutes: 180 },
+      { inAt: "09:00", outAt: "13:00", workedMinutes: 240 },
+      { inAt: "15:00", outAt: "16:30", workedMinutes: 90 },
+    ]);
+  });
+
+  it("shows incomplete and unmatched punches without inventing a pair", () => {
+    expect(displaySessions([
+      { kind: "out", at: "09:00" },
+      { kind: "in", at: "10:00" },
+      { kind: "in", at: "14:00" },
+    ])).toEqual([
+      { inAt: null, outAt: "09:00", workedMinutes: null },
+      { inAt: "10:00", outAt: null, workedMinutes: null },
+      { inAt: "14:00", outAt: null, workedMinutes: null },
+    ]);
   });
 
   it("splits an overnight pair exactly at the local midnight", () => {

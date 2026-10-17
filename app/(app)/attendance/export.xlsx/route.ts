@@ -111,9 +111,12 @@ export async function GET(request: Request): Promise<Response> {
     { wch: 26 },
     { wch: 12 },
     { wch: 7 },
+    { wch: 11 },
     { wch: 9 },
     { wch: 9 },
-    { wch: 10 },
+    { wch: 9 },
+    { wch: 16 },
+    { wch: 13 },
     { wch: 16 },
   ];
 

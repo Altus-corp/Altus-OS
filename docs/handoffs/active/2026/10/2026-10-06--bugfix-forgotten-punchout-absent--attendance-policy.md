@@ -17,6 +17,8 @@ After the first production promotion, a live 2026-10-17 check-in exposed a newer
 
 A second live screenshot exposed the related multi-day case on the employee calendar: a malformed session spanning more than one midnight allocated `24h` to an intermediate date with neither an In nor an Out punch. The grader now requires at least one boundary punch on the date before spillover minutes can count. Blank ordinary dates remain Absent with zero hours, and blank holidays/weekly offs retain their non-worked credit without holiday-worked pay.
 
+The 2026-10-17 reporting follow-up makes multiple daily sessions auditable. The employee daily-log dialog now shows the number of sessions and raw punches for each date and expands to list every In-to-Out pair and duration. Excel and PDF daily detail exports emit one row per session, while retaining one placeholder row for dates without punches. Incomplete or unmatched marks are labeled rather than converted into invented worked time. The established day total remains the authoritative grading/payroll value.
+
 ## Files/components changed
 
 - `lib/attendance/status.ts`: changed finalized forgotten-log-out grading to Absent and added the closed-day fallback.
@@ -30,6 +32,10 @@ A second live screenshot exposed the related multi-day case on the employee cale
 - `components/attendance/dashboard/employee-detail.tsx`: displays future rows as Upcoming and suppresses invalid Comp-off actions.
 - `lib/attendance/status.ts`, `lib/queries/attendance-status.ts`: carry explicit future-day context and prevent future/incomplete holiday punches from minting hours or holiday-present status.
 - `tests/unit/attendance-status.test.ts`, `tests/unit/forgotten-logout.test.ts`: cover future punches, incomplete holiday work, correction attribution, and Comp-off server guards.
+- `lib/attendance/punch-pairs.ts`, `lib/queries/attendance-status.ts`: expose ordered daily raw punch marks and a presentation-only session pairing helper without changing the existing attendance grader.
+- `components/attendance/dashboard/employee-detail.tsx`: adds an expandable Sessions column with per-day session and punch counts.
+- `lib/exports/attendance-rich.ts`, `app/(app)/attendance/export.xlsx/route.ts`, `app/(app)/attendance/export.pdf/route.ts`: export each daily session with its In, Out, session duration, raw punch count, and authoritative day-worked total.
+- `tests/unit/attendance-punch-pairs.test.ts`, `tests/unit/attendance-rich-export.test.ts`: cover multi-session presentation, malformed/incomplete marks, export rows, and UI wiring.
 
 ## Database and migrations
 
@@ -55,6 +61,7 @@ No permission is widened. Existing attendance mutation authorization remains in 
 - GitHub CLI token status was invalid, but the configured Git credential successfully completed the authorized fast-forward push to `Altus-corp/Altus-OS`.
 - Main-based promotion validation: focused attendance tests passed (3 files, 45 tests); targeted ESLint completed with zero errors.
 - Main-based typecheck reached TypeScript and reported only the unrelated missing installed `nodemailer` module/types in `lib/email/transport.ts`; no attendance type errors were reported.
+- Multi-session reporting validation: focused Vitest passed 5 files and 54 tests. Targeted ESLint passed with zero errors and the same two pre-existing React effect warnings. Typecheck with a 4 GB heap reached TypeScript and reported the unrelated missing `nodemailer` dependency plus the pre-existing incomplete `DayContext` fixture in `tests/unit/attendance-status.test.ts`; no changed production file produced a type error.
 
 - The environment variable remains named `FORGOTTEN_LOGOUT_HALF_DAY` for deployment compatibility even though the enabled policy now marks Absent.
 - Confirm the policy owner expects the salary impact: a forgotten logout contributes zero hours and zero attendance for that day.
@@ -71,3 +78,5 @@ The explicitly approved production push was a fast-forward to `Altus-corp/Altus-
 - Main-based follow-up promotion commit: `2e12ecc8`.
 - Production `main` after the code and validation-handoff push: `3a54a657`.
 - Live-session production fix: `65a81eba`.
+- Blank-date spillover production fix: `efe216cd`.
+- Multi-session reporting commit: pending.

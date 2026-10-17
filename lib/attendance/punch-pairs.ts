@@ -13,12 +13,25 @@ export type AttendancePunchEvent = {
   recordedById?: string | null;
 };
 
+export type AttendancePunchMark = {
+  kind: "in" | "out";
+  at: string;
+};
+
+export type AttendanceDisplaySession = {
+  inAt: string | null;
+  outAt: string | null;
+  workedMinutes: number | null;
+};
+
 export type DailyPunchSessions = {
   firstInAt: string | null;
   lastOutAt: string | null;
   workedMinutes: number;
   openInAt: string | null;
   autoClosed: boolean;
+  /** Every raw punch on this local date, in chronological order. */
+  punches: AttendancePunchMark[];
 };
 
 function dateInTimeZone(at: Date, timeZone: string): string {
@@ -67,7 +80,38 @@ function localMidnight(ymd: string, timeZone: string): Date {
 }
 
 function emptyDay(): DailyPunchSessions {
-  return { firstInAt: null, lastOutAt: null, workedMinutes: 0, openInAt: null, autoClosed: false };
+  return { firstInAt: null, lastOutAt: null, workedMinutes: 0, openInAt: null, autoClosed: false, punches: [] };
+}
+
+function clockMinutes(value: string): number {
+  const [hours, minutes] = value.split(":").map(Number);
+  return (hours ?? 0) * 60 + (minutes ?? 0);
+}
+
+/** Pair raw daily marks for display without changing payroll/grading totals. */
+export function displaySessions(
+  punches: readonly AttendancePunchMark[],
+): AttendanceDisplaySession[] {
+  const sessions: AttendanceDisplaySession[] = [];
+  let open: string | null = null;
+  for (const punch of punches) {
+    if (punch.kind === "in") {
+      if (open) sessions.push({ inAt: open, outAt: null, workedMinutes: null });
+      open = punch.at;
+      continue;
+    }
+    if (!open) {
+      sessions.push({ inAt: null, outAt: punch.at, workedMinutes: null });
+      continue;
+    }
+    const start = clockMinutes(open);
+    let end = clockMinutes(punch.at);
+    if (end < start) end += 24 * 60;
+    sessions.push({ inAt: open, outAt: punch.at, workedMinutes: end - start });
+    open = null;
+  }
+  if (open) sessions.push({ inAt: open, outAt: null, workedMinutes: null });
+  return sessions;
 }
 
 function isAutoClosed(event: AttendancePunchEvent): boolean {
@@ -98,6 +142,7 @@ export function foldPunchSessions(
   for (const event of ordered) {
     const eventDay = dateInTimeZone(event.loggedAt, timeZone);
     const slot = dayFor(eventDay);
+    slot.punches.push({ kind: event.kind, at: timeInTimeZone(event.loggedAt, timeZone) });
     if (event.kind === "in") {
       // A later in-punch cannot silently replace an open session. The write
       // layer refuses this state; retaining the first event protects reporting

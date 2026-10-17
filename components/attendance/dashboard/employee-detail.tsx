@@ -37,6 +37,7 @@ import type {
   DayRow,
   EmployeeMonthStatus,
 } from "@/lib/queries/attendance-status";
+import { displaySessions } from "@/lib/attendance/punch-pairs";
 
 const MONTH_LABELS = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -63,6 +64,40 @@ function hmm(mins: number): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${h}:${String(m).padStart(2, "0")}`;
+}
+
+function SessionSummary({ day }: { day: DayRow }) {
+  const punches = day.punches ?? [];
+  const sessions = displaySessions(punches);
+
+  if (punches.length === 0) return <Td>-</Td>;
+
+  return (
+    <td className="px-3 py-2.5 align-top whitespace-nowrap">
+      <details className="group relative">
+        <summary
+          className={`cursor-pointer list-none rounded-md border border-hairline bg-surface-card px-2.5 py-1.5 text-[12px] font-semibold text-ink-soft hover:border-hairline-strong hover:text-ink-strong ${FOCUS_RING}`}
+        >
+          {sessions.length} {sessions.length === 1 ? "session" : "sessions"} · {punches.length}{" "}
+          {punches.length === 1 ? "punch" : "punches"}
+        </summary>
+        <div className="absolute right-0 z-20 mt-1 min-w-[250px] rounded-lg border border-hairline bg-surface-card p-2 shadow-lg">
+          {sessions.map((session, index) => (
+            <div
+              key={`${session.inAt ?? "missing"}-${session.outAt ?? "open"}-${index}`}
+              className="flex items-center justify-between gap-4 rounded-md px-2 py-1.5 text-[12px] font-semibold text-ink-soft tabular-nums"
+            >
+              <span>Session {index + 1}</span>
+              <span>
+                {session.inAt ?? "Missing in"} → {session.outAt ?? "Open"} ·{" "}
+                {session.workedMinutes === null ? "Incomplete" : hmm(session.workedMinutes)}
+              </span>
+            </div>
+          ))}
+        </div>
+      </details>
+    </td>
+  );
 }
 
 const CODE_STYLE: Record<string, { bg: string; fg: string }> = {
@@ -283,6 +318,7 @@ export function EmployeeDetailDialog({
                     <Th>Date</Th>
                     <Th>In</Th>
                     <Th>Out</Th>
+                    <Th>Sessions</Th>
                     <Th align="right">Worked</Th>
                     <Th>Code</Th>
                     <Th>Flags</Th>
@@ -326,6 +362,7 @@ export function EmployeeDetailDialog({
                         </td>
                         <Td>{d.inAt ?? "-"}</Td>
                         <Td>{d.outAt ?? "-"}</Td>
+                        <SessionSummary day={d} />
                         <Td align="right">{d.future ? "-" : hmm(d.workedMinutes)}</Td>
                         <td className="px-3 py-2.5">
                           {d.future ? (
@@ -533,6 +570,9 @@ function EditRow({
         {hadOut && (
           <DeleteLink disabled={busy} onClick={() => del("out")} />
         )}
+      </td>
+      <td className="px-3 py-3 align-top text-[12px] font-semibold text-ink-subtle">
+        {day.punches?.length ?? 0} punches
       </td>
       <td className="px-3 py-3 align-top" colSpan={2}>
         {addingNew && (

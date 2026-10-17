@@ -2,6 +2,7 @@ import type {
   DashboardRow,
   EmployeeMonthStatus,
 } from "@/lib/queries/attendance-status";
+import { displaySessions } from "@/lib/attendance/punch-pairs";
 
 /**
  * Attendance report mappers (Task A7). Pure (no DB / no server-only) so the
@@ -119,9 +120,12 @@ export const DAILY_DETAIL_HEADERS = [
   "Employee",
   "Date",
   "Day",
+  "Session",
+  "Punches",
   "In",
   "Out",
-  "Worked (h:mm)",
+  "Session Worked",
+  "Day Worked",
   "Code",
 ] as const;
 
@@ -134,9 +138,12 @@ export interface AttendanceDailyExportRow {
   employee: string;
   date: string;
   day: string;
+  session: string;
+  punches: string;
   inAt: string;
   outAt: string;
-  worked: string;
+  sessionWorked: string;
+  dayWorked: string;
   code: string;
 }
 
@@ -152,18 +159,43 @@ export function toDailyDetailRows(
   details: readonly AttendanceExportDetail[],
 ): AttendanceDailyExportRow[] {
   return details.flatMap(({ name, detail }) =>
-    detail.days.map((day) => ({
-      employee: name,
-      date: day.logDate,
-      day: WEEKDAY_LABELS[day.weekday] ?? "",
-      inAt: day.inAt ?? "-",
-      outAt: day.outAt ?? "-",
-      worked: day.future ? "-" : workedDuration(day.workedMinutes),
-      code: day.future ? "Upcoming" : dayCell(day.code) || "-",
-    })),
+    detail.days.flatMap((day) => {
+      const sessions = displaySessions(day.punches ?? []);
+      const base = {
+        employee: name,
+        date: day.logDate,
+        day: WEEKDAY_LABELS[day.weekday] ?? "",
+        punches: String(day.punches?.length ?? 0),
+        dayWorked: day.future ? "-" : workedDuration(day.workedMinutes),
+        code: day.future ? "Upcoming" : dayCell(day.code) || "-",
+      };
+      if (sessions.length === 0) {
+        return [{ ...base, session: "-", inAt: "-", outAt: "-", sessionWorked: "-" }];
+      }
+      return sessions.map((session, index) => ({
+        ...base,
+        session: `${index + 1} of ${sessions.length}`,
+        inAt: session.inAt ?? "Missing",
+        outAt: session.outAt ?? "Open",
+        sessionWorked: session.workedMinutes == null
+          ? "-"
+          : workedDuration(session.workedMinutes),
+      }));
+    }),
   );
 }
 
 export function toDailyDetailAoaRow(row: AttendanceDailyExportRow): string[] {
-  return [row.employee, row.date, row.day, row.inAt, row.outAt, row.worked, row.code];
+  return [
+    row.employee,
+    row.date,
+    row.day,
+    row.session,
+    row.punches,
+    row.inAt,
+    row.outAt,
+    row.sessionWorked,
+    row.dayWorked,
+    row.code,
+  ];
 }

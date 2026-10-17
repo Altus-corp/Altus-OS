@@ -36,7 +36,13 @@ const detail: EmployeeMonthStatus = {
       logDate: "2026-10-14",
       weekday: 3,
       inAt: "10:29",
-      outAt: "19:48",
+      outAt: "20:48",
+      punches: [
+        { kind: "in", at: "10:29" },
+        { kind: "out", at: "13:00" },
+        { kind: "in", at: "14:00" },
+        { kind: "out", at: "20:48" },
+      ],
       isWeeklyOff: false,
       code: "P",
       dayValue: 1,
@@ -72,23 +78,27 @@ describe("attendance daily-detail exports", () => {
     expect(workedDuration(0)).toBe("-");
   });
 
-  it("emits one row per employee per day with punch times and worked duration", () => {
+  it("emits one row per session while retaining days without punches", () => {
     const rows = toDailyDetailRows([{ name: "Test User", detail }]);
     expect(rows[0]).toEqual({
       employee: "Test User",
       date: "2026-10-14",
       day: "Wed",
+      session: "1 of 2",
+      punches: "4",
       inAt: "10:29",
-      outAt: "19:48",
-      worked: "9:19",
+      outAt: "13:00",
+      sessionWorked: "2:31",
+      dayWorked: "9:19",
       code: "P",
     });
-    expect(rows[1]).toMatchObject({ worked: "-", code: "Upcoming" });
+    expect(rows[1]).toMatchObject({ session: "2 of 2", inAt: "14:00", outAt: "20:48", sessionWorked: "6:48" });
+    expect(rows[2]).toMatchObject({ session: "-", punches: "0", dayWorked: "-", code: "Upcoming" });
     expect(toDailyDetailAoaRow(rows[0]!)).toEqual([
-      "Test User", "2026-10-14", "Wed", "10:29", "19:48", "9:19", "P",
+      "Test User", "2026-10-14", "Wed", "1 of 2", "4", "10:29", "13:00", "2:31", "9:19", "P",
     ]);
     expect(DAILY_DETAIL_HEADERS).toEqual([
-      "Employee", "Date", "Day", "In", "Out", "Worked (h:mm)", "Code",
+      "Employee", "Date", "Day", "Session", "Punches", "In", "Out", "Session Worked", "Day Worked", "Code",
     ]);
   });
 
@@ -98,5 +108,11 @@ describe("attendance daily-detail exports", () => {
     expect(xlsx).toContain('book_append_sheet(wb, dailyWs, "Daily Detail")');
     expect(pdf).toContain("PER-EMPLOYEE · DAILY PUNCH DETAIL");
     expect(pdf).toContain("getEmployeeMonthStatus(row.employeeId, year, month, todayISO)");
+  });
+
+  it("shows session and punch counts in the daily-log UI", () => {
+    const detailUi = readFileSync("components/attendance/dashboard/employee-detail.tsx", "utf8");
+    expect(detailUi).toContain("<Th>Sessions</Th>");
+    expect(detailUi).toContain("displaySessions(punches)");
   });
 });

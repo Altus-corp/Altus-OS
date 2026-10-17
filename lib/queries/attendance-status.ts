@@ -5,7 +5,7 @@ import { attendanceLogs, employees, type OrgSettings } from "@/db/schema";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import { type AttendanceSchedule } from "@/lib/attendance/schedule";
 import { computeDayCode, type DayCodeResult } from "@/lib/attendance/status";
-import { foldPunchSessions } from "@/lib/attendance/punch-pairs";
+import { foldPunchSessions, type AttendancePunchMark } from "@/lib/attendance/punch-pairs";
 import { payableDaysByHours, weekKeyOf } from "@/lib/attendance/hours-rule";
 import {
   payrollMonthFor,
@@ -64,6 +64,8 @@ export interface DayRow {
   leftEarly: boolean;
   lateWaived: boolean;
   workedMinutes: number;
+  /** Ordered raw punches for session count/detail presentation. */
+  punches?: AttendancePunchMark[];
   /** True when this calendar row is later than the caller's local today. */
   future: boolean;
   /**
@@ -286,6 +288,7 @@ interface FoldedDay {
    * DayContext.autoClosed in lib/attendance/status.ts.
    */
   autoClosed: boolean;
+  punches: AttendancePunchMark[];
 }
 
 /** A punch row, as much of it as the grader needs. */
@@ -317,6 +320,7 @@ function foldPunches(rows: PunchRow[], tz: string): Map<string, FoldedDay> {
     workedMinutes: day.workedMinutes,
     openInAt: day.openInAt,
     autoClosed: day.autoClosed,
+    punches: day.punches,
   }]));
 }
 
@@ -507,7 +511,7 @@ function gradeMonth(
 
   for (const ymd of eachDay(first, last)) {
     const wd = weekdayOfDate(ymd);
-    const folded = byDay.get(ymd) ?? { inAt: null, outAt: null, workedMinutes: 0, openInAt: null, autoClosed: false };
+    const folded = byDay.get(ymd) ?? { inAt: null, outAt: null, workedMinutes: 0, openInAt: null, autoClosed: false, punches: [] };
 
     // Before the employee joined — not a gradeable day.
     if (ymd < joinDay) {
@@ -523,6 +527,7 @@ function gradeMonth(
         leftEarly: false,
         lateWaived: false,
         workedMinutes: 0,
+        punches: [],
         future: ymd > refTodayISO,
         remoteMode: null,
       });
@@ -603,6 +608,7 @@ function gradeMonth(
       leftEarly: graded.leftEarly,
       lateWaived: graded.lateWaived,
       workedMinutes: graded.workedMinutes,
+      punches: folded.punches,
       future: ymd > refTodayISO,
       remoteMode: dayCtx.remote.get(ymd) ?? null,
     });
