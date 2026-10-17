@@ -70,6 +70,15 @@ describe("computeDayCode", () => {
     const r = computeDayCode({inAt:"10:30", outAt:null}, sched, work, "23:59");
     expect(r.code).toBe("H/D"); expect(r.dayValue).toBe(0.5);
   });
+  it("keeps today's visible check-in provisional even if a stale total was supplied", () => {
+    const r = computeDayCode(
+      { inAt:"10:31", outAt:null, workedMinutes:13 * 60 + 28, openInAt:null },
+      sched,
+      work,
+      "10:32",
+    );
+    expect(r).toMatchObject({ code:"H/D", dayValue:0.5, workedMinutes:1 });
+  });
   it("weekly off, no work", () => {
     const r = computeDayCode({inAt:null,outAt:null}, sched, {isWeeklyOff:true}, "20:00");
     expect(r.code).toBe("W/O"); expect(r.dayValue).toBe(1);

@@ -13,6 +13,8 @@ The 2026-10-16 follow-up closed two related gaps visible in the employee daily l
 
 For already-corrected legacy rows, the grader applies the automatic-close rule only when checkout still equals check-in, the exact row shape written by the cron. A genuinely corrected checkout therefore regrades without a migration or manual data rewrite.
 
+After the first production promotion, a live 2026-10-17 check-in exposed a newer multi-session edge case: the query always supplies a numeric `workedMinutes`, so a visible check-in with no visible checkout could bypass provisional open-session grading and display the check-in-to-23:59 span as Present. Today's visible `In + no Out` is now always provisional, and its displayed worked time is recomputed only through the live clock. Past legacy missing-checkout behavior and completed cross-midnight sessions retain their existing rules.
+
 ## Files/components changed
 
 - `lib/attendance/status.ts`: changed finalized forgotten-log-out grading to Absent and added the closed-day fallback.
@@ -45,6 +47,7 @@ No permission is widened. Existing attendance mutation authorization remains in 
 ## Known issues and remaining work
 
 - Follow-up validation on 2026-10-16: focused attendance tests passed (3 files, 39 tests). Targeted ESLint completed with zero errors and two pre-existing React effect warnings in `employee-detail.tsx`.
+- Live-session follow-up: focused attendance tests passed (3 files, 45 tests), including stale precomputed minutes on today's open check-in and the existing past-day forgotten-logout cases.
 - Typecheck with a 4 GB Node heap reached TypeScript; attendance files had no errors. It remains blocked by three stale `.next/types/validator.ts` route imports and an unrelated uncommitted security-role test/catalogue mismatch.
 - GitHub CLI token status was invalid, but the configured Git credential successfully completed the authorized fast-forward push to `Altus-corp/Altus-OS`.
 - Main-based promotion validation: focused attendance tests passed (3 files, 44 tests); targeted ESLint completed with zero errors and the same two pre-existing React effect warnings.

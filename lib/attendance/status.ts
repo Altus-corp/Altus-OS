@@ -92,7 +92,12 @@ export function computeDayCode(
   const { inAt, outAt } = punch;
   const completedWorked = completedForDay(punch);
   const worked = workedForDay(punch, refNow);
-  const hasOpenSession = !!punch.openInAt || (!!inAt && !outAt && punch.workedMinutes == null);
+  // Today's visible check-in without a visible checkout is always provisional.
+  // Do not let a precomputed/cross-day minute total make it look finalized.
+  const implicitOpen = !!inAt && !outAt && (
+    punch.workedMinutes == null || !ctx.dayClosed
+  );
+  const hasOpenSession = !!punch.openInAt || implicitOpen;
 
   // ── Phase-B precedence (runs before the Phase-A work logic) ──────────────
   // 1. Approved leave wins outright — paid grants a full day, unpaid is unpaid.
@@ -120,18 +125,18 @@ export function computeDayCode(
   //    holiday half-day (H-H/D, 1.5×); not working credits a plain H / W/O day.
   if (ctx.isHoliday || ctx.isWeeklyOff) {
     // Holiday work and its higher pay/comp-off path require completed minutes.
-    // Preserve main's multi-session total while excluding an open lone check-in
+    // Preserve main's multi-session total while excluding open-session minutes
     // and any prematurely imported future punches.
-    if (!ctx.future && !hasOpenSession && worked > 0) {
+    if (!ctx.future && completedWorked > 0) {
       const late = inAt ? toMin(inAt) > toMin(sched.lateAfter) : false;
       // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
       // cutoff is on time, never early.
       const leftEarly = outAt != null && toMin(outAt) < toMin(sched.earlyBefore);
-      if (worked >= sched.halfDayMinutes) {
-        return { code: "HP", dayValue: 2, late, leftEarly, lateWaived: false, workedMinutes: worked };
+      if (completedWorked >= sched.halfDayMinutes) {
+        return { code: "HP", dayValue: 2, late, leftEarly, lateWaived: false, workedMinutes: completedWorked };
       }
-      if (worked > 0) {
-        return { code: "H-H/D", dayValue: 1.5, late, leftEarly, lateWaived: false, workedMinutes: worked };
+      if (completedWorked > 0) {
+        return { code: "H-H/D", dayValue: 1.5, late, leftEarly, lateWaived: false, workedMinutes: completedWorked };
       }
     }
     return ctx.isHoliday
@@ -176,7 +181,10 @@ export function computeDayCode(
     if (ctx.dayClosed) {
       return { code: "A", dayValue: 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
     }
-    return { code: "H/D", dayValue: 0.5, late, leftEarly: false, lateWaived: false, workedMinutes: worked };
+    const liveWorked = punch.openInAt
+      ? worked
+      : Math.max(0, toMin(refNow) - toMin(inAt!));
+    return { code: "H/D", dayValue: 0.5, late, leftEarly: false, lateWaived: false, workedMinutes: liveWorked };
   }
 
   // The nightly job stamps its out-punch at the check-in time and marks it as a
