@@ -49,6 +49,18 @@ No migration or production database change was made. Recovery is currently calcu
 - Vercel status: Ready; HTTPS response verified with HTTP 200.
 - Production domain was not aliased.
 
+## Preview access correction
+
+- `lib/permissions/resolve.ts` now treats `platform.hub` as a universal
+  authenticated landing page. Per-employee module overrides cannot hide or
+  block `/hub`, preventing a stale matrix row from producing a 403 for admins,
+  super-admins, or regular employees.
+- No other module permission behavior changed, and no database migration or
+  data change is required.
+- Verification: ESLint passed for `lib/permissions/resolve.ts`; the existing
+  permission-effective suite passed (20 tests). The API-guard suite still has
+  four pre-existing mock failures unrelated to this change.
+
 ## Release notes
 
 - Do not merge or deploy production from this branch without review.

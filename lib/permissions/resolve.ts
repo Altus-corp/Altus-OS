@@ -24,6 +24,11 @@ import {
 import { auditAccessDenied } from "@/lib/logs/audit";
 import { activeScopedAccess, applyScopedAccess } from "./scoped-temporary-access";
 
+// The Hub is the authenticated front door for every employee. It must never
+// be removable by a per-employee module override; otherwise the permission
+// guard has nowhere safe to redirect a denied module request.
+const UNIVERSAL_NODE_KEYS = new Set(["platform.hub"]);
+
 /**
  * THE SERVER SIDE OF THE PERMISSION MATRIX.
  *
@@ -107,6 +112,7 @@ async function governedByMatrix(me: Employee): Promise<boolean> {
  *  (Under temporary delegated access that is the account being tested — the
  *  delegate sees exactly the permissions of the account, which is the point.) */
 export async function modulePermission(nodeKey: string): Promise<EffectivePermission> {
+  if (UNIVERSAL_NODE_KEYS.has(nodeKey)) return allowAll();
   const me = await getCurrentEmployee();
   if (!me) return allowAll();
   const scoped = await activeScopedAccess(me.id);
@@ -266,6 +272,7 @@ export async function hiddenModuleKeys(): Promise<ReadonlySet<string> | null> {
   // missing stored override. This keeps rail visibility identical to URL access.
   const keys = scoped === null ? overrides.keys() : (await import("./catalog")).allPermissionNodes().map((n) => n.key);
   for (const key of keys) {
+    if (UNIVERSAL_NODE_KEYS.has(key)) continue;
     const base = effectiveFor(key, overrides);
     if (!applyScopedAccess(base, key, scoped).show) hidden.add(key);
   }
