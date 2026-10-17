@@ -50,7 +50,7 @@ No permission is widened. Existing attendance mutation authorization remains in 
 - Live-session follow-up: focused attendance tests passed (3 files, 45 tests), including stale precomputed minutes on today's open check-in and the existing past-day forgotten-logout cases.
 - Typecheck with a 4 GB Node heap reached TypeScript; attendance files had no errors. It remains blocked by three stale `.next/types/validator.ts` route imports and an unrelated uncommitted security-role test/catalogue mismatch.
 - GitHub CLI token status was invalid, but the configured Git credential successfully completed the authorized fast-forward push to `Altus-corp/Altus-OS`.
-- Main-based promotion validation: focused attendance tests passed (3 files, 44 tests); targeted ESLint completed with zero errors and the same two pre-existing React effect warnings.
+- Main-based promotion validation: focused attendance tests passed (3 files, 45 tests); targeted ESLint completed with zero errors.
 - Main-based typecheck reached TypeScript and reported only the unrelated missing installed `nodemailer` module/types in `lib/email/transport.ts`; no attendance type errors were reported.
 
 - The environment variable remains named `FORGOTTEN_LOGOUT_HALF_DAY` for deployment compatibility even though the enabled policy now marks Absent.
@@ -59,7 +59,7 @@ No permission is widened. Existing attendance mutation authorization remains in 
 
 ## Deployment and rollback
 
-Deploy through the development repository review flow. No migration is required. Rollback is the code revert that restores the prior Half Day classification.
+The explicitly approved production push was a fast-forward to `Altus-corp/Altus-OS` `main`. No migration is required. Rollback is a reviewed revert of the relevant production commit; do not rewrite history.
 
 ## Commit/release SHA
 
@@ -67,3 +67,4 @@ Deploy through the development repository review flow. No migration is required.
 - Verified follow-up source commit: `a4c47149`.
 - Main-based follow-up promotion commit: `2e12ecc8`.
 - Production `main` after the code and validation-handoff push: `3a54a657`.
+- Live-session production fix: `65a81eba`.
