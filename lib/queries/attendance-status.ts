@@ -29,6 +29,7 @@ import {
   type CompOffRangeMaps,
 } from "@/lib/queries/comp-off";
 import type { AttendanceCode } from "@/db/enums";
+import { isOctoberAttendancePolicyDate, octoberPolicyForDays } from "@/lib/attendance/october-policy";
 
 /**
  * Month-status query layer (Attendance Phase A, Task A3).
@@ -60,6 +61,12 @@ export interface DayRow {
   isWeeklyOff: boolean;
   code: DayCode;
   dayValue: number;
+  /** Immutable daily grade before an October recovery/late-policy overlay. */
+  baseCode?: DayCode;
+  baseDayValue?: number;
+  /** Deterministic policy annotations; original punches remain on this row. */
+  recovered?: boolean;
+  latePenalty?: boolean;
   late: boolean;
   leftEarly: boolean;
   lateWaived: boolean;
@@ -523,6 +530,8 @@ function gradeMonth(
         isWeeklyOff: false,
         code: NOT_JOINED_CODE,
         dayValue: 0,
+        baseCode: NOT_JOINED_CODE,
+        baseDayValue: 0,
         late: false,
         leftEarly: false,
         lateWaived: false,
@@ -570,7 +579,7 @@ function gradeMonth(
       graded = computeDayCode(
         { inAt: null, outAt: null },
         daySched,
-        { isWeeklyOff, isHoliday, leave, leaveHalf, compOffRedeemed: isRedeemed },
+        { isWeeklyOff, isHoliday, leave, leaveHalf, compOffRedeemed: isRedeemed, policyDate: emp.workerType === "full_time" ? ymd : undefined },
         refNow,
       );
     } else {
@@ -591,6 +600,7 @@ function gradeMonth(
           autoClosed: folded.autoClosed,
           dayClosed: ymd < refTodayISO,
           future: ymd > refTodayISO,
+          policyDate: emp.workerType === "full_time" ? ymd : undefined,
         },
         refNow,
       );
@@ -604,6 +614,8 @@ function gradeMonth(
       isWeeklyOff,
       code: graded.code,
       dayValue: graded.dayValue,
+      baseCode: graded.code,
+      baseDayValue: graded.dayValue,
       late: graded.late,
       leftEarly: graded.leftEarly,
       lateWaived: graded.lateWaived,
@@ -626,8 +638,47 @@ function gradeMonth(
   // than the 3 it would score against a full-timer's 9h. `resolveEffectiveConfig`
   // needs no org settings for this — the daily target comes from the employee's
   // own scheduled span or their worker-type default.
-  const dayMinutes = cfg.dailyTargetMinutes;
-  summary.payableDays = payableDaysByHours(
+  const octoberPolicy = emp.workerType === "full_time" && isOctoberAttendancePolicyDate(last)
+    ? octoberPolicyForDays(days.filter((d) => isOctoberAttendancePolicyDate(d.logDate)).map((d) => ({
+        date: d.logDate,
+        code: d.code,
+        dayValue: d.dayValue,
+        workedMinutes: d.workedMinutes,
+        late: d.late,
+        // The continuous-absence rule concerns Sundays/weekly offs and public
+        // holidays only. Approved leave and comp-off never extend an absence spell.
+        offDay: d.isWeeklyOff || d.code === "H",
+        finalized: !d.future && d.logDate < refTodayISO,
+      })))
+    : null;
+  if (octoberPolicy) {
+    for (const day of days) {
+      const outcome = octoberPolicy.outcomes.get(day.logDate);
+      if (!outcome) continue;
+      day.code = outcome.code as DayCode;
+      day.dayValue = outcome.dayValue;
+      day.recovered = outcome.recovered;
+      day.latePenalty = outcome.latePenalty;
+      // A recovery restores hours attendance, but a fourth-and-later late mark
+      // remains independently visible and payable as a half day.
+      if (outcome.latePenalty) day.lateWaived = false;
+    }
+    const recalculated = emptySummary();
+    for (const day of days) {
+      tally(recalculated, {
+        code: day.code as AttendanceCode,
+        dayValue: day.dayValue,
+        late: day.late,
+        leftEarly: day.leftEarly,
+        lateWaived: day.lateWaived,
+        workedMinutes: day.workedMinutes,
+      });
+    }
+    Object.assign(summary, recalculated);
+    summary.payableDays = days.filter((d) => !d.future && d.code !== NOT_JOINED_CODE).reduce((total, d) => total + d.dayValue, 0);
+  } else {
+    const dayMinutes = cfg.dailyTargetMinutes;
+    summary.payableDays = payableDaysByHours(
     days
       .filter((d) => d.code !== NOT_JOINED_CODE)
       .map((d) => ({
@@ -636,8 +687,9 @@ function gradeMonth(
         dayValue: d.dayValue,
         workedMinutes: d.workedMinutes,
       })),
-    dayMinutes,
-  );
+      dayMinutes,
+    );
+  }
 
   return { employeeId: emp.id, days, summary };
 }

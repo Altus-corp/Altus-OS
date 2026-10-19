@@ -23,6 +23,7 @@ import {
   FULL_DAY_MINUTES,
   WEEK_TARGET_MINUTES,
 } from "./hours-rule";
+import { isOctoberAttendancePolicyDate } from "./october-policy";
 
 export { WEEK_TARGET_MINUTES };
 
@@ -57,6 +58,32 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+function summarizeOctoberFullTime(days: SummaryDay[], perDayRate: number): AttendanceSummary {
+  const elapsed = days.filter((d) => d.elapsed);
+  const working = elapsed.filter((d) => !d.offDay);
+  const presentDays = elapsed.reduce((total, d) => total + d.result.dayValue, 0);
+  const workedMinutes = elapsed.reduce((total, d) => total + d.result.workedMinutes, 0);
+  const lateDays = working.filter((d) => d.result.late && !d.result.lateWaived).length;
+  const earlyDays = working.filter((d) => d.result.leftEarly && !d.result.lateWaived).length;
+  const halfDays = working.filter((d) => d.result.code === "H/D").length;
+  const absentDays = working.filter((d) => d.result.code === "A").length;
+  const deductionDays = Math.max(0, working.length - presentDays);
+  return {
+    workingDays: working.length,
+    presentDays: round1(presentDays),
+    lateDays,
+    earlyDays,
+    halfDays,
+    absentDays,
+    workedHours: round1(workedMinutes / 60),
+    avgHoursPerDay: round1(workedMinutes / 60 / Math.max(1, presentDays)),
+    markDeductionDays: 0,
+    deductionDays: round1(deductionDays),
+    payableDays: round1(presentDays),
+    salaryReduced: Math.round(deductionDays * perDayRate),
+  };
+}
+
 /**
  * @param dayMinutes What ONE day of attendance is worth FOR THIS EMPLOYEE.
  *   Defaults to the full-time 9h so existing callers are unchanged, but a
@@ -70,6 +97,10 @@ export function summarize(
   perDayRate: number,
   dayMinutes: number = FULL_DAY_MINUTES,
 ): AttendanceSummary {
+  const elapsed = days.filter((d) => d.elapsed);
+  if (dayMinutes === FULL_DAY_MINUTES && elapsed.length > 0 && elapsed.every((d) => isOctoberAttendancePolicyDate(d.date))) {
+    return summarizeOctoberFullTime(days, perDayRate);
+  }
   // Group the elapsed, non-off days by week so we can test the 54h target.
   const byWeek = new Map<string, SummaryDay[]>();
   for (const d of days) {
