@@ -1,7 +1,7 @@
 import "server-only";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { employees, moduleSubmissions } from "@/db/schema";
+import { compensationApprovals, employees, moduleSubmissions } from "@/db/schema";
 import type { ModuleKey } from "@/lib/forms/modules";
 
 export interface ModuleSubmissionRow {
@@ -15,6 +15,11 @@ export interface ModuleSubmissionRow {
   decidedByName: string | null;
   decidedAt: Date | null;
   createdAt: Date;
+}
+
+function isMissingDatabaseRelation(error: unknown): boolean {
+  const candidate = error as { code?: unknown; cause?: { code?: unknown } } | null;
+  return candidate?.code === "42P01" || candidate?.cause?.code === "42P01";
 }
 
 /**
@@ -57,5 +62,27 @@ export async function listModuleSubmissions(opts: {
     .orderBy(desc(moduleSubmissions.createdAt))
     .limit(300);
 
-  return rows.map((r) => ({ ...r, decidedByName: null }));
+  // Reimbursements are now decided through the audited compensation workflow,
+  // but older source rows may still carry `pending`. Prefer the audited status
+  // when available so existing decisions are reflected immediately. If an older
+  // environment has not installed that additive table yet, retain the legacy
+  // status and keep the page readable.
+  const reimbursementStatuses = new Map<string, string>();
+  if (opts.module === "reimbursement" && rows.length > 0) {
+    try {
+      const approvals = await db
+        .select({ subjectId: compensationApprovals.subjectId, status: compensationApprovals.status })
+        .from(compensationApprovals)
+        .where(and(eq(compensationApprovals.kind, "reimbursement"), inArray(compensationApprovals.subjectId, rows.map((row) => row.id))));
+      for (const approval of approvals) reimbursementStatuses.set(approval.subjectId, approval.status);
+    } catch (error) {
+      if (!isMissingDatabaseRelation(error)) throw error;
+    }
+  }
+
+  return rows.map((r) => ({
+    ...r,
+    status: reimbursementStatuses.get(r.id) ?? r.status,
+    decidedByName: null,
+  }));
 }
