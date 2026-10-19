@@ -109,7 +109,10 @@ export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId,
   if (cells.length === 0) {
     return null;
   }
-  const wkCol = compact ? "38px" : "84px";
+  // Compact calendars appear on the Attendance dashboard. Reserve enough room
+  // for both the completed-hours and remaining-hours labels without squeezing
+  // them into the day tiles.
+  const wkCol = compact ? "56px" : "84px";
   // Build a Mon-first grid with leading blanks for the 1st's offset.
   const lead = monIndex(cells[0]!.weekday);
   const slots: (MonthCell | null)[] = [...Array(lead).fill(null), ...cells];
@@ -167,9 +170,12 @@ export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId,
           // so this number and the one on the payslip cannot drift apart. Future
           // cells are dropped first: they have no hours, and the week is "so
           // far", not "eventually".
-          const worked = weeklyWorkedMinutes(week.filter((c) => c && !c.future) as MonthCell[]);
+          const elapsedWeek = week.filter((c) => c && !c.future) as MonthCell[];
+          const worked = weeklyWorkedMinutes(elapsedWeek);
           const pct = Math.min(100, Math.round((worked / weekTargetMin) * 100));
           const hit = worked >= weekTargetMin;
+          const remaining = Math.max(0, weekTargetMin - worked);
+          const hasElapsedDay = elapsedWeek.length > 0;
           return (
             <div key={wi} className="grid gap-1" style={{ gridTemplateColumns: `repeat(7,minmax(0,1fr)) ${wkCol}` }}>
               {week.map((c, ci) => {
@@ -183,9 +189,23 @@ export function MonthCalendar({ cells, monthLabel, compact, canEdit, employeeId,
                 const place = "below" as const;
                 return <DayCell key={ci} c={c} compact={compact} anchor={anchor} place={place} canEdit={canEdit} employeeId={employeeId} />;
               })}
-              {/* week 54h bar */}
+              {/* Weekly target progress. The remaining-hours label uses the same
+                  target and worked-minute source as the bar, so it cannot drift
+                  from the attendance/payroll weekly goal. */}
               <div className="flex flex-col justify-center gap-0.5 pl-0.5">
                 <span className="text-right text-[10px] font-black tabular-nums leading-none" style={{ color: hit ? "#15803d" : "var(--color-ink-soft)" }}>{fmtHrs(worked)}</span>
+                <span
+                  className={`${compact ? "text-[7px]" : "text-[8px]"} whitespace-nowrap text-right font-bold tabular-nums leading-none text-ink-subtle`}
+                  aria-label={
+                    hasElapsedDay
+                      ? hit
+                        ? "Weekly target achieved"
+                        : `${fmtHrs(remaining)} remaining to reach the weekly target`
+                      : "Upcoming week"
+                  }
+                >
+                  {!hasElapsedDay ? "Upcoming" : hit ? "Goal met" : `${fmtHrs(remaining)} left`}
+                </span>
                 <div className="h-1 overflow-hidden rounded-full bg-surface-track">
                   <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: hit ? "linear-gradient(90deg,#16a34a,#15803d)" : "#94a3b8" }} />
                 </div>
