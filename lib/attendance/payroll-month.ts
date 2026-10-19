@@ -180,6 +180,10 @@ export function payrollMonthFor(
   // and counts unpaid leave by walking the same list, and crediting a paid leave
   // booked for next Tuesday would pay for it today.
   const joined = days.filter((d) => d.code !== NOT_JOINED && d.logDate <= refTodayISO);
+  // The query layer has already finalized October full-time day outcomes using
+  // the shared policy evaluator.  Do not revive the retired weekly waiver or
+  // charge a late mark again here.
+  const octoberFullTimePolicy = month >= "2026-10" && cfg.dailyTargetMinutes === 9 * 60;
   const graded: GradedDayInput[] = joined.map((d) => ({
     date: d.logDate,
     weekKey: weekKeyOf(d.logDate),
@@ -203,7 +207,7 @@ export function payrollMonthFor(
   });
   const hours = payableHoursForMonth(graded, recon, cfg.dailyTargetMinutes);
   const rawPayableDayValue = payableDayValue(joined, refTodayISO);
-  const forgivenHalfDayValue =
+  const forgivenHalfDayValue = octoberFullTimePolicy ? 0 :
     (recon.warnedHalfDays + recon.waiverAbsorbedHalfDays) *
     HALF_DAY_SALARY_FRACTION;
 
@@ -228,8 +232,8 @@ export function payrollMonthFor(
       ...hours,
       dailyTargetMinutes: cfg.dailyTargetMinutes,
       requiredElapsedMinutes,
-      chargeableHalfDays: recon.chargeableHalfDays,
-      latePenaltyHalfDays: recon.latePenaltyHalfDays,
+      chargeableHalfDays: octoberFullTimePolicy ? 0 : recon.chargeableHalfDays,
+      latePenaltyHalfDays: octoberFullTimePolicy ? 0 : recon.latePenaltyHalfDays,
       unpaidLeaveDays: hours.unpaidLeaveDays,
       monthlyHourBalanceMinutes: recon.monthlyHourBalanceMinutes,
       // `joined` is already bounded to elapsed, gradeable days, so this is the

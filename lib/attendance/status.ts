@@ -1,5 +1,12 @@
 import type { AttendanceCode } from "@/db/enums";
 import type { AttendanceSchedule } from "./schedule";
+import {
+  isOctoberAttendancePolicyDate,
+  OCTOBER_FULL_DAY_MINUTES,
+  OCTOBER_HALF_DAY_MINUTES,
+  OCTOBER_LATE_AT,
+  octoberMissingCheckoutCode,
+} from "./october-policy";
 
 /** Parse a "HH:mm" clock string into minutes-since-midnight. */
 export function toMin(hhmm: string): number {
@@ -36,6 +43,8 @@ export interface DayContext {
   dayClosed?: boolean;
   /** The calendar day has not happened yet; stored punches cannot earn time. */
   future?: boolean;
+  /** YYYY-MM-DD; selects the effective attendance policy without rewriting history. */
+  policyDate?: string;
 }
 
 export interface DayCodeResult {
@@ -90,6 +99,7 @@ export function computeDayCode(
   refNow: string,
 ): DayCodeResult {
   const { inAt, outAt } = punch;
+  const octoberPolicy = Boolean(ctx.policyDate && isOctoberAttendancePolicyDate(ctx.policyDate));
   const completedWorked = completedForDay(punch);
   const worked = workedForDay(punch, refNow);
   // Today's visible check-in without a visible checkout is always provisional.
@@ -129,7 +139,7 @@ export function computeDayCode(
     // multi-day pair can allocate 24h to an intermediate day with no punches;
     // those spillover minutes are not attendance for that blank day.
     if (!ctx.future && (inAt || outAt) && completedWorked > 0) {
-      const late = inAt ? toMin(inAt) > toMin(sched.lateAfter) : false;
+      const late = inAt ? (octoberPolicy ? toMin(inAt) >= toMin(OCTOBER_LATE_AT) : toMin(inAt) > toMin(sched.lateAfter)) : false;
       // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
       // cutoff is on time, never early.
       const leftEarly = outAt != null && toMin(outAt) < toMin(sched.earlyBefore);
@@ -169,7 +179,7 @@ export function computeDayCode(
     return { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
-  const late = toMin(inAt) > toMin(sched.lateAfter);
+  const late = octoberPolicy ? toMin(inAt) >= toMin(OCTOBER_LATE_AT) : toMin(inAt) > toMin(sched.lateAfter);
   const lateBeyondHalfDayWindow =
     toMin(inAt) > toMin(sched.lateAfter) + LATE_MARK_WINDOW_MINUTES;
   // Early = left strictly BEFORE the early-before time (7:30 pm). At exactly the
@@ -182,6 +192,10 @@ export function computeDayCode(
   // nightly auto-close job was delayed or missed.
   if (hasOpenSession) {
     if (ctx.dayClosed) {
+      if (octoberPolicy) {
+        const code = octoberMissingCheckoutCode(inAt);
+        return { code, dayValue: code === "H/D" ? 0.5 : 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+      }
       return { code: "A", dayValue: 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
     }
     const liveWorked = punch.openInAt
@@ -197,6 +211,10 @@ export function computeDayCode(
   // marker behind. The cron's actual auto-close shape is specifically an out
   // stamped at the check-in time; a different checkout is a corrected pair.
   if (ctx.autoClosed && outAt === inAt) {
+    if (octoberPolicy) {
+      const code = octoberMissingCheckoutCode(inAt);
+      return { code, dayValue: code === "H/D" ? 0.5 : 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
+    }
     return { code: "A", dayValue: 0, late, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
@@ -212,14 +230,16 @@ export function computeDayCode(
   // Someone below the half-day minimum is still absent, even if they also left
   // before the cutoff. A half-day requires at least the employee's configured
   // half-day minimum.
-  if (worked < sched.halfDayMinutes) {
+  const fullDayMinutes = octoberPolicy ? OCTOBER_FULL_DAY_MINUTES : sched.fullDayMinutes;
+  const halfDayMinutes = octoberPolicy ? OCTOBER_HALF_DAY_MINUTES : sched.halfDayMinutes;
+  if (worked < halfDayMinutes) {
     return { code: "A", dayValue: 0, late, leftEarly, lateWaived: false, workedMinutes: worked };
   }
 
   // Completing the employee's full-day target always earns a Full Day. Clock
   // marks remain visible for punctuality reporting, but an early start or a
   // late finish must not turn nine completed hours into a half-day.
-  if (worked >= sched.fullDayMinutes) {
+  if (worked >= fullDayMinutes) {
     return { code: "P", dayValue: 1, late, leftEarly, lateWaived: late, workedMinutes: worked };
   }
 

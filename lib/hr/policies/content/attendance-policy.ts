@@ -28,15 +28,15 @@ const attendancePolicy: PolicyDoc = {
   key: "attendance-policy",
   title: "Attendance Policy",
   docCode: "HR-POL-006",
-  effectiveDate: "01 June 2026",
-  version: "1.0",
+  effectiveDate: "15 October 2026",
+  version: "2.0",
   owner: "Human Resources Department / Founder",
   registeredOffice:
     "C-6, Ground Floor, Gambhir Estates, Sacred Space (Synergy Road), Kotkar Road, Off Aarey Road, Next to Pravasi Industrial Estate, Hanuman Tekdi, Goregaon East, Mumbai – 400063, Maharashtra, India",
   hrEmail: "hr.altuscorp@gmail.com",
   entityDefault: "altus-corp",
   summary:
-    "Working hours, half-day criteria, the weekly discipline waiver, attendance reporting, management-approved deductions & ex-gratia credits, comp-off, work-from-home and the standardized attendance legend.",
+    "Working hours, daily attendance thresholds, balance-hour recovery, punctuality, missed-punch reporting, continuous absence, leave, comp-off, work-from-home and the standardized attendance legend.",
 
   sections: [
     /* 1 ─────────────────────────────────────────────────────────── */
@@ -53,21 +53,19 @@ const attendancePolicy: PolicyDoc = {
     heading(
       "Half-Day Criteria",
       ul(
-        "An employee who completes at least 7.5 working hours on a working day is credited a Full Day. From 4.5 up to 7.5 hours the day shall be treated as a Half Day; below 4.5 hours the day is treated as Absent.",
-        "If an employee completes less than 4.5 working hours, the day shall be treated as Absent, unless otherwise approved by Management.",
+        "A full-time employee who completes 9 or more working hours earns a Full Day. From 5 hours up to, but not including, 9 hours the initial result is Half Day. Below 5 hours the result is Absent.",
+        "Only a Half Day resulting from at least 7.5 hours but less than 9 hours may be recovered through verified balance hours under the recovery rule.",
         "Any exception due to official duty, approved leave, or management approval must be documented.",
       ),
     ),
 
     /* 3 ─────────────────────────────────────────────────────────── */
     heading(
-      "Weekly Discipline Waiver",
-      p("To encourage overall discipline and productivity, the Firm provides a weekly waiver mechanism."),
-      p(
-        "If an employee completes 54 or more working hours in a calendar week, the following attendance deviations for that week shall be automatically waived:",
-      ),
-      ul("Late Check-in Marks", "Early Check-out Marks", "Half-Day Marks (where eligible under Firm rules)"),
-      p("This waiver recognizes employees who compensate for lost time by completing the required weekly working hours."),
+      "Balance-Hour Recovery and Punctuality",
+      p("The former 54-hour weekly attendance waiver does not apply from 15 October 2026."),
+      p("Eligible 7.5-to-under-9-hour Half Days may be restored only after the missing hours are completed through finalized, recorded and authorized attendance within the next three attendance opportunities. Surplus minutes are allocated once, oldest shortfall first."),
+      p("Official working time is 10:30 AM to 7:30 PM. A check-in at or after 10:45 AM is late. The first three late marks in a calendar month have no additional penalty; every late arrival from the fourth onward results in Half Day, even where nine hours were completed."),
+      p("Balance-hour recovery never removes a late-arrival penalty."),
     ),
 
     /* 4 ─────────────────────────────────────────────────────────── */
@@ -87,6 +85,12 @@ const attendancePolicy: PolicyDoc = {
     ),
 
     /* 5 ─────────────────────────────────────────────────────────── */
+    heading(
+      "Missed Punches, Continuous Absence and Paid Leave",
+      p("A missing checkout is Half Day when the employee checked in before 2:30 PM, and Absent when the check-in was at or after 2:30 PM. Missed punches must be reported immediately; approved corrections must be recorded within 48 working hours with their original punch and audit trail retained."),
+      p("After 10 or more consecutive calendar days of absence, Sundays and declared public holidays inside that same continuous absence spell are unpaid. In a shorter spell they remain payable where otherwise eligible."),
+      p("After probation, paid leave is 7 days per leave year: 3 days for 1 October through 31 March and 4 days for 1 April through 30 September."),
+    ),
     heading(
       "Management-Approved Attendance Deductions",
       p("Management reserves the right to direct attendance deductions as part of disciplinary action."),

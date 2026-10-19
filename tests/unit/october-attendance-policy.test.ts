@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { computeDayCode } from "@/lib/attendance/status";
+import {
+  octoberBalanceRecovery,
+  octoberLongAbsenceUnpaidDates,
+  octoberPolicyForDays,
+} from "@/lib/attendance/october-policy";
+
+const schedule = { lateAfter: "10:50", earlyBefore: "19:30", fullDayMinutes: 540, halfDayMinutes: 300 };
+const ordinary = (date: string, workedMinutes: number, code = workedMinutes >= 540 ? "P" : "H/D", late = false) => ({
+  date, code, dayValue: code === "P" ? 1 : code === "H/D" ? 0.5 : 0,
+  workedMinutes, late, offDay: false, finalized: true,
+});
+
+describe("October 2026 attendance policy", () => {
+  it("uses the approved 5h/9h boundaries", () => {
+    const grade = (outAt: string) => computeDayCode({ inAt: "10:00", outAt }, schedule, { isWeeklyOff: false, policyDate: "2026-10-15" }, "23:59");
+    expect(grade("14:59").code).toBe("A");
+    expect(grade("15:00").code).toBe("H/D");
+    expect(grade("17:29").code).toBe("H/D");
+    expect(grade("17:30").code).toBe("H/D");
+    expect(grade("18:59").code).toBe("H/D");
+    expect(grade("19:00").code).toBe("P");
+  });
+
+  it("does not rewrite attendance before the 15 October effective date", () => {
+    const before = computeDayCode(
+      { inAt: "10:00", outAt: "17:45" },
+      { ...schedule, fullDayMinutes: 465 },
+      { isWeeklyOff: false, policyDate: "2026-10-14" },
+      "23:59",
+    );
+    expect(before.code).toBe("P");
+  });
+
+  it("has an inclusive 10:45 late boundary and a 14:30 missing-checkout boundary", () => {
+    expect(computeDayCode({ inAt: "10:44", outAt: "19:44" }, schedule, { isWeeklyOff: false, policyDate: "2026-10-15" }, "23:59").late).toBe(false);
+    expect(computeDayCode({ inAt: "10:45", outAt: "19:45" }, schedule, { isWeeklyOff: false, policyDate: "2026-10-15" }, "23:59").late).toBe(true);
+    expect(computeDayCode({ inAt: "14:29", outAt: null }, schedule, { isWeeklyOff: false, dayClosed: true, policyDate: "2026-10-15" }, "23:59").code).toBe("H/D");
+    expect(computeDayCode({ inAt: "14:30", outAt: null }, schedule, { isWeeklyOff: false, dayClosed: true, policyDate: "2026-10-15" }, "23:59").code).toBe("A");
+  });
+
+  it("recovers only 7.5-to-under-9-hour days and consumes surplus once", () => {
+    const rows = [ordinary("2026-10-01", 450), ordinary("2026-10-02", 450), ordinary("2026-10-03", 630)];
+    const recovered = octoberBalanceRecovery(rows);
+    expect(recovered).toEqual(new Set(["2026-10-01"]));
+    expect(octoberBalanceRecovery([ordinary("2026-10-01", 449), ordinary("2026-10-02", 630)])).toEqual(new Set());
+  });
+
+  it("keeps the fourth late penalty after successful recovery", () => {
+    const result = octoberPolicyForDays([
+      ordinary("2026-10-01", 540, "P", true), ordinary("2026-10-02", 540, "P", true), ordinary("2026-10-03", 540, "P", true),
+      ordinary("2026-10-04", 450, "H/D", true), ordinary("2026-10-05", 630),
+    ]);
+    expect(result.outcomes.get("2026-10-04")).toMatchObject({ code: "H/D", recovered: true, latePenalty: true });
+  });
+
+  it("only makes actually consecutive 10-day absence spells make off days unpaid", () => {
+    const nine = Array.from({ length: 9 }, (_, i) => ordinary(`2026-10-${String(i + 1).padStart(2, "0")}`, 0, "A"));
+    expect(octoberLongAbsenceUnpaidDates(nine)).toEqual(new Set());
+    const ten = [...nine, ordinary("2026-10-10", 0, "W/O")]; ten[9]!.offDay = true;
+    expect(octoberLongAbsenceUnpaidDates(ten)).toEqual(new Set(["2026-10-10"]));
+  });
+});
