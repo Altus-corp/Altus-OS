@@ -7,15 +7,15 @@
 
 ## Root cause
 
-The approval queue writes the audited decision to `compensation_approvals`, while the reimbursements page reads `module_submissions.status`. The decision action did not update the source submission, so one page could show Approved while the other still showed Pending.
+The approval queue writes the audited decision to `compensation_approvals`, while the reimbursements page reads `module_submissions.status`. The decision action did not update the source submission, so one page could show Approved while the other still showed Pending. Existing mismatches also needed a read-time reconciliation.
 
 ## Change
 
-`decideCompensationApproval` now writes the compensation approval and, for reimbursement decisions only, updates the matching `module_submissions` row in the same database transaction. The existing super-admin authorization and Accounts payment flow are unchanged.
+`decideCompensationApproval` now writes the compensation approval and, for reimbursement decisions only, updates the matching `module_submissions` row in the same database transaction. `listModuleSubmissions` prefers an existing audited reimbursement decision when rendering reimbursement rows, so already-approved claims are corrected without a data rewrite. The existing super-admin authorization and Accounts payment flow are unchanged.
 
 ## Database impact
 
-No migration. Existing `compensation_approvals` and `module_submissions` tables are updated atomically for new reimbursement decisions. Existing mismatched rows require a controlled data reconciliation if they must be corrected retroactively.
+No migration. Existing `compensation_approvals` and `module_submissions` tables are updated atomically for new reimbursement decisions. Existing mismatched rows are reconciled at read time; no production data rewrite is required.
 
 ## Testing and release
 
