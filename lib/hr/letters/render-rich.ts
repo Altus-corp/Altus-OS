@@ -114,48 +114,73 @@ async function entityLogoDataUri(entity: Entity): Promise<string | null> {
 /** Inline-image signed-URL TTL (1 hour is ample for a one-shot render). */
 const IMAGE_SIGNED_TTL_SECONDS = 60 * 60;
 
+/** Resolve a root-relative public asset without allowing path traversal. */
+async function publicAssetDataUri(ref: string): Promise<string | null> {
+  const relative = ref.replace(/^\/+/, "");
+  const base = path.resolve(publicDir);
+  const abs = path.resolve(base, relative);
+  if (abs !== base && !abs.startsWith(`${base}${path.sep}`)) return null;
+  return fileToDataUri(abs);
+}
+
 /**
  * Any inline letter <img> whose src is a private `documents`-bucket storage PATH
  * (i.e. not http/https/data/file) is resolved to a fresh signed URL so Chromium
- * can fetch it. Already-signed https URLs and data URIs are left untouched.
+ * can fetch it. Root-relative files shipped under `public/` are embedded first;
+ * this is important for `/signatures/*.png`, because the standalone email PDF
+ * has no Next.js origin from which Chromium could load that browser URL. Already
+ * signed https URLs and data URIs are left untouched.
  */
-async function resolveInlineImages(bodyHtml: string): Promise<string> {
+export async function resolveInlineImages(bodyHtml: string): Promise<string> {
   const srcRe = /(<img\b[^>]*?\bsrc\s*=\s*)(["'])(.*?)\2/gi;
 
-  // Collect the distinct storage paths that need signing.
+  // Public assets and private storage paths use different resolution rules. Keep
+  // the sets separate so a public signature is never sent to Supabase signing.
+  const publicRefs = new Set<string>();
   const paths = new Set<string>();
   for (const m of bodyHtml.matchAll(srcRe)) {
     const raw = (m[3] || "").trim();
     if (!raw) continue;
     if (/^(https?:|data:|file:|blob:)/i.test(raw)) continue;
-    paths.add(raw.replace(/^\/+/, ""));
+    if (raw.startsWith("/")) publicRefs.add(raw);
+    else paths.add(raw.replace(/^\/+/, ""));
   }
-  if (paths.size === 0) return bodyHtml;
+  if (publicRefs.size === 0 && paths.size === 0) return bodyHtml;
+
+  const publicAssets = new Map<string, string>();
+  await Promise.all(
+    [...publicRefs].map(async (ref) => {
+      const uri = await publicAssetDataUri(ref);
+      if (uri) publicAssets.set(ref, uri);
+      else paths.add(ref.replace(/^\/+/, ""));
+    }),
+  );
 
   const signed = new Map<string, string>();
-  try {
-    const { getSupabaseAdmin, DOCUMENTS_BUCKET } = await import("@/lib/supabase/admin");
-    const admin = getSupabaseAdmin();
-    await Promise.all(
-      [...paths].map(async (p) => {
-        try {
-          const { data } = await admin.storage
-            .from(DOCUMENTS_BUCKET)
-            .createSignedUrl(p, IMAGE_SIGNED_TTL_SECONDS);
-          if (data?.signedUrl) signed.set(p, data.signedUrl);
-        } catch {
-          /* leave unresolved — Chromium simply shows a broken image */
-        }
-      }),
-    );
-  } catch {
-    // Supabase admin unavailable → leave paths as-is.
-    return bodyHtml;
+  if (paths.size > 0) {
+    try {
+      const { getSupabaseAdmin, DOCUMENTS_BUCKET } = await import("@/lib/supabase/admin");
+      const admin = getSupabaseAdmin();
+      await Promise.all(
+        [...paths].map(async (p) => {
+          try {
+            const { data } = await admin.storage
+              .from(DOCUMENTS_BUCKET)
+              .createSignedUrl(p, IMAGE_SIGNED_TTL_SECONDS);
+            if (data?.signedUrl) signed.set(p, data.signedUrl);
+          } catch {
+            /* leave unresolved — Chromium simply shows a broken image */
+          }
+        }),
+      );
+    } catch {
+      // Supabase admin unavailable → public assets can still be embedded.
+    }
   }
 
   return bodyHtml.replace(srcRe, (whole, pre: string, q: string, src: string) => {
-    const key = (src || "").trim().replace(/^\/+/, "");
-    const url = signed.get(key);
+    const raw = (src || "").trim();
+    const url = publicAssets.get(raw) ?? signed.get(raw.replace(/^\/+/, ""));
     return url ? `${pre}${q}${url}${q}` : whole;
   });
 }

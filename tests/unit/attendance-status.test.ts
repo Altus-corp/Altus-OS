@@ -79,7 +79,7 @@ describe("computeDayCode", () => {
     const r = computeDayCode(
       { inAt:null, outAt:null, workedMinutes:24 * 60 },
       sched,
-      { isHoliday:true },
+      { isWeeklyOff:false, isHoliday:true },
       "23:59",
     );
     expect(r).toMatchObject({ code:"H", dayValue:1, workedMinutes:0 });
