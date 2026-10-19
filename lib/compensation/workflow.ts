@@ -243,8 +243,21 @@ export async function decideCompensationApproval(input: { kind: ApprovalKind; su
   const amount = Math.max(0, Math.round(input.amount * 100) / 100);
   if (input.status === "approved" && input.kind !== "attendance" && amount <= 0) return { ok: false as const, error: "Enter an approved amount greater than zero." };
   const now = new Date();
-  await db.insert(compensationApprovals).values({ kind: input.kind, subjectId: input.subjectId, employeeId: source.employeeId, periodMonth: source.periodMonth ? `${source.periodMonth.slice(0, 7)}-01` : null, payableAmount: amount.toFixed(2), status: input.status, decisionNote: input.note?.trim() || null, decidedById: input.actorId, decidedAt: now, updatedAt: now })
-    .onConflictDoUpdate({ target: [compensationApprovals.kind, compensationApprovals.subjectId], set: { payableAmount: amount.toFixed(2), status: input.status, decisionNote: input.note?.trim() || null, decidedById: input.actorId, decidedAt: now, updatedAt: now } });
+  await db.transaction(async (tx) => {
+    await tx.insert(compensationApprovals).values({ kind: input.kind, subjectId: input.subjectId, employeeId: source.employeeId, periodMonth: source.periodMonth ? `${source.periodMonth.slice(0, 7)}-01` : null, payableAmount: amount.toFixed(2), status: input.status, decisionNote: input.note?.trim() || null, decidedById: input.actorId, decidedAt: now, updatedAt: now })
+      .onConflictDoUpdate({ target: [compensationApprovals.kind, compensationApprovals.subjectId], set: { payableAmount: amount.toFixed(2), status: input.status, decisionNote: input.note?.trim() || null, decidedById: input.actorId, decidedAt: now, updatedAt: now } });
+
+    // Reimbursements still use module_submissions as their list/status source.
+    // Keep that legacy workflow status in lockstep with the audited approval
+    // row so the Approvals and Reimbursements pages cannot disagree.
+    if (input.kind === "reimbursement") {
+      const updated = await tx.update(moduleSubmissions)
+        .set({ status: input.status, decidedById: input.actorId, decidedAt: now, updatedAt: now })
+        .where(and(eq(moduleSubmissions.id, input.subjectId), eq(moduleSubmissions.module, "reimbursement")))
+        .returning({ id: moduleSubmissions.id });
+      if (updated.length === 0) throw new Error("Reimbursement submission was not found.");
+    }
+  });
   return { ok: true as const };
 }
 
