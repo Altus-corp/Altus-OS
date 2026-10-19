@@ -3,7 +3,7 @@
 - Date: 2026-10-17
 - Work item: `bugfix/letter-email-signature-assets`
 - Objective: Ensure signatures render in emailed HR-letter PDFs while preserving the existing on-screen and structured-PDF behavior.
-- Status: Implemented and tested locally; not pushed, merged, or deployed.
+- Status: Implemented; preview is ready. Production promotion is pending CI after a minimal test-fixture correction.
 
 ## Root cause
 
@@ -17,6 +17,7 @@ Rich/free-edit letters store signature images as root-relative public paths such
 
 - `lib/hr/letters/render-rich.ts`
 - `tests/unit/letter-rich-assets.test.ts`
+- `tests/unit/attendance-status.test.ts` (test-only typecheck fixture correction; no runtime behavior change)
 
 ## Database and credentials
 
@@ -27,6 +28,7 @@ None. No database rows, migrations, environment variables, credentials, or email
 - `tests/unit/letter-rich-assets.test.ts` and `tests/unit/letter-rich-entity.test.ts`: 6 tests passed.
 - ESLint on the changed renderer and test: passed.
 - `git diff --check`: passed.
+- GitHub CI initially failed on the existing attendance test because `DayContext.isWeeklyOff` was omitted; the fixture now supplies `isWeeklyOff:false`.
 
 ## Release and rollback
 
