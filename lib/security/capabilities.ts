@@ -338,6 +338,7 @@ const GRANTS: Readonly<Record<string, readonly SecurityCapability[]>> = {
     "delegated_access.grant_any",
     /** Changes the Subject and Client dropdowns (2026-09-15). */
     "task_rosters.manage",
+    "attendance.view_audit_log",
   ],
 
   /**
