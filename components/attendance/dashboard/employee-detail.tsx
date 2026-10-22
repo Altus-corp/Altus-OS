@@ -12,9 +12,7 @@ import {
   deleteCompOff,
 } from "@/app/(app)/attendance/dashboard/actions";
 import {
-  adminEditDayTimes,
-  adminUpsertPunch,
-  adminDeletePunch,
+  adminReplaceDaySessions,
 } from "@/app/(app)/attendance/actions";
 import { adminMarkLeave } from "@/app/(app)/attendance/leave/actions";
 import { fireToast } from "@/lib/toast";
@@ -455,12 +453,14 @@ function EditRow({
   onCancel: () => void;
   onDone: () => void | Promise<void>;
 }) {
-  const [inVal, setInVal] = useState(day.inAt ?? "");
-  const [outVal, setOutVal] = useState(day.outAt ?? "");
+  const initialSessions = displaySessions(day.punches ?? []).map((session) => ({
+    inHHmm: session.inAt ?? "",
+    outHHmm: session.outAt ?? "",
+  }));
+  const [sessions, setSessions] = useState(
+    initialSessions.length > 0 ? initialSessions : [{ inHHmm: "", outHHmm: "" }],
+  );
   const [reason, setReason] = useState<PunchReason>("correction");
-
-  const hadIn = day.inAt != null;
-  const hadOut = day.outAt != null;
 
   async function run(fn: () => Promise<{ ok: boolean; error?: string }>, okMsg: string) {
     setBusy(true);
@@ -479,74 +479,31 @@ function EditRow({
     }
   }
 
-  /** Save the times. Existing punches are edited; newly-supplied punches that
-   *  didn't exist before are created via upsert (carrying the reason). */
   async function save() {
-    const wantIn = inVal.trim();
-    const wantOut = outVal.trim();
-    if (wantIn && !TIME_RE.test(wantIn)) {
-      fireToast({ message: "Check-in must be HH:mm.", type: "error" });
-      return;
-    }
-    if (wantOut && !TIME_RE.test(wantOut)) {
-      fireToast({ message: "Check-out must be HH:mm.", type: "error" });
-      return;
-    }
-    if (!wantIn && !wantOut) {
-      fireToast({ message: "Enter a check-in or check-out time.", type: "error" });
-      return;
-    }
-
-    // Edit side(s) that already existed.
-    const editIn = hadIn && wantIn ? wantIn : undefined;
-    const editOut = hadOut && wantOut ? wantOut : undefined;
-    // Create side(s) that are newly supplied (no prior punch).
-    const addIn = !hadIn && wantIn ? wantIn : undefined;
-    const addOut = !hadOut && wantOut ? wantOut : undefined;
-
-    await run(async () => {
-      if (editIn || editOut) {
-        const res = await adminEditDayTimes({
-          employeeId,
-          logDate: day.logDate,
-          ...(editIn ? { inHHmm: editIn } : {}),
-          ...(editOut ? { outHHmm: editOut } : {}),
-        });
-        if (!res.ok) return res;
+    const populated = sessions.filter((session) => session.inHHmm.trim() || session.outHHmm.trim());
+    for (const [index, session] of populated.entries()) {
+      if (!TIME_RE.test(session.inHHmm.trim())) {
+        fireToast({ message: `Session ${index + 1} needs a valid check-in.`, type: "error" });
+        return;
       }
-      if (addIn) {
-        const res = await adminUpsertPunch({
-          employeeId,
-          logDate: day.logDate,
-          kind: "in",
-          timeHHmm: addIn,
-          reason,
-        });
-        if (!res.ok) return res;
+      if (session.outHHmm.trim() && !TIME_RE.test(session.outHHmm.trim())) {
+        fireToast({ message: `Session ${index + 1} has an invalid check-out.`, type: "error" });
+        return;
       }
-      if (addOut) {
-        const res = await adminUpsertPunch({
-          employeeId,
-          logDate: day.logDate,
-          kind: "out",
-          timeHHmm: addOut,
-          reason,
-        });
-        if (!res.ok) return res;
-      }
-      return { ok: true };
-    }, "Attendance updated.");
-  }
-
-  async function del(kind: "in" | "out") {
+    }
     await run(
-      () => adminDeletePunch({ employeeId, logDate: day.logDate, kind }),
-      kind === "in" ? "Check-in removed." : "Check-out removed.",
+      () => adminReplaceDaySessions({
+        employeeId,
+        logDate: day.logDate,
+        sessions: populated.map((session) => ({
+          inHHmm: session.inHHmm.trim(),
+          outHHmm: session.outHHmm.trim() || null,
+        })),
+        reason,
+      }),
+      "Attendance sessions updated.",
     );
   }
-
-  // Reason only matters when we're adding a brand-new punch.
-  const addingNew = (!hadIn && inVal.trim()) || (!hadOut && outVal.trim());
 
   return (
     <tr
@@ -559,26 +516,29 @@ function EditRow({
       >
         {dayLabel(day)}
       </td>
-      <td className="px-3 py-3 align-top">
-        <TimeInput value={inVal} onChange={setInVal} disabled={busy} label="Check-in" />
-        {hadIn && (
-          <DeleteLink disabled={busy} onClick={() => del("in")} />
-        )}
-      </td>
-      <td className="px-3 py-3 align-top">
-        <TimeInput value={outVal} onChange={setOutVal} disabled={busy} label="Check-out" />
-        {hadOut && (
-          <DeleteLink disabled={busy} onClick={() => del("out")} />
-        )}
-      </td>
-      <td className="px-3 py-3 align-top text-[12px] font-semibold text-ink-subtle">
-        {day.punches?.length ?? 0} punches
+      <td className="px-3 py-3 align-top" colSpan={3}>
+        <div className="space-y-2">
+          {sessions.map((session, index) => (
+            <div key={index} className="flex items-end gap-2 rounded-lg border border-hairline bg-surface-card p-2">
+              <span className="pb-2 text-[11px] font-bold text-ink-subtle">Session {index + 1}</span>
+              <TimeInput value={session.inHHmm} onChange={(value) => setSessions((rows) => rows.map((row, i) => i === index ? { ...row, inHHmm: value } : row))} disabled={busy} label="Check-in" />
+              <TimeInput value={session.outHHmm} onChange={(value) => setSessions((rows) => rows.map((row, i) => i === index ? { ...row, outHHmm: value } : row))} disabled={busy} label="Check-out" />
+              <button type="button" disabled={busy} aria-label={`Remove session ${index + 1}`} onClick={() => setSessions((rows) => rows.filter((_, i) => i !== index))} className="mb-1 inline-flex size-8 items-center justify-center rounded-md text-ink-subtle hover:bg-red-bg hover:text-red-deep disabled:opacity-50">
+                <Trash2 size={14} />
+              </button>
+            </div>
+          ))}
+          {sessions.length < 3 && (
+            <button type="button" disabled={busy} onClick={() => setSessions((rows) => [...rows, { inHHmm: "", outHHmm: "" }])} className="inline-flex items-center gap-1.5 rounded-md border border-hairline px-2.5 py-1.5 text-[12px] font-semibold text-ink-soft hover:text-ink-strong disabled:opacity-50">
+              <Plus size={13} /> Add session
+            </button>
+          )}
+        </div>
       </td>
       <td className="px-3 py-3 align-top" colSpan={2}>
-        {addingNew && (
           <label className="block">
             <span className="block text-[10px] uppercase tracking-wide font-bold text-ink-subtle mb-1">
-              Reason (new punch)
+              Correction reason
             </span>
             <select
               value={reason}
@@ -593,7 +553,6 @@ function EditRow({
               ))}
             </select>
           </label>
-        )}
       </td>
       <td className="px-3 py-3 align-top" colSpan={2}>
         <div className="flex items-center justify-end gap-1.5">

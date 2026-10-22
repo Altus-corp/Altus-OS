@@ -3,6 +3,7 @@ import {
   AdminUpsertPunch,
   AdminEditDayTimes,
   AdminDeletePunch,
+  AdminReplaceDaySessions,
 } from "@/lib/validators/attendance";
 
 const EMP = "11111111-1111-4111-8111-111111111111";
@@ -142,5 +143,59 @@ describe("AdminDeletePunch", () => {
       kind: "out",
     });
     expect(r.success).toBe(false);
+  });
+});
+
+describe("AdminReplaceDaySessions", () => {
+  const base = { employeeId: EMP, logDate: "2026-10-22", reason: "correction" as const };
+
+  it("accepts three ordered attendance sessions", () => {
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: [
+        { inHHmm: "09:30", outHHmm: "12:00" },
+        { inHHmm: "12:30", outHHmm: "16:00" },
+        { inHHmm: "16:15", outHHmm: "20:00" },
+      ],
+    }).success).toBe(true);
+  });
+
+  it("allows only the final session to remain open", () => {
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: [
+        { inHHmm: "09:30", outHHmm: null },
+        { inHHmm: "12:30", outHHmm: "16:00" },
+      ],
+    }).success).toBe(false);
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: [
+        { inHHmm: "09:30", outHHmm: "12:00" },
+        { inHHmm: "12:30", outHHmm: null },
+      ],
+    }).success).toBe(true);
+  });
+
+  it("rejects a fourth, overlapping, reversed, or impossible session", () => {
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: Array.from({ length: 4 }, () => ({ inHHmm: "09:00", outHHmm: "10:00" })),
+    }).success).toBe(false);
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: [
+        { inHHmm: "09:00", outHHmm: "12:00" },
+        { inHHmm: "11:59", outHHmm: "13:00" },
+      ],
+    }).success).toBe(false);
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: [{ inHHmm: "12:00", outHHmm: "11:00" }],
+    }).success).toBe(false);
+    expect(AdminReplaceDaySessions.safeParse({
+      ...base,
+      sessions: [{ inHHmm: "29:00", outHHmm: null }],
+    }).success).toBe(false);
   });
 });

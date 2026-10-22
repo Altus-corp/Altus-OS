@@ -49,6 +49,51 @@ export const AdminDeletePunch = z
   .strict();
 export type AdminDeletePunchInput = z.infer<typeof AdminDeletePunch>;
 
+const sessionTimeField = timeField.refine((value) => {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours != null && minutes != null && hours >= 0 && hours <= 23 && minutes >= 0 && minutes <= 59;
+}, "Enter a real 24-hour time");
+
+const AdminAttendanceSession = z.object({
+  inHHmm: sessionTimeField,
+  outHHmm: sessionTimeField.nullable(),
+});
+
+/** Authorized report editor replaces one day's ordered attendance sessions. */
+export const AdminReplaceDaySessions = z
+  .object({
+    employeeId: z.string().uuid(),
+    logDate: dateField,
+    sessions: z.array(AdminAttendanceSession).max(3, "A day can contain at most 3 sessions."),
+    reason: z.enum(PUNCH_REASONS),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    let previousOut = -1;
+    value.sessions.forEach((session, index) => {
+      const minutes = (time: string) => {
+        const [hours, mins] = time.split(":").map(Number);
+        return (hours ?? 0) * 60 + (mins ?? 0);
+      };
+      const start = minutes(session.inHHmm);
+      if (start <= previousOut) {
+        ctx.addIssue({ code: "custom", path: ["sessions", index, "inHHmm"], message: "Sessions must be in time order and cannot overlap." });
+      }
+      if (session.outHHmm == null) {
+        if (index !== value.sessions.length - 1) {
+          ctx.addIssue({ code: "custom", path: ["sessions", index, "outHHmm"], message: "Only the final session may be left open." });
+        }
+        return;
+      }
+      const end = minutes(session.outHHmm);
+      if (end <= start) {
+        ctx.addIssue({ code: "custom", path: ["sessions", index, "outHHmm"], message: "Check-out must be later than check-in." });
+      }
+      previousOut = end;
+    });
+  });
+export type AdminReplaceDaySessionsInput = z.infer<typeof AdminReplaceDaySessions>;
+
 /**
  * Admin sets an employee's attendance schedule (Task A5). `weeklyOff` is an
  * int 0..6 (0=Sun). The four time overrides are optional HH:mm strings; pass

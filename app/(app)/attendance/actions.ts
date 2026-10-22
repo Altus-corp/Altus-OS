@@ -46,6 +46,7 @@ import {
   AdminUpsertPunch,
   AdminEditDayTimes,
   AdminDeletePunch,
+  AdminReplaceDaySessions,
 } from "@/lib/validators/attendance";
 import { getSupabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/supabase/admin";
 import { withTimeout } from "@/lib/db/with-timeout";
@@ -914,6 +915,131 @@ export async function adminEditDayTimes(
     }
   });
   revalidateAttendanceAdmin();
+  return { ok: true };
+}
+
+/**
+ * Replace one employee/day's complete Session 1-3 ledger from the Attendance
+ * Report. Authorization is derived on the server for every existing punch and
+ * for the replacement; the UI grants nothing by rendering the editor.
+ */
+export async function adminReplaceDaySessions(input: unknown): Promise<ActionResult> {
+  const me = await requireUser();
+  const limited = rateLimitOrError(me.id, "write");
+  if (limited) return limited;
+
+  const parsed = AdminReplaceDaySessions.safeParse(input);
+  if (!parsed.success) {
+    return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid sessions" };
+  }
+  const { employeeId, logDate, sessions, reason } = parsed.data;
+  const editable = await assertMonthEditable(logDate);
+  if (!editable.ok) return editable;
+  const tz = await targetTz(employeeId);
+  if (!tz) return { ok: false, error: "Employee not found." };
+
+  const existing = await db
+    .select({ id: attendanceLogs.id, kind: attendanceLogs.kind, loggedAt: attendanceLogs.loggedAt })
+    .from(attendanceLogs)
+    .where(and(eq(attendanceLogs.employeeId, employeeId), eq(attendanceLogs.logDate, logDate)))
+    .orderBy(attendanceLogs.loggedAt);
+
+  const deleteAuth = [];
+  for (const punch of existing) {
+    const auth = await authorizeAttendanceMutation({
+      actor: me,
+      targetEmployeeId: employeeId,
+      logDate,
+      action: "delete",
+      existingPunchAt: punch.loggedAt,
+    });
+    if (!auth.ok) return auth;
+    deleteAuth.push({ punch, auth });
+  }
+  const createAuth = await authorizeAttendanceMutation({
+    actor: me,
+    targetEmployeeId: employeeId,
+    logDate,
+    action: "create",
+    existingPunchAt: null,
+  });
+  if (!createAuth.ok) return createAuth;
+
+  const replacement = sessions.flatMap((session) => [
+    { kind: "in" as const, timeHHmm: session.inHHmm },
+    ...(session.outHHmm ? [{ kind: "out" as const, timeHHmm: session.outHHmm }] : []),
+  ]);
+
+  let inserted: Array<{ id: string; kind: "in" | "out"; loggedAt: Date }> = [];
+  try {
+    inserted = await db.transaction(async (tx) => {
+      await tx.delete(attendanceLogs).where(
+        and(eq(attendanceLogs.employeeId, employeeId), eq(attendanceLogs.logDate, logDate)),
+      );
+      if (replacement.length === 0) return [];
+      return tx
+        .insert(attendanceLogs)
+        .values(replacement.map((punch) => ({
+          employeeId,
+          logDate,
+          kind: punch.kind,
+          loggedAt: zonedWallClockToUtc(logDate, punch.timeHHmm, tz),
+          source: "admin" as const,
+          reason,
+          recordedById: me.id,
+          verifyMethod: "none" as const,
+        })))
+        .returning({ id: attendanceLogs.id, kind: attendanceLogs.kind, loggedAt: attendanceLogs.loggedAt });
+    });
+  } catch (err) {
+    return { ok: false, error: `DB: ${err instanceof Error ? err.message : String(err)}` };
+  }
+
+  await auditPunch(me.id, employeeId, "attendance_sessions_replace", {
+    logDate,
+    reason,
+    before: existing.map((p) => ({ kind: p.kind, time: punchTimeLabel(p.loggedAt, tz) })),
+    after: replacement,
+  });
+  for (const { punch, auth } of deleteAuth) {
+    if (!isPrivilegedChange(auth.context)) continue;
+    await recordAttendanceAudit({
+      attendanceLogId: null,
+      employeeId,
+      actorId: me.id,
+      action: "delete",
+      attendanceDate: logDate,
+      punchKind: punch.kind,
+      oldValue: punchTimeLabel(punch.loggedAt, tz),
+      newValue: null,
+      reason,
+      authorization: auth,
+    });
+  }
+  for (const punch of inserted) {
+    if (!isPrivilegedChange(createAuth.context)) continue;
+    await recordAttendanceAudit({
+      attendanceLogId: punch.id,
+      employeeId,
+      actorId: me.id,
+      action: "create",
+      attendanceDate: logDate,
+      punchKind: punch.kind,
+      oldValue: null,
+      newValue: punchTimeLabel(punch.loggedAt, tz),
+      reason,
+      authorization: createAuth,
+    });
+  }
+  afterResponse(async () => {
+    const target = await targetForNotify(employeeId);
+    if (target) {
+      await notifyOnDayFinalized(target, logDate);
+      await notifyAdminLateDeduction(target, logDate);
+    }
+  });
+  revalidateAttendanceAdmin();
+  revalidatePath("/attendance");
   return { ok: true };
 }
 

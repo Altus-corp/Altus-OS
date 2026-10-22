@@ -146,7 +146,7 @@ describe("how a forgotten logout grades", () => {
     const source = readFileSync("app/(app)/attendance/actions.ts", "utf8");
     const editAction = source.slice(
       source.indexOf("export async function adminEditDayTimes"),
-      source.indexOf("export async function adminDeletePunch"),
+      source.indexOf("export async function adminReplaceDaySessions"),
     );
     expect(editAction.match(/recordedById: me\.id/g)).toHaveLength(2);
   });
