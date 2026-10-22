@@ -1,8 +1,9 @@
 import { db } from "@/lib/db";
 import { attendanceLogs } from "@/db/schema";
+import { and, eq } from "drizzle-orm";
 import { localDateString } from "@/lib/format";
 import { distanceMeters, evaluateGeofence } from "@/lib/geo";
-import { withTimeout, DbTimeoutError } from "@/lib/db/with-timeout";
+import { withRetry, withTimeout, DbTimeoutError } from "@/lib/db/with-timeout";
 import type { getOrgSettings } from "@/lib/queries/org-settings";
 
 type OrgSettings = Awaited<ReturnType<typeof getOrgSettings>>;
@@ -79,6 +80,45 @@ export async function insertPunchRow(
   const tz = actor.timezone || "Asia/Kolkata";
   const today = localDateString(tz);
   const { kind, note, location, distanceM } = fields;
+
+  // Enforce the day sequence in the shared writer, not only in the UI. Both
+  // the web action and native API call this function, and a crafted/stale
+  // client must not be able to create the out-only day shown in the admin
+  // dashboard. Read both possible rows so duplicate messages remain friendly
+  // and an already-corrupt out-only day cannot be made more confusing.
+  const existing = await withRetry(
+    () =>
+      db
+        .select({ kind: attendanceLogs.kind })
+        .from(attendanceLogs)
+        .where(
+          and(
+            eq(attendanceLogs.employeeId, actor.id),
+            eq(attendanceLogs.logDate, today),
+          ),
+        ),
+    {
+      attempts: 3,
+      timeoutMs: [6000, 10000, 14000],
+      label: "punch-sequence-read",
+    },
+  );
+  const existingKinds = new Set(existing.map((row) => row.kind));
+  if (existingKinds.has(kind)) {
+    return {
+      ok: false,
+      error: kind === "in" ? "You already checked in today." : "You already checked out today.",
+    };
+  }
+  if (kind === "out" && !existingKinds.has("in")) {
+    return { ok: false, error: "Check in first before checking out." };
+  }
+  if (kind === "in" && existingKinds.has("out")) {
+    return {
+      ok: false,
+      error: "Today's checkout has no matching check-in. Ask an attendance manager to correct it.",
+    };
+  }
 
   const values = {
     employeeId: actor.id,
