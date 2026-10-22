@@ -3,7 +3,7 @@
 - Date: 2026-10-22
 - Branch: `feature/attendance-report-session-editor`
 - Objective: Let authorized attendance managers manage up to three daily punch sessions per employee from the Attendance Report.
-- Status: Implemented locally; preview not yet deployed.
+- Status: Implemented, tested, pushed, and deployed to Vercel Preview.
 
 ## Current behavior and root cause
 
@@ -41,5 +41,9 @@ Ordinary employees receive no new report write access. The server action calls t
 ## Deployment and rollback
 
 - No migration.
+- Feature commit: `1d51e917`.
+- Preview deployment: `dpl_E64X3E1iRFzhUrmM4XYg1PsDpZZt`.
+- Preview URL: `https://altus-jwtlu8zme-altus-corp1.vercel.app`.
+- Vercel reported the remote Next.js production build `READY`; existing NFT tracing warnings remain unrelated to this feature.
 - No production deployment authorized.
 - Rollback: revert this feature commit; existing punches remain intact unless an authorized manager explicitly saved a day through the new editor.
