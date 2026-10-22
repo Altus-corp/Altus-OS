@@ -3,7 +3,7 @@
 - Date: 2026-10-22
 - Work item/branch: `bugfix/attendance-punch-sequence`
 - Objective: Prevent self-service attendance from recording a checkout without a matching check-in.
-- Status: Implemented and locally regression-tested; not pushed or deployed.
+- Status: Implemented, regression-tested, pushed, and deployed to Vercel Preview.
 
 ## Current behavior and root cause
 
@@ -43,7 +43,11 @@ The reported repeated “first login/first logout” message is not changed here
 
 ## Deployment and rollback
 
-- No deployment performed.
 - GitHub CLI authentication was verified as `Altus-corp` before the preview push.
 - Vercel CLI authentication was verified as `manan-8621`; this workspace is linked to the existing `altus-os` project.
+- Code commit: `cff09b084a25ff14dbe9dd964cb486f0582f961d`
+- Preview deployment: `dpl_BTwSPGKK3NkEkag2G969H8bL5bgn`
+- Preview URL: `https://altus-8ph1basbu-altus-corp1.vercel.app`
+- Vercel reported the deployment `READY`; the remote Next.js production build completed successfully with pre-existing NFT tracing warnings.
+- Production was not deployed or promoted.
 - Rollback is the removal of the sequence pre-read/check and its focused test; no data rollback is required.
