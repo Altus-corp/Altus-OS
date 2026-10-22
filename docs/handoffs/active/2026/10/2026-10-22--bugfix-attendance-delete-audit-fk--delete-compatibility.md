@@ -3,7 +3,7 @@
 - Date: 2026-10-22
 - Branch: `bugfix/attendance-delete-audit-fk`
 - Objective: Restore authorized attendance deletion without weakening the immutable audit trail.
-- Status: Implemented and validated locally; preview pending.
+- Status: Implemented, validated, pushed, and built on Vercel Preview; database migration not applied.
 
 ## Root cause
 
@@ -34,6 +34,11 @@ No authorization rules change. Attendance deletion still passes the existing ser
 
 ## Remaining work
 
-- Commit and push the bugfix branch.
-- Confirm the Vercel preview build succeeds with its configured environment.
 - Apply migration 0271 through the approved database release process before functional deletion/session-save verification. Deploying application code alone cannot remove the existing production constraint.
+
+## Preview
+
+- Commit: `ac0d80bf`.
+- Deployment: `Eh3nEofMJNBCKFySRWoqjumM8vAQ`.
+- URL: `https://altus-kdf58t9lb-altus-corp1.vercel.app`.
+- Remote Next.js build completed successfully in the existing `altus-os` project.
