@@ -45,5 +45,7 @@ Ordinary employees receive no new report write access. The server action calls t
 - Preview deployment: `dpl_E64X3E1iRFzhUrmM4XYg1PsDpZZt`.
 - Preview URL: `https://altus-jwtlu8zme-altus-corp1.vercel.app`.
 - Vercel reported the remote Next.js production build `READY`; existing NFT tracing warnings remain unrelated to this feature.
-- No production deployment authorized.
+- Release approval: explicitly approved in this task conversation on 2026-10-22 after preview review.
+- Approved code commit: `1d51e917` (the following commit only updates this handoff).
+- Production release SHA and deployment URL: pending merge and deployment; update immediately after release.
 - Rollback: revert this feature commit; existing punches remain intact unless an authorized manager explicitly saved a day through the new editor.
