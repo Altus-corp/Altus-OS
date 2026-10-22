@@ -434,9 +434,9 @@ export async function wipeAllAttendance(): Promise<
       // Adding it here would not work in any case: migration 0215 installs
       // BEFORE DELETE and BEFORE TRUNCATE triggers that raise unconditionally,
       // so the whole transaction — every table above it included — would roll
-      // back. The audit rows survive; their `attendance_log_id` becomes NULL by
-      // the fk's ON DELETE SET NULL, and `attendance_date` + `punch_kind` keep
-      // each entry readable without it.
+      // back. The audit rows survive and keep the historical punch UUID;
+      // `attendance_date` + `punch_kind` keep each entry readable after the
+      // live punch row is gone.
     });
   } catch (err: unknown) {
     // `dbErrorMessage` and not `err.message`: drizzle's wrapper message is only

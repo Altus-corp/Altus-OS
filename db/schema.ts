@@ -3536,15 +3536,11 @@ export const attendanceAuditLog = pgTable(
   "attendance_audit_log",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    /** The punch row. NULLABLE + set-null on delete: a DELETE action's whole
-     *  point is that the row is gone, and an audit trail that vanished with the
-     *  record it describes would be worthless exactly when it matters. */
-    attendanceLogId: uuid("attendance_log_id").references(
-      (): AnyPgColumn => attendanceLogs.id,
-      {
-        onDelete: "set null",
-      },
-    ),
+    /** Historical punch UUID. Deliberately not a foreign key (migration 0271):
+     *  the audit row is immutable, so ON DELETE SET NULL would itself be a
+     *  forbidden audit-row update. Keeping the UUID preserves traceability
+     *  after an authorized correction deletes the live punch. */
+    attendanceLogId: uuid("attendance_log_id"),
     /** WHOSE attendance changed. */
     employeeId: uuid("employee_id")
       .notNull()
