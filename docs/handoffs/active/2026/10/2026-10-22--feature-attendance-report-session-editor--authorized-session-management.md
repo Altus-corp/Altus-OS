@@ -47,5 +47,8 @@ Ordinary employees receive no new report write access. The server action calls t
 - Vercel reported the remote Next.js production build `READY`; existing NFT tracing warnings remain unrelated to this feature.
 - Release approval: explicitly approved in this task conversation on 2026-10-22 after preview review.
 - Approved code commit: `1d51e917` (the following commit only updates this handoff).
-- Production release SHA and deployment URL: pending merge and deployment; update immediately after release.
+- Release PR: `Altus-corp/Altus-OS#26`; CI passed and the PR was merged normally.
+- Production release SHA: `f9f849323a5ba64c4da874592b4a8927692458d9`.
+- Production deployment: `dpl_DcA5TqMvf1uYCJCjxSGc95biEM7Q` (`READY`).
+- Production alias: `https://os.altuscorp.in`.
 - Rollback: revert this feature commit; existing punches remain intact unless an authorized manager explicitly saved a day through the new editor.
