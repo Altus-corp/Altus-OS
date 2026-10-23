@@ -3,7 +3,7 @@
 - Date: 2026-10-23
 - Branch: `bugfix/attendance-stale-session-fold`
 - Objective: Prevent an unmatched historical check-in from corrupting all later Attendance Report days.
-- Status: Implemented and focused validation passed; preview pending.
+- Status: Implemented, validated, and deployed to preview; production release pending approval.
 
 ## Root cause
 
@@ -23,12 +23,21 @@ None. No attendance rows, migrations, grading thresholds, permissions, or author
 - Passed: `pnpm.cmd exec vitest run tests/unit/attendance-punch-pairs.test.ts tests/unit/forgotten-logout.test.ts tests/unit/attendance-status.test.ts tests/unit/october-attendance-policy.test.ts` (4 files, 46 tests).
 - Passed: `pnpm.cmd exec eslint lib/attendance/punch-pairs.ts tests/unit/attendance-punch-pairs.test.ts`.
 - Passed: `git diff --check` (line-ending notices only on Windows).
+- Passed: Vercel preview production build (deployment ready).
 - Blocked by local dependency state: `pnpm.cmd typecheck` cannot resolve `nodemailer` from `lib/email/transport.ts`. Both `nodemailer` and its type package are already declared in `package.json` and `pnpm-lock.yaml`; this patch does not touch email or dependencies.
 
 ## Known issues and next steps
 
-- Push the bugfix branch and verify its Vercel preview before production release.
+- Verify the authenticated Attendance Report workflow in the preview before production release.
 - The correction changes report interpretation only; historical punch rows remain intact for audit and any later admin correction.
+
+## Release evidence
+
+- Code commit: `49d73027`
+- Preview: `https://altus-g38nko9j2-altus-corp1.vercel.app`
+- Vercel deployment: `dpl_6hkFuv2KicZjvjy7uUku5mLeA3wM` (`READY`)
+- Database migration: None.
+- Production deployment: Not performed.
 
 ## Rollback
 
