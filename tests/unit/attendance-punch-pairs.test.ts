@@ -71,4 +71,30 @@ describe("attendance punch pairs", () => {
       { inAt: "18:02", outAt: "22:52", workedMinutes: 290 },
     ]);
   });
+  it("properly closes an auto-close punch at the same timestamp without leaking to next day", () => {
+    const days = foldPunchSessions([
+      { kind: "in", loggedAt: at("2026-10-23T05:05:00Z") },
+      { kind: "out", loggedAt: at("2026-10-23T05:05:00Z"), source: "admin", reason: "forgot", recordedById: null },
+      { kind: "in", loggedAt: at("2026-10-24T04:53:00Z") },
+      { kind: "out", loggedAt: at("2026-10-24T14:00:00Z") },
+    ], "Asia/Kolkata");
+
+    const fri = days.get("2026-10-23");
+    expect(fri).toMatchObject({
+      firstInAt: "10:35",
+      lastOutAt: "10:35",
+      workedMinutes: 0,
+      autoClosed: true,
+      openInAt: null,
+    });
+
+    const sat = days.get("2026-10-24");
+    expect(sat).toMatchObject({
+      firstInAt: "10:23",
+      lastOutAt: "19:30",
+      workedMinutes: 547,
+      autoClosed: false,
+      openInAt: null,
+    });
+  });
 });

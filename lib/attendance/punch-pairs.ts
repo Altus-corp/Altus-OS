@@ -161,7 +161,13 @@ export function foldPunchSessions(
     }
 
     slot.lastOutAt = timeInTimeZone(event.loggedAt, timeZone);
-    if (!open || event.loggedAt <= open.loggedAt) continue;
+    if (!open || event.loggedAt < open.loggedAt) continue;
+
+    if (event.loggedAt.getTime() === open.loggedAt.getTime()) {
+      if (isAutoClosed(event)) dayFor(dateInTimeZone(open.loggedAt, timeZone)).autoClosed = true;
+      open = null;
+      continue;
+    }
 
     let cursor = open.loggedAt;
     while (cursor < event.loggedAt) {
