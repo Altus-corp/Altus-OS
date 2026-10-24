@@ -1,30 +1,27 @@
-# Handoff: Top Navbar Auto-Hide with Configurable Timer
+# Handoff: Module Navigation Tray Auto-Hide with Configurable Timer
 
 - **Date**: 2026-10-24
 - **Branch**: `feature/navbar-autohide-timer`
-- **Objective**: Automatically collapse / hide the top navigation bar (`AuraTopBar`) after the cursor leaves it, with a configurable countdown interval (default 5 seconds, configurable via `NEXT_PUBLIC_NAVBAR_AUTOHIDE_SECONDS`).
+- **Objective**: Auto-hide the expanded module navigation tray (`ModuleFooter` / `module-top-nav`) after the cursor leaves it, with a configurable countdown interval (default 5 seconds, configurable via `NEXT_PUBLIC_NAVBAR_AUTOHIDE_SECONDS`), while keeping the top bar (Search, Bell, Profile, +) permanently visible.
 
 ---
 
 ## Summary of Work Completed
 
-1. **Auto-Hide Interaction & Timer**:
-   - Added state (`visible`, `timerRef`, `headerRef`) and event listeners (`onMouseEnter`, `onMouseLeave`, `onFocus`, `onBlur`) to `AuraTopBar` in [aura-top-bar.tsx](file:///c:/Users/Suryakant%20Patil/Documents/Projects/wms-main/components/layout/aura-top-bar.tsx).
-   - When cursor hovers over the navbar or top trigger area, any pending hide countdown is cancelled immediately and the navbar is displayed.
-   - When cursor moves away from the navbar, a countdown timer starts for the configured duration (default: 5 seconds).
-   - When the countdown finishes, the topbar collapses smoothly out of view.
-   - Added `isInteractiveOverlayOpen` check in [navbar-autohide.ts](file:///c:/Users/Suryakant%20Patil/Documents/Projects/wms-main/lib/layout/navbar-autohide.ts) to ensure the bar does NOT close if an input is focused or a dialog / popover / menu is currently open.
-   - Added a top-edge invisible sensor strip (`.aura-topbar-hover-zone`) at the top of the viewport (`h-3 z-[65]`) so hovering the top edge instantly restores the navbar.
+1. **Top Bar (Search, Bell, Profile, +) Remains Always Visible**:
+   - `AuraTopBar` remains permanently mounted and pinned across all screens without auto-hiding.
 
-2. **Configuration from Environment Variable**:
+2. **Module Navigation Tray Auto-Hide Timer**:
+   - When hovering the top chevron or the top edge of the screen, the full module switcher tray (`module-top-nav`) expands.
+   - When the cursor moves away from the tray, a countdown timer starts (default 5 seconds, read from `NEXT_PUBLIC_NAVBAR_AUTOHIDE_SECONDS` or `NEXT_PUBLIC_NAVBAR_TIMEOUT_SECONDS`).
+   - If the cursor moves back onto the module tray before the timer finishes, the timer is cleared and the tray remains open.
+   - Once the timer expires, the tray smoothly collapses back to the compact chevron handle.
+
+3. **Configuration from Environment Variable**:
    - Reads `NEXT_PUBLIC_NAVBAR_AUTOHIDE_SECONDS` (with fallback to `NEXT_PUBLIC_NAVBAR_TIMEOUT_SECONDS`).
    - Defaults to `5` seconds if unset or non-numeric.
-   - Setting to `0` or negative disables the auto-hide timer completely (keeps navbar always visible).
+   - Setting to `0` or negative keeps the quick 160ms close behavior.
    - Documented in [.env.example](file:///c:/Users/Suryakant%20Patil/Documents/Projects/wms-main/.env.example).
-
-3. **Smooth Transitions & Sticky Alignment**:
-   - In [aura.css](file:///c:/Users/Suryakant%20Patil/Documents/Projects/wms-main/app/aura.css), added `.aura-topbar[data-hidden="true"]` rules: `transform: translateY(-100%); margin-top: -56px; opacity: 0; pointer-events: none;` with smooth cubic-bezier transitions.
-   - In [globals.css](file:///c:/Users/Suryakant%20Patil/Documents/Projects/wms-main/app/globals.css), updated `--app-topbar-h` to `0px` when `body:has(.app-topbar[data-hidden="true"])` and added smooth transition for `.sticky-below-topbar` elements so page headers seamlessly glide into place.
 
 4. **Testing**:
    - Created [navbar-autohide.test.ts](file:///c:/Users/Suryakant%20Patil/Documents/Projects/wms-main/tests/unit/navbar-autohide.test.ts).
@@ -34,10 +31,8 @@
 
 ## Changed Files
 
-- `components/layout/aura-top-bar.tsx`
+- `components/layout/module-footer.tsx`
 - `lib/layout/navbar-autohide.ts`
-- `app/aura.css`
-- `app/globals.css`
 - `.env.example`
 - `tests/unit/navbar-autohide.test.ts`
 - `docs/handoffs/active/2026/10/2026-10-24--feature-navbar-autohide-timer.md`
@@ -48,14 +43,3 @@
 
 - `pnpm exec vitest run tests/unit/navbar-autohide.test.ts` (6 passed)
 - `pnpm exec vitest run tests/unit/attendance-punch-pairs.test.ts` (5 passed)
-
----
-
-## Preview Deployment
-
-- **Deployment ID**: `dpl_BvFPA74dyRHXRJqEqZaTVSuySp9E`
-- **Preview URL**: `https://altus-9m0du5lmw-altus-corp1.vercel.app`
-- **Inspector URL**: `https://vercel.com/altus-corp1/altus-os/Fh9rAaiizCfCd6p69kPhTqg4Xg1N`
-- **Status**: `READY`
-- **Branch**: `feature/navbar-autohide-timer`
-- **PR**: https://github.com/Altus-corp/Altus-OS/pull/30

@@ -15,7 +15,6 @@ import { MODULE_THEME } from "@/lib/module-theme";
 import { workspaceForPath, type WorkspaceId } from "@/lib/workspaces";
 import { tabsAndMore, type AuraRoom } from "@/lib/aura-rooms";
 import { locateHrRoute } from "@/lib/hr/console-nav";
-import { getNavbarAutoHideDelayMs, isInteractiveOverlayOpen } from "@/lib/layout/navbar-autohide";
 import { ModuleSectionTitle } from "@/components/layout/module-section-title";
 
 /**
@@ -260,70 +259,18 @@ export function AuraTopBar({
   // centre should reveal the rest of the rooms, rather than making people
   // discover that only the tiny chevron beside "More" is interactive.
   const [workspaceNavHovered, setWorkspaceNavHovered] = React.useState(false);
-  const [visible, setVisible] = React.useState(true);
-  const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const headerRef = React.useRef<HTMLElement | null>(null);
-  const delayMs = React.useMemo(() => getNavbarAutoHideDelayMs(), []);
-  const autoHideEnabled = delayMs > 0;
-
-  const clearHideTimer = React.useCallback(() => {
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-  }, []);
-
-  const scheduleHide = React.useCallback(() => {
-    clearHideTimer();
-    if (!autoHideEnabled) return;
-    timerRef.current = setTimeout(() => {
-      if (isInteractiveOverlayOpen(headerRef.current)) {
-        scheduleHide();
-        return;
-      }
-      setVisible(false);
-    }, delayMs);
-  }, [clearHideTimer, autoHideEnabled, delayMs]);
-
-  const showBar = React.useCallback(() => {
-    clearHideTimer();
-    setVisible(true);
-  }, [clearHideTimer]);
-
-  React.useEffect(() => {
-    scheduleHide();
-    return clearHideTimer;
-  }, [scheduleHide, clearHideTimer]);
-
 
   return (
     // Phones already carry a fixed 56px bar from DashboardSidebar, so off the
     // dashboard this one hides rather than eating a third of a small screen.
-    <>
-      <div
-        className="aura-topbar-hover-zone fixed top-0 left-0 right-0 h-3 z-[65]"
-        style={{ pointerEvents: visible ? "none" : "auto" }}
-        aria-hidden="true"
-        onMouseEnter={showBar}
-      />
-      <header
-        ref={headerRef}
-        data-hidden={!visible ? "true" : undefined}
-        onMouseEnter={showBar}
-        onMouseLeave={scheduleHide}
-        onFocus={showBar}
-        onBlur={(e) => {
-          if (!headerRef.current?.contains(e.relatedTarget as Node)) {
-            scheduleHide();
-          }
-        }}
-        className={[
-          "aura-topbar app-topbar",
-          isHub ? "" : "max-md:hidden",
-          hasHrConsoleRail ? "aura-topbar-with-console-rail" : "",
-        ]
-          .filter(Boolean)
-          .join(" ")}
+    <header
+      className={[
+        "aura-topbar app-topbar",
+        isHub ? "" : "max-md:hidden",
+        hasHrConsoleRail ? "aura-topbar-with-console-rail" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
 
       {onDashboard && (
@@ -453,7 +400,6 @@ export function AuraTopBar({
         </div>
       </div>
     </header>
-    </>
   );
 }
 
