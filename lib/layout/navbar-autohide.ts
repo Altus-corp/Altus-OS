@@ -32,7 +32,7 @@ export function isInteractiveOverlayOpen(headerEl: HTMLElement | null): boolean 
   if (typeof document === "undefined") return false;
   if (headerEl && headerEl.contains(document.activeElement)) return true;
   const activeOverlay = document.querySelector(
-    '[data-radix-popper-content-wrapper], [role="dialog"], [role="menu"][data-state="open"]',
+    '.aura-topbar [data-open="true"], [data-radix-menu-content][data-state="open"], [data-radix-dialog-content][data-state="open"]',
   );
   return Boolean(activeOverlay);
 }
