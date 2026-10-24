@@ -46,11 +46,18 @@
 
 ---
 
-## Preview Deployment
+## Deployments
 
+### Preview Deployment
 - **Deployment ID**: `dpl_7n7WxqAvJEo9m9d6YtRsUmTcBopN`
 - **Preview URL**: https://altus-ivh1w9lno-altus-corp1.vercel.app
 - **Inspector URL**: https://vercel.com/altus-corp1/altus-os/7n7WxqAvJEo9m9d6YtRsUmTcBopN
 - **Status**: `READY`
-- **Branch**: `feature/navbar-autohide-timer`
-- **PR**: https://github.com/Altus-corp/Altus-OS/pull/30
+
+### Production Release
+- **Production URL**: https://os.altuscorp.in
+- **Deployment ID**: `dpl_67FnzDp5B1WuqXJjEzshWtpMLeya`
+- **Deployment URL**: https://altus-262xsnsc7-altus-corp1.vercel.app
+- **Inspector URL**: https://vercel.com/altus-corp1/altus-os/67FnzDp5B1WuqXJjEzshWtpMLeya
+- **Production Commit SHA**: `36267c0dd25dd141f6ea1da8f0cfb41426a5c32c` (PR #31 merged into `main`)
+- **Status**: `READY`
