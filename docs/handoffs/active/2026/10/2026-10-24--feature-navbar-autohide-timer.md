@@ -53,8 +53,8 @@
 
 ## Preview Deployment
 
-- **Deployment ID**: `dpl_Fh9rAaiizCfCd6p69kPhTqg4Xg1N`
-- **Preview URL**: `https://altus-nqbcruuqr-altus-corp1.vercel.app`
+- **Deployment ID**: `dpl_BvFPA74dyRHXRJqEqZaTVSuySp9E`
+- **Preview URL**: `https://altus-9m0du5lmw-altus-corp1.vercel.app`
 - **Inspector URL**: `https://vercel.com/altus-corp1/altus-os/Fh9rAaiizCfCd6p69kPhTqg4Xg1N`
 - **Status**: `READY`
 - **Branch**: `feature/navbar-autohide-timer`
