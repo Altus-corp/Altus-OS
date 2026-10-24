@@ -144,18 +144,30 @@ export function foldPunchSessions(
     const slot = dayFor(eventDay);
     slot.punches.push({ kind: event.kind, at: timeInTimeZone(event.loggedAt, timeZone) });
     if (event.kind === "in") {
-      // A later in-punch cannot silently replace an open session. The write
-      // layer refuses this state; retaining the first event protects reporting
-      // for any historical malformed data.
-      if (!open) {
-        open = event;
-        if (!slot.firstInAt) slot.firstInAt = timeInTimeZone(event.loggedAt, timeZone);
+      // Preserve a stale/unmatched check-in as incomplete, but never let it
+      // consume the checkout belonging to a later valid session. Historical
+      // data can contain consecutive IN punches (imports, admin corrections,
+      // or a missed auto-close). Keeping the first one globally open caused
+      // every later day's IN to be ignored and inflated that day's worked time
+      // from midnight until checkout. The display helper already treats a new
+      // IN as the start of a fresh session; the payroll fold must agree.
+      if (open) {
+        const staleSlot = dayFor(dateInTimeZone(open.loggedAt, timeZone));
+        staleSlot.openInAt ??= timeInTimeZone(open.loggedAt, timeZone);
       }
+      open = event;
+      if (!slot.firstInAt) slot.firstInAt = timeInTimeZone(event.loggedAt, timeZone);
       continue;
     }
 
     slot.lastOutAt = timeInTimeZone(event.loggedAt, timeZone);
-    if (!open || event.loggedAt <= open.loggedAt) continue;
+    if (!open || event.loggedAt < open.loggedAt) continue;
+
+    if (event.loggedAt.getTime() === open.loggedAt.getTime()) {
+      if (isAutoClosed(event)) dayFor(dateInTimeZone(open.loggedAt, timeZone)).autoClosed = true;
+      open = null;
+      continue;
+    }
 
     let cursor = open.loggedAt;
     while (cursor < event.loggedAt) {
