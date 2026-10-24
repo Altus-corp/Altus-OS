@@ -43,3 +43,14 @@
 
 - `pnpm exec vitest run tests/unit/navbar-autohide.test.ts` (6 passed)
 - `pnpm exec vitest run tests/unit/attendance-punch-pairs.test.ts` (5 passed)
+
+---
+
+## Preview Deployment
+
+- **Deployment ID**: `dpl_7n7WxqAvJEo9m9d6YtRsUmTcBopN`
+- **Preview URL**: https://altus-ivh1w9lno-altus-corp1.vercel.app
+- **Inspector URL**: https://vercel.com/altus-corp1/altus-os/7n7WxqAvJEo9m9d6YtRsUmTcBopN
+- **Status**: `READY`
+- **Branch**: `feature/navbar-autohide-timer`
+- **PR**: https://github.com/Altus-corp/Altus-OS/pull/30
