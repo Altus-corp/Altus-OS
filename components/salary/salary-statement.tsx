@@ -256,6 +256,7 @@ export function SalaryStatement({
             ["Payroll Month", identity.monthLabel],
             ["Number of Days", String(identity.daysInMonth)],
             ["Salary / Day", inr(salary.perDay)],
+            ["Paid Holidays", String(attendance.holiday)],
             ["Target Hours", attendance.targetHours != null ? `${attendance.targetHours}h` : "—"],
             ["Worked Hours", attendance.workedHours != null ? `${attendance.workedHours}h` : "—"],
             ["Payable Days", String(attendance.payableDays)],
