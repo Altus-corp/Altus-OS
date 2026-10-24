@@ -13,6 +13,12 @@ Ensure declared holidays are explicitly visible as paid days on the Salary State
 ## Database & Migration Impact
 - **None**. Display enhancement only; no database schema, migrations, or data writes.
 
+## Preview Deployment
+- **Deployment ID:** `dpl_34n23XFgoX5hkXfhdYzu5cQrawsf`
+- **Preview URL:** https://altus-ieulehtcv-altus-corp1.vercel.app/my-salary/statement
+- **Status:** `Ready`
+- **PR:** [#32](https://github.com/Altus-corp/Altus-OS/pull/32)
+
 ## Testing & Verification
 - `pnpm test tests/unit/salary-statement-render.test.tsx` passed (21/21 tests).
 - `pnpm test tests/unit/daily-salary-report.test.ts` passed (77/77 tests).
