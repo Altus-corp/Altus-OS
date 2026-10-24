@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { ChevronDown } from "lucide-react";
+import { getNavbarAutoHideDelayMs } from "@/lib/layout/navbar-autohide";
 import {
   ADMIN_PANEL_ENTRY,
   MODULE_ORDER,
@@ -33,6 +34,7 @@ export function ModuleFooter({ access, modules }: ModuleFooterProps) {
   const activeWs = workspaceForPath(pathname ?? "/");
   const [expanded, setExpanded] = React.useState(false);
   const closeTimer = React.useRef<number | null>(null);
+  const delayMs = React.useMemo(() => getNavbarAutoHideDelayMs(), []);
 
   const openNav = React.useCallback(() => {
     if (closeTimer.current) {
@@ -44,13 +46,12 @@ export function ModuleFooter({ access, modules }: ModuleFooterProps) {
 
   const closeNav = React.useCallback(() => {
     if (closeTimer.current) window.clearTimeout(closeTimer.current);
-    // The short delay makes moving from the small centre handle into the row
-    // feel reliable instead of closing the menu under the cursor.
+    const timeout = delayMs > 0 ? delayMs : 160;
     closeTimer.current = window.setTimeout(() => {
       setExpanded(false);
       closeTimer.current = null;
-    }, 160);
-  }, []);
+    }, timeout);
+  }, [delayMs]);
 
   React.useEffect(() => () => {
     if (closeTimer.current) window.clearTimeout(closeTimer.current);

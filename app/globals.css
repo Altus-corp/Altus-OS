@@ -305,9 +305,6 @@
   body:has(.app-topbar) {
     --app-topbar-h: 56px;
   }
-  body:has(.app-topbar[data-hidden="true"]) {
-    --app-topbar-h: 0px;
-  }
 
   /* Opening the centre chevron adds the modules row in flow, so every sticky
      page control remains correctly positioned below it. */
@@ -340,7 +337,6 @@
 /* Opt-in class for page headers that were `sticky top-0`. */
 .sticky-below-topbar {
   top: var(--app-topbar-h);
-  transition: top 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* ── Top-edge module navigation ────────────────────────────────────────────
