@@ -252,19 +252,17 @@ export function reconcileMonth(
     // hours, so counting them would invent a deficit the employee could never
     // have worked off.
     //
-    // ACTUAL counts EVERY minute worked in the week, on any kind of day. This
-    // is the number the Attendance calendar prints under "WK", and it must be
-    // the same number salary reconciles against (spec §2) — one canonical
-    // worked-hours figure, not two.
-    //
-    // The asymmetry is the point, and it is the honest direction: someone who
-    // came in on a declared holiday worked those hours, and they now count
-    // toward the week they were worked in. Previously they were discarded here
-    // while the calendar showed them, so Attendance and the payslip printed
-    // different weekly hours for the same week. Holiday work still owes no
-    // TARGET, so it can only ever help.
+    // For dates before 15 October 2026, an absent day ("A") also removes the 9h
+    // (540m) expectation from that week's goal, so taking leave/being absent
+    // does not create an unfulfillable 54h target on remaining days.
     const ordinary = week.filter((d) => isOrdinaryAttendanceDay(d.code));
-    const expectedDays = ordinary.length;
+    const targetEligibleDays = ordinary.filter((d) => {
+      if (d.date < "2026-10-15" && d.code === "A") {
+        return false;
+      }
+      return true;
+    });
+    const expectedDays = targetEligibleDays.length;
     const actualMinutes = weeklyWorkedMinutes(week);
 
     // Prorate: a partial week (month boundary, mid-month joiner, a week full of

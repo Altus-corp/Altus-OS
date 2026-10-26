@@ -220,8 +220,11 @@ export function payrollMonthFor(
   // (`joined` is already bounded to elapsed days above, so there is no second
   // date test here — one rule, applied once.)
   const requiredElapsedMinutes =
-    joined.filter((d) => !d.isWeeklyOff && expectsScheduledHours(d.code)).length *
-    cfg.dailyTargetMinutes;
+    joined.filter((d) => {
+      if (d.isWeeklyOff || !expectsScheduledHours(d.code)) return false;
+      if (d.logDate < "2026-10-15" && d.code === "A") return false;
+      return true;
+    }).length * cfg.dailyTargetMinutes;
 
   return {
     month,

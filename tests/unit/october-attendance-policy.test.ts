@@ -5,6 +5,7 @@ import {
   octoberLongAbsenceUnpaidDates,
   octoberPolicyForDays,
 } from "@/lib/attendance/october-policy";
+import { reconcileMonth } from "@/lib/attendance/hour-balance";
 
 const schedule = { lateAfter: "10:50", earlyBefore: "19:30", fullDayMinutes: 540, halfDayMinutes: 300 };
 const ordinary = (date: string, workedMinutes: number, code = workedMinutes >= 540 ? "P" : "H/D", late = false) => ({
@@ -61,4 +62,27 @@ describe("October 2026 attendance policy", () => {
     const ten = [...nine, ordinary("2026-10-10", 0, "W/O")]; ten[9]!.offDay = true;
     expect(octoberLongAbsenceUnpaidDates(ten)).toEqual(new Set(["2026-10-10"]));
   });
+
+  it("removes 9 hours from weekly target when absent before 15 October 2026", () => {
+    // Week: 2026-10-05 (Mon) to 2026-10-10 (Sat) - 6 working days
+    // If 1 day is Absent ("A"), expectedDays becomes 5, so weekly target becomes 45h (2700m) instead of 54h (3240m)
+    const weekDays = [
+      { date: "2026-10-05", weekKey: "2026-10-05", code: "P", dayValue: 1, workedMinutes: 540, late: false, leftEarly: false },
+      { date: "2026-10-06", weekKey: "2026-10-05", code: "P", dayValue: 1, workedMinutes: 540, late: false, leftEarly: false },
+      { date: "2026-10-07", weekKey: "2026-10-05", code: "A", dayValue: 0, workedMinutes: 0, late: false, leftEarly: false },
+      { date: "2026-10-08", weekKey: "2026-10-05", code: "P", dayValue: 1, workedMinutes: 540, late: false, leftEarly: false },
+      { date: "2026-10-09", weekKey: "2026-10-05", code: "P", dayValue: 1, workedMinutes: 540, late: false, leftEarly: false },
+      { date: "2026-10-10", weekKey: "2026-10-05", code: "P", dayValue: 1, workedMinutes: 540, late: false, leftEarly: false },
+    ];
+    const recon = reconcileMonth(weekDays, {
+      month: "2026-10",
+      weeklyTargetMinutes: 54 * 60,
+      waiverThresholdMinutes: 54 * 60,
+      workingDaysPerWeek: 6,
+    });
+    expect(recon.weeks[0]?.expectedDays).toBe(5);
+    expect(recon.weeks[0]?.weeklyTargetMinutes).toBe(45 * 60);
+    expect(recon.weeks[0]?.requirementSatisfied).toBe(true);
+  });
 });
+
