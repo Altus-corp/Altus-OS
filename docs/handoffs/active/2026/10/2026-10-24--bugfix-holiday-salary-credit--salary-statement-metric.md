@@ -20,8 +20,8 @@
 - **None**. Pure calculation and UI display enhancement; no database schema, migrations, or data writes.
 
 ## Preview Deployment
-- **Deployment ID:** `dpl_34n23XFgoX5hkXfhdYzu5cQrawsf`
-- **Preview URL:** https://altus-ieulehtcv-altus-corp1.vercel.app/my-salary/statement
+- **Deployment ID:** `dpl_9sQZN8i4BT6bbjvTDzkXZdXZeqqi`
+- **Preview URL:** https://altus-nny8g7pei-altus-corp1.vercel.app/my-salary
 - **Status:** `Ready`
 - **PR:** [#32](https://github.com/Altus-corp/Altus-OS/pull/32)
 
