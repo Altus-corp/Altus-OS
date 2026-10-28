@@ -493,6 +493,57 @@ describe("Regression: paired hybrid punches retain their worked duration", () =>
   });
 });
 
+describe("Admin configured working hours", () => {
+  it("grades an 8.5h configured schedule (10:50-19:20) as Full Day (P) when 8.5h (510 min) worked", () => {
+    const cfg = resolveEffectiveConfig(
+      {
+        workerType: "full_time",
+        attOfficialStart: "10:50:00",
+        attOfficialEnd: "19:20:00",
+      },
+      ORG,
+    );
+
+    // Full day target matches configured span 8.5 hrs = 510 minutes
+    expect(cfg.fullDayMinutes).toBe(510);
+    expect(cfg.halfDayMinutes).toBe(Math.round(510 * (5 / 9)));
+    expect(cfg.lateAfter).toBe("11:40");
+
+    // Working 10:50 to 19:20 (510 min) is on-time and a Full Day (P)
+    const result = computeDayCode(
+      { inAt: "10:50", outAt: "19:20" },
+      toAttendanceSchedule(cfg),
+      ctx,
+      "23:59",
+    );
+    expect(result.code).toBe("P");
+    expect(result.dayValue).toBe(1);
+    expect(result.late).toBe(false);
+    expect(result.leftEarly).toBe(false);
+  });
+
+  it("grades an 8h configured schedule (10:00-18:00) as Full Day (P) when 8h (480 min) worked", () => {
+    const cfg = resolveEffectiveConfig(
+      {
+        workerType: "full_time",
+        attOfficialStart: "10:00:00",
+        attOfficialEnd: "18:00:00",
+      },
+      ORG,
+    );
+
+    expect(cfg.fullDayMinutes).toBe(480);
+    const result = computeDayCode(
+      { inAt: "10:00", outAt: "18:00" },
+      toAttendanceSchedule(cfg),
+      ctx,
+      "23:59",
+    );
+    expect(result.code).toBe("P");
+    expect(result.dayValue).toBe(1);
+  });
+});
+
 describe("monthKeyOf", () => {
   it("buckets by calendar month", () => {
     expect(monthKeyOf("2025-08-31")).toBe("2025-08");

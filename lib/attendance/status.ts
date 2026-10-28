@@ -142,7 +142,12 @@ export function computeDayCode(
     // multi-day pair can allocate 24h to an intermediate day with no punches;
     // those spillover minutes are not attendance for that blank day.
     if (!ctx.future && (inAt || outAt) && completedWorked > 0) {
-      const late = inAt ? (octoberPolicy ? toMin(inAt) >= toMin(OCTOBER_LATE_AT) : toMin(inAt) > toMin(sched.lateAfter)) : false;
+      const isCustomSchedule = sched.lateAfter !== "10:50";
+      const late = inAt
+        ? (octoberPolicy && !isCustomSchedule
+            ? toMin(inAt) >= toMin(OCTOBER_LATE_AT)
+            : toMin(inAt) > toMin(sched.lateAfter))
+        : false;
       // Strict `<`, matching the ordinary-day rule below: leaving exactly AT the
       // cutoff is on time, never early.
       const leftEarly = outAt != null && toMin(outAt) < toMin(sched.earlyBefore);
@@ -182,7 +187,10 @@ export function computeDayCode(
     return { code: "H/D", dayValue: 0.5, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
 
-  const late = octoberPolicy ? toMin(inAt) >= toMin(OCTOBER_LATE_AT) : toMin(inAt) > toMin(sched.lateAfter);
+  const isCustomSchedule = sched.lateAfter !== "10:50";
+  const late = octoberPolicy && !isCustomSchedule
+    ? toMin(inAt) >= toMin(OCTOBER_LATE_AT)
+    : toMin(inAt) > toMin(sched.lateAfter);
   const lateBeyondHalfDayWindow =
     toMin(inAt) > toMin(sched.lateAfter) + LATE_MARK_WINDOW_MINUTES;
   // Early = left strictly BEFORE the early-before time (7:30 pm). At exactly the
@@ -223,8 +231,7 @@ export function computeDayCode(
 
   // THREE-TIER day rule. The cutoffs come from the employee's own resolved
   // config (lib/attendance/effective-config.ts). A standard full-timer grades
-  // at 9h/5h; an hourly-shift worker grades against their own complete shift.
-  // Neither can ever inherit the other's absolute hours.
+  // at 9h/5h; a custom or hourly-shift worker grades against their configured targets.
   //
   //   ≥ fullDayMinutes → Full Day (P)
   //   ≥ halfDayMinutes → Half Day (H/D)
@@ -233,8 +240,8 @@ export function computeDayCode(
   // Someone below the half-day minimum is still absent, even if they also left
   // before the cutoff. A half-day requires at least the employee's configured
   // half-day minimum.
-  const fullDayMinutes = octoberPolicy ? OCTOBER_FULL_DAY_MINUTES : sched.fullDayMinutes;
-  const halfDayMinutes = octoberPolicy ? OCTOBER_HALF_DAY_MINUTES : sched.halfDayMinutes;
+  const fullDayMinutes = sched.fullDayMinutes;
+  const halfDayMinutes = sched.halfDayMinutes;
   if (worked < halfDayMinutes) {
     return { code: "A", dayValue: 0, late, leftEarly, lateWaived: false, workedMinutes: worked };
   }

@@ -305,6 +305,13 @@ export function resolveEffectiveConfig(
   let fullDayMinutes: number;
   let halfDayMinutes: number;
 
+  // If super admin has configured specific official shift timings (e.g. 10:50 - 19:20 = 8.5h),
+  // derive the shift span so the day cutoffs respect what admin set (8.5h -> 8.5h, 8h -> 8h, 9h -> 9h).
+  const scheduledSpan =
+    normClock(emp.attOfficialStart) && normClock(emp.attOfficialEnd)
+      ? clockToMinutes(officialEnd) - clockToMinutes(officialStart)
+      : null;
+
   if (hourlyShift) {
     // COLLEGE / AFTERNOON SHIFT + PART-TIME (Sir, 2026-08): a full shift IS the
     // day — ≥ their own daily target → Full Day (P), below it → Absent (A), with
@@ -315,11 +322,20 @@ export function resolveEffectiveConfig(
     fullDayMinutes = emp.attFullDayMinutes ?? Math.round(dailyTargetMinutes);
     halfDayMinutes = emp.attHalfDayMinutes ?? Math.round(dailyTargetMinutes);
   } else {
-    // full_time / project_remote — ratios of their OWN target (≥9h Full,
-    // ≥5h Half against a 9h day), so neither type inherits the other's
-    // absolute hours.
-    fullDayMinutes = emp.attFullDayMinutes ?? Math.round(dailyTargetMinutes * FULL_DAY_RATIO);
-    halfDayMinutes = emp.attHalfDayMinutes ?? Math.round(dailyTargetMinutes * HALF_DAY_RATIO);
+    // full_time / project_remote:
+    // Super admin configuration precedence:
+    // 1. Explicit attFullDayMinutes / attHalfDayMinutes override
+    // 2. Scheduled shift span (if officialStart & officialEnd are set, bounded so wide window >= dailyTarget doesn't penalize)
+    // 3. Fallback to contractual dailyTargetMinutes ratio (9h / 5h)
+    const effectiveDayTarget =
+      scheduledSpan != null && scheduledSpan > 0
+        ? Math.min(scheduledSpan, dailyTargetMinutes)
+        : dailyTargetMinutes;
+
+    fullDayMinutes =
+      emp.attFullDayMinutes ?? Math.round(effectiveDayTarget * FULL_DAY_RATIO);
+    halfDayMinutes =
+      emp.attHalfDayMinutes ?? Math.round(effectiveDayTarget * HALF_DAY_RATIO);
   }
 
   // A half-day cutoff above the full-day cutoff would make "Half Day"
