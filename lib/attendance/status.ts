@@ -109,17 +109,20 @@ export function computeDayCode(
   );
   const hasOpenSession = !!punch.openInAt || implicitOpen;
 
-  // ── Phase-B precedence (runs before the Phase-A work logic) ──────────────
-  // 1. Approved leave wins outright — paid grants a full day, unpaid is unpaid.
+  // 1. Approved leave wins outright when the employee did not attend.
   //    Unless it is only HALF the day, in which case the other half is work and
   //    has to be graded as such (0208).
+  //    However, if an employee has an approved leave (e.g. LWP or PL) but actually
+  //    showed up and worked (has punches / completed hours), their real attendance
+  //    must not be discarded as an unpaid/unworked absence.
+  const hasWorkedAttendance = !ctx.future && (completedWorked > 0 || (!!inAt && !ctx.dayClosed));
   if (ctx.leave && ctx.leaveHalf) {
     return halfLeaveDay(punch, sched, ctx.leave, refNow);
   }
-  if (ctx.leave === "paid") {
+  if (ctx.leave === "paid" && !hasWorkedAttendance) {
     return { code: "PL", dayValue: 1, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
-  if (ctx.leave === "unpaid") {
+  if (ctx.leave === "unpaid" && !hasWorkedAttendance) {
     return { code: "LWP", dayValue: 0, late: false, leftEarly: false, lateWaived: false, workedMinutes: 0 };
   }
   // 2. Redeemed comp-off — full-day credit, no work expected.

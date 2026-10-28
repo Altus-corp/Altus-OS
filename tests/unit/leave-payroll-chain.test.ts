@@ -75,6 +75,26 @@ describe("approval → attendance (§5)", () => {
   it("no approved leave and no punch is still a plain Absent", () => {
     expect(grade(null, null).code).toBe("A");
   });
+
+  it("punches on an approved leave day take precedence over leave", () => {
+    // Employee had approved unpaid leave but showed up and worked full 9h (540m)
+    const gWorkedFull = grade("unpaid", { in: "10:00", out: "19:00" });
+    expect(gWorkedFull.code).toBe("P");
+    expect(gWorkedFull.dayValue).toBe(1);
+    expect(gWorkedFull.workedMinutes).toBe(540);
+
+    // Employee had approved unpaid leave but worked 8h54m (under 9h schedule) -> H/D (half day) with actual worked minutes
+    const gWorkedHalf = grade("unpaid", { in: "10:50", out: "19:44" });
+    expect(gWorkedHalf.code).toBe("H/D");
+    expect(gWorkedHalf.dayValue).toBe(0.5);
+    expect(gWorkedHalf.workedMinutes).toBe(534);
+
+    // Employee had approved paid leave and also worked full day
+    const gWorkedPaid = grade("paid", { in: "10:00", out: "19:00" });
+    expect(gWorkedPaid.code).toBe("P");
+    expect(gWorkedPaid.dayValue).toBe(1);
+    expect(gWorkedPaid.workedMinutes).toBe(540);
+  });
 });
 
 describe("attendance → payable days (§7)", () => {
