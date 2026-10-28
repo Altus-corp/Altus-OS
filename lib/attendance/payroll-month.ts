@@ -222,7 +222,7 @@ export function payrollMonthFor(
   const requiredElapsedMinutes =
     joined.filter((d) => {
       if (d.isWeeklyOff || !expectsScheduledHours(d.code)) return false;
-      if (d.logDate < "2026-10-15" && d.code === "A") return false;
+      if (d.logDate >= "2026-10-01" && d.logDate < "2026-10-15" && d.code === "A") return false;
       return true;
     }).length * cfg.dailyTargetMinutes;
 

@@ -252,12 +252,12 @@ export function reconcileMonth(
     // hours, so counting them would invent a deficit the employee could never
     // have worked off.
     //
-    // For dates before 15 October 2026, an absent day ("A") also removes the 9h
+    // For dates in October 2026 before 15 October, an absent day ("A") removes the 9h
     // (540m) expectation from that week's goal, so taking leave/being absent
     // does not create an unfulfillable 54h target on remaining days.
     const ordinary = week.filter((d) => isOrdinaryAttendanceDay(d.code));
     const targetEligibleDays = ordinary.filter((d) => {
-      if (d.date < "2026-10-15" && d.code === "A") {
+      if (d.date >= "2026-10-01" && d.date < "2026-10-15" && d.code === "A") {
         return false;
       }
       return true;
