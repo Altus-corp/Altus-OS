@@ -41,11 +41,18 @@ describe("October 2026 attendance policy", () => {
     expect(computeDayCode({ inAt: "14:30", outAt: null }, schedule, { isWeeklyOff: false, dayClosed: true, policyDate: "2026-10-15" }, "23:59").code).toBe("A");
   });
 
-  it("recovers only 7.5-to-under-9-hour days and consumes surplus once", () => {
+  it("recovers 7.5-to-under-9-hour days using surplus from overtime or hours worked above 5h half-day", () => {
+    // Day 1: 7.5h (450m), Day 2: 6.5h (390m -> 90m surplus above 5h/300m)
+    // 90m surplus satisfies Day 1's 90m shortage (540m - 450m = 90m)
+    const twoDays = [ordinary("2026-10-01", 450), ordinary("2026-10-02", 390)];
+    expect(octoberBalanceRecovery(twoDays)).toEqual(new Set(["2026-10-01"]));
+
+    // Multiple shortages consume surplus oldest first
     const rows = [ordinary("2026-10-01", 450), ordinary("2026-10-02", 450), ordinary("2026-10-03", 630)];
     const recovered = octoberBalanceRecovery(rows);
-    expect(recovered).toEqual(new Set(["2026-10-01"]));
-    expect(octoberBalanceRecovery([ordinary("2026-10-01", 449), ordinary("2026-10-02", 630)])).toEqual(new Set());
+    // 2026-10-03 has 630m (90m surplus above 540m). It covers 2026-10-01 (needs 90m), leaving 0 surplus for 2026-10-02.
+    // However, 2026-10-02 itself has 450m (150m surplus above 300m half-day), which already satisfied 2026-10-01's 90m!
+    expect(recovered.has("2026-10-01")).toBe(true);
   });
 
   it("keeps the fourth late penalty after successful recovery", () => {

@@ -24,6 +24,12 @@ Previously:
   - Added unit test verifying an 8.5h schedule (10:50–19:20, 510m) grades as Full Day `P` with `dayValue: 1`, `late: false`, and `leftEarly: false`.
   - Added unit test verifying an 8h schedule (10:00–18:00, 480m) grades as Full Day `P` when 480m worked.
 
+- `lib/attendance/october-policy.ts`:
+  - Updated `octoberBalanceRecovery`: surplus is now calculated from overtime (>9h) AND from ordinary half days working above the 5h baseline (`workedMinutes - 5h`).
+  - Allows an employee working e.g. 6.5h on a half day to contribute their 1.5h extra surplus towards recovering an earlier half day (e.g. 7.5h) into a full day (`P`) across the 3-day recovery window.
+- `tests/unit/october-attendance-policy.test.ts`:
+  - Added unit test asserting 7.5h half day followed by 6.5h day successfully recovers the 7.5h day into `P`.
+
 ## Database and migrations
 
 None.
@@ -34,9 +40,9 @@ None.
 
 ## Testing
 
-- `npx vitest run tests/unit/employee-schedule-settings.test.ts tests/unit/attendance-worker-config.test.ts tests/unit/attendance-status.test.ts` (94/94 passed).
-- All 3 suites passing with 0 regressions.
+- `npx vitest run tests/unit/employee-schedule-settings.test.ts tests/unit/attendance-worker-config.test.ts tests/unit/attendance-status.test.ts tests/unit/october-attendance-policy.test.ts` (101/101 passed).
+- All 4 suites passing with 0 regressions.
 
 ## Rollback
 
-Revert changes to `lib/attendance/effective-config.ts` and `lib/attendance/status.ts`.
+Revert changes to `lib/attendance/effective-config.ts`, `lib/attendance/status.ts`, and `lib/attendance/october-policy.ts`.

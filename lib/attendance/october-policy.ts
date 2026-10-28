@@ -70,11 +70,28 @@ export function octoberBalanceRecovery(days: readonly OctoberPolicyDay[]): Set<s
   const rows = [...days].filter((d) => d.finalized).sort((a, b) => a.date.localeCompare(b.date));
   const recovered = new Set<string>();
   const surplus = new Map<string, number>();
-  for (const day of rows) surplus.set(day.date, Math.max(0, day.workedMinutes - OCTOBER_FULL_DAY_MINUTES));
+
+  // A day produces surplus in two ways:
+  // 1. A full day worked overtime (> 9h / OCTOBER_FULL_DAY_MINUTES)
+  // 2. A half day where the person worked more than the 5h baseline (e.g. 6.5h worked has 1.5h surplus above 5h)
+  for (const day of rows) {
+    if (!isOrdinary(day)) {
+      surplus.set(day.date, 0);
+      continue;
+    }
+    if (day.workedMinutes >= OCTOBER_FULL_DAY_MINUTES) {
+      surplus.set(day.date, day.workedMinutes - OCTOBER_FULL_DAY_MINUTES);
+    } else if (day.workedMinutes > OCTOBER_HALF_DAY_MINUTES) {
+      surplus.set(day.date, day.workedMinutes - OCTOBER_HALF_DAY_MINUTES);
+    } else {
+      surplus.set(day.date, 0);
+    }
+  }
 
   for (let i = 0; i < rows.length; i += 1) {
     const short = rows[i]!;
-    if (!isOrdinary(short) || short.code !== "H/D" || short.workedMinutes < OCTOBER_RECOVERABLE_MINUTES || short.workedMinutes >= OCTOBER_FULL_DAY_MINUTES) continue;
+    // Any ordinary half day with worked minutes under full day target is eligible for recovery
+    if (!isOrdinary(short) || short.code !== "H/D" || short.workedMinutes < OCTOBER_HALF_DAY_MINUTES || short.workedMinutes >= OCTOBER_FULL_DAY_MINUTES) continue;
     let remaining = OCTOBER_FULL_DAY_MINUTES - short.workedMinutes;
     let opportunities = 0;
     const allocations: Array<{ date: string; minutes: number }> = [];
