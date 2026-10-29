@@ -311,24 +311,24 @@ export function TaskImport({
                             : undefined,
                       }}
                     >
-                      <td className="px-3.5 py-2.5 tabular-nums text-ink-subtle">{r.rowNumber}</td>
-                      <td className="px-3.5 py-2.5 text-ink-strong font-semibold whitespace-nowrap">{r.client || "—"}</td>
-                      <td className="px-3.5 py-2.5 text-ink-muted whitespace-nowrap">{r.subject || "—"}</td>
-                      <td className="px-3.5 py-2.5 text-ink-strong max-w-[260px] truncate" title={r.description || ""}>
+                      <td className={`px-3.5 py-2.5 tabular-nums ${!r.ok ? "text-red-700 font-semibold" : "text-ink-subtle"}`}>{r.rowNumber}</td>
+                      <td className={`px-3.5 py-2.5 whitespace-nowrap font-semibold ${!r.ok ? "text-red-700" : "text-ink-strong"}`}>{r.client || "—"}</td>
+                      <td className={`px-3.5 py-2.5 whitespace-nowrap ${!r.ok ? "text-red-700" : "text-ink-muted"}`}>{r.subject || "—"}</td>
+                      <td className={`px-3.5 py-2.5 max-w-[260px] truncate ${!r.ok ? "text-red-700 font-medium" : "text-ink-strong"}`} title={r.description || ""}>
                         {r.description || "—"}
                       </td>
-                      <td className="px-3.5 py-2.5 text-ink-muted max-w-[180px] truncate" title={r.notes || ""}>
+                      <td className={`px-3.5 py-2.5 max-w-[180px] truncate ${!r.ok ? "text-red-700" : "text-ink-muted"}`} title={r.notes || ""}>
                         {r.notes || "—"}
                       </td>
                       <td className="px-3.5 py-2.5 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Users size={13} className="text-ink-subtle shrink-0" />
+                        <span className={`inline-flex items-center gap-1.5 ${!r.ok ? "text-red-700" : ""}`}>
+                          <Users size={13} className={`shrink-0 ${!r.ok ? "text-red-600" : "text-ink-subtle"}`} />
                           {r.doerName || "—"}
                         </span>
                       </td>
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">{r.initiatorName || "—"}</td>
-                      <td className="px-3.5 py-2.5 whitespace-nowrap">{r.priorityLabel}</td>
-                      <td className="px-3.5 py-2.5 tabular-nums whitespace-nowrap">
+                      <td className={`px-3.5 py-2.5 whitespace-nowrap ${!r.ok ? "text-red-700" : ""}`}>{r.initiatorName || "—"}</td>
+                      <td className={`px-3.5 py-2.5 whitespace-nowrap ${!r.ok ? "text-red-700 font-medium" : ""}`}>{r.priorityLabel}</td>
+                      <td className={`px-3.5 py-2.5 tabular-nums whitespace-nowrap ${!r.ok ? "text-red-700" : ""}`}>
                         {r.dueAt ? r.dueAt.slice(0, 10) : r.dueRaw || "—"}
                       </td>
                       <td className="px-3.5 py-2.5">
