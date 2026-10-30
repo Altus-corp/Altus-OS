@@ -176,11 +176,26 @@ export function FaceVerificationModal({
     setCameraActive(false);
   }
 
+  const [hasBlinked, setHasBlinked] = React.useState<boolean>(false);
+  const [blinkPrompt, setBlinkPrompt] = React.useState<string | null>(null);
+
+  // Eye Aspect Ratio (EAR) helper to compute eye open/closed ratio from 6 2D landmarks
+  function computeEAR(eye: { x: number; y: number }[]) {
+    // vertical distances
+    const v1 = Math.hypot(eye[1].x - eye[5].x, eye[1].y - eye[5].y);
+    const v2 = Math.hypot(eye[2].x - eye[4].x, eye[2].y - eye[4].y);
+    // horizontal distance
+    const h = Math.hypot(eye[0].x - eye[3].x, eye[0].y - eye[3].y);
+    return (v1 + v2) / (2.0 * (h || 1));
+  }
+
   function startDetectionLoop() {
     const faceapi = faceapiRef.current;
     if (!faceapi || !videoRef.current) return;
 
     let matchStreak = 0;
+    let eyeWasClosed = false;
+    let livenessBlinkPassed = false;
 
     const detect = async () => {
       if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) {
@@ -191,7 +206,7 @@ export function FaceVerificationModal({
       try {
         const detection = await faceapi
           .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.6 }))
-          .withFaceLandmarks(false) // use full 68-point network for precision
+          .withFaceLandmarks(false) // use full 68-point network
           .withFaceDescriptor();
 
         if (canvasRef.current && videoRef.current) {
@@ -204,27 +219,55 @@ export function FaceVerificationModal({
               const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
               setMatchScore(dist);
 
-              // Strict matching: distance < 0.44 means true identity match
-              // Requires 3 consecutive frames to prevent momentary noise/false-positives
+              // 1. First ensure the face belongs to the registered person (< 0.44)
               if (dist < 0.44) {
-                matchStreak += 1;
                 setIsMatched(true);
-                if (matchStreak >= 3) {
-                  setStatusMessage("Face verified! Capturing punch…");
-                  handleCaptureAndVerify(dist);
-                  return;
+
+                // 2. Liveness Check: Blink Detection via Eye Aspect Ratio (EAR)
+                if (detection.landmarks) {
+                  const leftEye = detection.landmarks.getLeftEye();
+                  const rightEye = detection.landmarks.getRightEye();
+                  const leftEAR = computeEAR(leftEye);
+                  const rightEAR = computeEAR(rightEye);
+                  const avgEAR = (leftEAR + rightEAR) / 2;
+
+                  // EAR < 0.23 means eyes are closed
+                  if (avgEAR < 0.23) {
+                    eyeWasClosed = true;
+                  } else if (avgEAR > 0.28 && eyeWasClosed) {
+                    // Transition from closed to open = a confirmed natural blink!
+                    livenessBlinkPassed = true;
+                    setHasBlinked(true);
+                  }
+                }
+
+                if (!livenessBlinkPassed) {
+                  setBlinkPrompt("Please blink your eyes naturally to verify liveness…");
+                  setStatusMessage("Face matched! Now please blink your eyes…");
                 } else {
-                  setStatusMessage(`Verifying match (${matchStreak}/3)…`);
+                  // Both Face Match AND Blink verified
+                  matchStreak += 1;
+                  setBlinkPrompt(null);
+                  setStatusMessage("Identity & liveness verified! Capturing punch…");
+
+                  if (matchStreak >= 2) {
+                    handleCaptureAndVerify(dist);
+                    return;
+                  }
                 }
               } else {
                 matchStreak = 0;
+                eyeWasClosed = false;
                 setIsMatched(false);
+                setBlinkPrompt(null);
                 setStatusMessage("Face does not match your registered profile photo.");
               }
             }
           } else {
             matchStreak = 0;
+            eyeWasClosed = false;
             setIsMatched(null);
+            setBlinkPrompt(null);
             setStatusMessage("Position your face inside the frame…");
           }
         }
@@ -305,13 +348,24 @@ export function FaceVerificationModal({
             <div
               className={`h-64 w-48 rounded-[50%] border-2 transition-all duration-300 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)] ${
                 isMatched === true
-                  ? "border-emerald-500 shadow-[0_0_25px_rgba(16,185,129,0.5)] scale-105"
+                  ? hasBlinked
+                    ? "border-emerald-400 shadow-[0_0_25px_rgba(52,211,153,0.6)] scale-105"
+                    : "border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.5)]"
                   : isMatched === false
                   ? "border-rose-500 border-dashed"
                   : "border-white/50 border-dashed"
               }`}
             />
           </div>
+
+          {/* Blink Prompt Banner */}
+          {blinkPrompt && (
+            <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-center">
+              <div className="flex items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-bold text-black shadow-lg backdrop-blur animate-bounce">
+                <span>👁️ Please blink your eyes to verify liveness</span>
+              </div>
+            </div>
+          )}
 
           {/* Missing Profile Photo Overlay */}
           {referencePhotoError && (
@@ -377,10 +431,18 @@ export function FaceVerificationModal({
 
           {matchScore !== null && (
             <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 pt-2">
-              <span>Biometric Distance</span>
-              <span className={matchScore < 0.44 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
-                {matchScore.toFixed(3)} {matchScore < 0.44 ? "(Identified)" : "(Unrecognized Face)"}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span>Biometric Match:</span>
+                <span className={matchScore < 0.44 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
+                  {matchScore < 0.44 ? "Matched" : "No Match"} ({matchScore.toFixed(2)})
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span>Liveness:</span>
+                <span className={hasBlinked ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
+                  {hasBlinked ? "Blink Verified" : "Waiting for blink"}
+                </span>
+              </div>
             </div>
           )}
 
