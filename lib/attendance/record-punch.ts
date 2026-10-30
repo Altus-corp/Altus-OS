@@ -15,11 +15,11 @@ export const MAX_DAILY_PUNCH_PAIRS = 3;
 async function validateNextPunch(employeeId: string, logDate: string, kind: "in" | "out"): Promise<string | null> {
   const [todayRows, lastRows] = await Promise.all([
     db
-      .select({ kind: attendanceLogs.kind })
+      .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate })
       .from(attendanceLogs)
       .where(and(eq(attendanceLogs.employeeId, employeeId), eq(attendanceLogs.logDate, logDate))),
     db
-      .select({ kind: attendanceLogs.kind })
+      .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate })
       .from(attendanceLogs)
       .where(eq(attendanceLogs.employeeId, employeeId))
       .orderBy(desc(attendanceLogs.loggedAt))
@@ -27,7 +27,12 @@ async function validateNextPunch(employeeId: string, logDate: string, kind: "in"
   ]);
   const last = lastRows[0] ?? null;
   if (kind === "out") return last?.kind === "in" ? null : "Check in before recording a check-out.";
-  if (last?.kind === "in") return "Check out before starting another work session.";
+  // An open session strictly within TODAY blocks a second consecutive check-in.
+  // If the previous open check-in was from a prior day (e.g. forgotten logout from yesterday),
+  // it must not lock the employee out of checking in on a new day.
+  if (last?.kind === "in" && last.logDate === logDate) {
+    return "Check out before starting another work session.";
+  }
   const starts = todayRows.filter((row) => row.kind === "in").length;
   return starts >= MAX_DAILY_PUNCH_PAIRS
     ? `You have completed the maximum of ${MAX_DAILY_PUNCH_PAIRS} check-in/check-out pairs for today.`
