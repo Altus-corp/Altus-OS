@@ -280,6 +280,7 @@ export function PunchCard({
   const discDisabled = pending || mode === "done" || !locationReady;
 
   return (
+    <>
     <section
       className="wg-rise relative overflow-hidden rounded-[28px]"
       style={{
@@ -354,15 +355,6 @@ export function PunchCard({
               </button>
             )}
           </div>
-
-          {/* Face Verification Modal */}
-          <FaceVerificationModal
-            isOpen={faceModalOpen}
-            onClose={() => setFaceModalOpen(false)}
-            onVerified={executeVerifiedPunch}
-            profilePhotoUrl={profilePhotoUrl}
-            kind={pendingPunchKind}
-          />
 
           {/* Note / reason editor — expands here (moved up from below the map). */}
           {noteOpen && (
@@ -462,6 +454,16 @@ export function PunchCard({
         </div>
       )}
     </section>
+
+    {/* Face Verification Modal (rendered outside overflow-hidden section) */}
+    <FaceVerificationModal
+      isOpen={faceModalOpen}
+      onClose={() => setFaceModalOpen(false)}
+      onVerified={executeVerifiedPunch}
+      profilePhotoUrl={profilePhotoUrl}
+      kind={pendingPunchKind}
+    />
+    </>
   );
 }
 

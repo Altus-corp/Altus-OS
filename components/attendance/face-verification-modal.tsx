@@ -25,6 +25,9 @@ export function FaceVerificationModal({
   const [isVerifying, setIsVerifying] = React.useState(false);
   const [matchScore, setMatchScore] = React.useState<number | null>(null);
 
+  const [hasReferencePhoto, setHasReferencePhoto] = React.useState<boolean>(false);
+  const [referencePhotoError, setReferencePhotoError] = React.useState<string | null>(null);
+
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const streamRef = React.useRef<MediaStream | null>(null);
@@ -57,29 +60,42 @@ export function FaceVerificationModal({
         if (!isMounted) return;
 
         // If employee has a profile photo, extract reference descriptor
-        if (profilePhotoUrl) {
-          setStatusMessage("Reading profile photo for comparison…");
-          try {
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            img.src = profilePhotoUrl;
-            await new Promise((res, rej) => {
-              img.onload = res;
-              img.onerror = rej;
-            });
-            const singleResult = await faceapi
-              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
-              .withFaceLandmarks(true)
-              .withFaceDescriptor();
+        if (!profilePhotoUrl) {
+          setHasReferencePhoto(false);
+          setReferencePhotoError("No profile photo registered. Please ask HR or update your profile photo to enable facial recognition.");
+          setLoadingModels(false);
+          return;
+        }
 
-            if (singleResult?.descriptor) {
-              referenceDescriptorRef.current = singleResult.descriptor;
-            } else {
-              console.warn("No clear face found in profile photo; falling back to face presence verification.");
-            }
-          } catch (e) {
-            console.warn("Could not load profile photo:", e);
+        setStatusMessage("Reading profile photo for comparison…");
+        try {
+          const img = new Image();
+          img.crossOrigin = "anonymous";
+          img.src = profilePhotoUrl;
+          await new Promise((res, rej) => {
+            img.onload = res;
+            img.onerror = () => rej(new Error("Unable to load profile photo image."));
+          });
+          const singleResult = await faceapi
+            .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }))
+            .withFaceLandmarks(true)
+            .withFaceDescriptor();
+
+          if (singleResult?.descriptor) {
+            referenceDescriptorRef.current = singleResult.descriptor;
+            setHasReferencePhoto(true);
+          } else {
+            setHasReferencePhoto(false);
+            setReferencePhotoError("Your profile photo does not show a clear frontal face. Please upload a clear passport-style photo.");
+            setLoadingModels(false);
+            return;
           }
+        } catch (e: any) {
+          console.warn("Could not load profile photo:", e);
+          setHasReferencePhoto(false);
+          setReferencePhotoError("Could not load your profile photo for biometric comparison.");
+          setLoadingModels(false);
+          return;
         }
 
         setLoadingModels(false);
@@ -163,7 +179,6 @@ export function FaceVerificationModal({
             const ctx = canvasRef.current.getContext("2d");
             ctx?.clearRect(0, 0, dims.width, dims.height);
 
-            // If we have a reference profile descriptor, compare euclidean distance
             if (referenceDescriptorRef.current && detection.descriptor) {
               const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
               setMatchScore(dist);
@@ -179,16 +194,8 @@ export function FaceVerificationModal({
                 ctx!.strokeStyle = "#ef4444"; // Red
                 ctx!.lineWidth = 2;
                 faceapi.draw.drawDetections(canvasRef.current, resized);
-                setStatusMessage("Face detected, but does not match profile photo.");
+                setStatusMessage("Face does not match your registered profile photo.");
               }
-            } else {
-              // No reference photo available: verify single real human face presence
-              ctx!.strokeStyle = "#22c55e";
-              ctx!.lineWidth = 3;
-              faceapi.draw.drawDetections(canvasRef.current, resized);
-              setStatusMessage("Face verified! Capturing punch…");
-              handleCaptureAndVerify(0);
-              return;
             }
           } else {
             const ctx = canvasRef.current.getContext("2d");
@@ -273,8 +280,28 @@ export function FaceVerificationModal({
             <div className="h-64 w-48 rounded-[50%] border-2 border-dashed border-white/40 shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]" />
           </div>
 
+          {/* Missing Profile Photo Overlay */}
+          {referencePhotoError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/95 gap-3 p-6 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-red-600/20 text-red-500">
+                <AlertTriangle size={28} />
+              </div>
+              <h4 className="text-sm font-bold text-white">Profile Photo Required</h4>
+              <p className="text-xs text-slate-300 leading-relaxed max-w-xs">
+                {referencePhotoError}
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="mt-2 rounded-xl bg-white/10 px-5 py-2 text-xs font-bold text-white hover:bg-white/20 transition"
+              >
+                Close
+              </button>
+            </div>
+          )}
+
           {/* Loading Overlay */}
-          {loadingModels && (
+          {loadingModels && !referencePhotoError && (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 gap-3 px-6 text-center">
               <Loader2 size={32} className="animate-spin text-red-500" />
               <p className="text-sm font-semibold text-slate-200">{statusMessage}</p>
@@ -305,11 +332,13 @@ export function FaceVerificationModal({
           <div className="flex items-center gap-2.5">
             {isVerifying ? (
               <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
+            ) : referencePhotoError ? (
+              <AlertTriangle size={16} className="text-red-500 shrink-0" />
             ) : (
               <Loader2 size={16} className="animate-spin text-red-500 shrink-0" />
             )}
             <p className="text-xs font-medium text-slate-300 truncate">
-              {statusMessage}
+              {referencePhotoError ? "Biometric comparison blocked" : statusMessage}
             </p>
           </div>
 
@@ -329,15 +358,6 @@ export function FaceVerificationModal({
               className="flex-1 rounded-xl bg-white/5 py-2.5 text-xs font-bold text-slate-300 hover:bg-white/10 transition"
             >
               Cancel
-            </button>
-            {/* Fallback button if lighting or camera is tricky */}
-            <button
-              type="button"
-              onClick={() => handleCaptureAndVerify(0.99)}
-              disabled={loadingModels || !cameraActive}
-              className="flex-1 rounded-xl bg-red-600/90 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition disabled:opacity-40"
-            >
-              Manual Snapshot
             </button>
           </div>
         </div>
