@@ -309,7 +309,7 @@ export async function punchAttendance(input: {
   }
 
   // Face recognition verification gate (web punches must pass facial verification)
-  if (faceDistance === undefined || faceDistance >= 0.44) {
+  if (faceDistance === undefined || faceDistance >= 0.52) {
     return {
       ok: false,
       error: "Facial verification failed. Face does not match registered profile photo.",
@@ -317,7 +317,7 @@ export async function punchAttendance(input: {
   }
 
   // Insert via the shared core (today-only; one punch per kind per day).
-  const isBiometricVerified = faceDistance < 0.44;
+  const isBiometricVerified = faceDistance < 0.52;
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
     { kind, note, location, distanceM: geo.distanceM, evidencePath },

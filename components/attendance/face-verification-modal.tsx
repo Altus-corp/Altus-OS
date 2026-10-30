@@ -87,22 +87,38 @@ export function FaceVerificationModal({
             img.onerror = () => rej(new Error("Unable to load profile photo image."));
           });
 
-          // Use full SSD MobileNet first for maximum accuracy on static reference photo
-          let singleResult = await faceapi
-            .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
-            .withFaceLandmarks(false) // false means full 68-point network
+          // The profile photo has background crowd faces!
+          // Use detectAllFaces and select the LARGEST face (the user in the foreground),
+          // rather than picking a random background person.
+          const allFaces = await faceapi
+            .detectAllFaces(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+            .withFaceLandmarks(false)
             .withFaceDescriptor();
 
-          // Fallback to TinyFaceDetector if SSD didn't find face on smaller thumbnail
-          if (!singleResult) {
-            singleResult = await faceapi
-              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.3 }))
+          let bestFace = null;
+          if (allFaces && allFaces.length > 0) {
+            bestFace = allFaces.reduce((max: any, cur: any) => {
+              const maxArea = max.detection.box.width * max.detection.box.height;
+              const curArea = cur.detection.box.width * cur.detection.box.height;
+              return curArea > maxArea ? cur : max;
+            }, allFaces[0]);
+          } else {
+            // Fallback to TinyFaceDetector
+            const tinyFaces = await faceapi
+              .detectAllFaces(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
               .withFaceLandmarks(false)
               .withFaceDescriptor();
+            if (tinyFaces && tinyFaces.length > 0) {
+              bestFace = tinyFaces.reduce((max: any, cur: any) => {
+                const maxArea = max.detection.box.width * max.detection.box.height;
+                const curArea = cur.detection.box.width * cur.detection.box.height;
+                return curArea > maxArea ? cur : max;
+              }, tinyFaces[0]);
+            }
           }
 
-          if (singleResult?.descriptor) {
-            referenceDescriptorRef.current = singleResult.descriptor;
+          if (bestFace?.descriptor) {
+            referenceDescriptorRef.current = bestFace.descriptor;
             setHasReferencePhoto(true);
           } else {
             setHasReferencePhoto(false);
@@ -219,8 +235,9 @@ export function FaceVerificationModal({
               const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
               setMatchScore(dist);
 
-              // 1. First ensure the face belongs to the registered person (< 0.44)
-              if (dist < 0.44) {
+              // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
+              // Paired with blink liveness verification to guarantee real identity and anti-spoofing
+              if (dist < 0.52) {
                 setIsMatched(true);
 
                 // 2. Liveness Check: Blink Detection via Eye Aspect Ratio (EAR)
@@ -433,8 +450,8 @@ export function FaceVerificationModal({
             <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 pt-2">
               <div className="flex items-center gap-1.5">
                 <span>Biometric Match:</span>
-                <span className={matchScore < 0.44 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
-                  {matchScore < 0.44 ? "Matched" : "No Match"} ({matchScore.toFixed(2)})
+                <span className={matchScore < 0.52 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
+                  {matchScore < 0.52 ? "Matched" : "No Match"} ({matchScore.toFixed(2)})
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
