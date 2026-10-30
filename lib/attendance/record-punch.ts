@@ -141,12 +141,13 @@ export async function insertPunchRow(
     note?: string | null;
     location?: PunchLocation;
     distanceM: number | null;
+    evidencePath?: string | null;
   },
   verification: PunchVerification,
 ): Promise<{ ok: true; date: string } | { ok: false; error: string }> {
   const tz = actor.timezone || "Asia/Kolkata";
   const today = localDateString(tz);
-  const { kind, note, location, distanceM } = fields;
+  const { kind, note, location, distanceM, evidencePath } = fields;
   const sequenceError = await validateNextPunch(actor.id, today, kind);
   if (sequenceError) return { ok: false, error: sequenceError };
 
@@ -159,6 +160,7 @@ export async function insertPunchRow(
     lng: location?.lng ?? null,
     accuracyM: location?.accuracyM ?? null,
     distanceM,
+    evidencePath: evidencePath ?? null,
     verifyMethod: verification.verifyMethod,
     credentialId: verification.credentialId ?? null,
     mobileDeviceId: verification.mobileDeviceId ?? null,

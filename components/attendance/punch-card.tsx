@@ -52,6 +52,8 @@ function distanceMeters(lat1: number, lng1: number, lat2: number, lng2: number):
  * browser reports a GPS fix, and the server rejects any fix outside the radius.
  * No Wi-Fi gate, no biometric — a punch is just: enable location → tap.
  */
+import { FaceVerificationModal } from "@/components/attendance/face-verification-modal";
+
 export function PunchCard({
   todayLabel,
   inLabel,
@@ -64,6 +66,7 @@ export function PunchCard({
   officeLng,
   radiusM,
   lastPunchLabel,
+  profilePhotoUrl,
 }: {
   todayLabel: string;
   inLabel: string | null;
@@ -78,12 +81,16 @@ export function PunchCard({
   radiusM: number;
   /** Most recent punch across the loaded window, pre-formatted server-side. */
   lastPunchLabel?: string | null;
+  /** Avatar / profile photo URL for face verification */
+  profilePhotoUrl?: string | null;
 }) {
   const router = useRouter();
   const [note, setNote] = React.useState("");
   const [noteOpen, setNoteOpen] = React.useState(false);
   const [pending, startTransition] = React.useTransition();
   const [loc, setLoc] = React.useState<LocState>({ phase: "idle" });
+  const [faceModalOpen, setFaceModalOpen] = React.useState(false);
+  const [pendingPunchKind, setPendingPunchKind] = React.useState<"in" | "out">("in");
 
   // ── Voice dictation (Web Speech API) — appends the transcript into the note.
   const [listening, setListening] = React.useState(false);
@@ -202,9 +209,18 @@ export function PunchCard({
 
   const isSubmittingRef = React.useRef(false);
 
-  function punch(kind: "in" | "out") {
+  function initiatePunch(kind: "in" | "out") {
+    if (isSubmittingRef.current || pending) return;
+    setPendingPunchKind(kind);
+    setFaceModalOpen(true);
+  }
+
+  function executeVerifiedPunch(evidenceBase64: string, distance: number) {
+    setFaceModalOpen(false);
     if (isSubmittingRef.current || pending) return;
     isSubmittingRef.current = true;
+    const kind = pendingPunchKind;
+
     startTransition(async () => {
       try {
         const res = await withNetworkRetry(() =>
@@ -212,6 +228,8 @@ export function PunchCard({
             kind,
             note: note.trim() || undefined,
             location: coords ?? undefined,
+            evidenceBase64: evidenceBase64 || undefined,
+            faceDistance: distance,
           }),
         );
         if (!res.ok) {
@@ -238,7 +256,7 @@ export function PunchCard({
         }
         fireToast({
           message:
-            kind === "in" ? "Checked in — have a great day!" : "Checked out. See you tomorrow!",
+            kind === "in" ? "Face verified & checked in — have a great day!" : "Face verified & checked out. See you tomorrow!",
         });
         setNote("");
         router.refresh();
@@ -319,7 +337,7 @@ export function PunchCard({
               mode={mode}
               pending={pending}
               disabled={discDisabled}
-              onClick={() => punch(mode === "out" ? "out" : "in")}
+              onClick={() => initiatePunch(mode === "out" ? "out" : "in")}
             />
             {!noteOpen && (
               <button
@@ -336,6 +354,15 @@ export function PunchCard({
               </button>
             )}
           </div>
+
+          {/* Face Verification Modal */}
+          <FaceVerificationModal
+            isOpen={faceModalOpen}
+            onClose={() => setFaceModalOpen(false)}
+            onVerified={executeVerifiedPunch}
+            profilePhotoUrl={profilePhotoUrl}
+            kind={pendingPunchKind}
+          />
 
           {/* Note / reason editor — expands here (moved up from below the map). */}
           {noteOpen && (

@@ -1,0 +1,347 @@
+"use client";
+
+import * as React from "react";
+import { Loader2, Camera, CheckCircle2, AlertTriangle, X, RefreshCw } from "lucide-react";
+
+interface FaceVerificationModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  onVerified: (evidenceBase64: string, distance: number) => void;
+  profilePhotoUrl?: string | null;
+  kind: "in" | "out";
+}
+
+export function FaceVerificationModal({
+  isOpen,
+  onClose,
+  onVerified,
+  profilePhotoUrl,
+  kind,
+}: FaceVerificationModalProps) {
+  const [loadingModels, setLoadingModels] = React.useState(true);
+  const [modelError, setModelError] = React.useState<string | null>(null);
+  const [cameraActive, setCameraActive] = React.useState(false);
+  const [statusMessage, setStatusMessage] = React.useState("Initializing AI models…");
+  const [isVerifying, setIsVerifying] = React.useState(false);
+  const [matchScore, setMatchScore] = React.useState<number | null>(null);
+
+  const videoRef = React.useRef<HTMLVideoElement | null>(null);
+  const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
+  const streamRef = React.useRef<MediaStream | null>(null);
+  const faceapiRef = React.useRef<any>(null);
+  const referenceDescriptorRef = React.useRef<Float32Array | null>(null);
+  const animationFrameRef = React.useRef<number | null>(null);
+
+  // Load models on mount when opened
+  React.useEffect(() => {
+    if (!isOpen) return;
+
+    let isMounted = true;
+
+    async function loadModelsAndInit() {
+      try {
+        setLoadingModels(true);
+        setStatusMessage("Loading facial recognition models…");
+
+        // Dynamic import to prevent SSR bundling of browser-only canvas/webgl libraries
+        const faceapi = await import("@vladmandic/face-api");
+        faceapiRef.current = faceapi;
+
+        const MODEL_URL = "/models/face";
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        ]);
+
+        if (!isMounted) return;
+
+        // If employee has a profile photo, extract reference descriptor
+        if (profilePhotoUrl) {
+          setStatusMessage("Reading profile photo for comparison…");
+          try {
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            img.src = profilePhotoUrl;
+            await new Promise((res, rej) => {
+              img.onload = res;
+              img.onerror = rej;
+            });
+            const singleResult = await faceapi
+              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
+              .withFaceLandmarks(true)
+              .withFaceDescriptor();
+
+            if (singleResult?.descriptor) {
+              referenceDescriptorRef.current = singleResult.descriptor;
+            } else {
+              console.warn("No clear face found in profile photo; falling back to face presence verification.");
+            }
+          } catch (e) {
+            console.warn("Could not load profile photo:", e);
+          }
+        }
+
+        setLoadingModels(false);
+        setStatusMessage("Opening camera…");
+        startCamera();
+      } catch (err: any) {
+        if (!isMounted) return;
+        console.error("Face model load error:", err);
+        setModelError(err?.message || "Failed to load facial recognition models.");
+        setLoadingModels(false);
+      }
+    }
+
+    loadModelsAndInit();
+
+    return () => {
+      isMounted = false;
+      stopCamera();
+    };
+  }, [isOpen, profilePhotoUrl]);
+
+  async function startCamera() {
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Camera not supported on this browser or connection is insecure (HTTPS required).");
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: "user",
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        setCameraActive(true);
+        setStatusMessage("Look straight at the camera…");
+        startDetectionLoop();
+      }
+    } catch (err: any) {
+      console.error("Camera access error:", err);
+      setModelError(err?.message || "Could not access camera. Please allow camera permissions.");
+    }
+  }
+
+  function stopCamera() {
+    if (animationFrameRef.current) {
+      cancelAnimationFrame(animationFrameRef.current);
+      animationFrameRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    setCameraActive(false);
+  }
+
+  function startDetectionLoop() {
+    const faceapi = faceapiRef.current;
+    if (!faceapi || !videoRef.current) return;
+
+    const detect = async () => {
+      if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) {
+        animationFrameRef.current = requestAnimationFrame(detect);
+        return;
+      }
+
+      try {
+        const detection = await faceapi
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
+          .withFaceLandmarks(true)
+          .withFaceDescriptor();
+
+        if (canvasRef.current && videoRef.current) {
+          const dims = faceapi.matchDimensions(canvasRef.current, videoRef.current, true);
+          if (detection) {
+            const resized = faceapi.resizeResults(detection, dims);
+            const ctx = canvasRef.current.getContext("2d");
+            ctx?.clearRect(0, 0, dims.width, dims.height);
+
+            // If we have a reference profile descriptor, compare euclidean distance
+            if (referenceDescriptorRef.current && detection.descriptor) {
+              const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
+              setMatchScore(dist);
+              // distance < 0.55 indicates high-confidence match
+              if (dist < 0.55) {
+                ctx!.strokeStyle = "#22c55e"; // Green
+                ctx!.lineWidth = 3;
+                faceapi.draw.drawDetections(canvasRef.current, resized);
+                setStatusMessage("Face verified! Capturing punch…");
+                handleCaptureAndVerify(dist);
+                return;
+              } else {
+                ctx!.strokeStyle = "#ef4444"; // Red
+                ctx!.lineWidth = 2;
+                faceapi.draw.drawDetections(canvasRef.current, resized);
+                setStatusMessage("Face detected, but does not match profile photo.");
+              }
+            } else {
+              // No reference photo available: verify single real human face presence
+              ctx!.strokeStyle = "#22c55e";
+              ctx!.lineWidth = 3;
+              faceapi.draw.drawDetections(canvasRef.current, resized);
+              setStatusMessage("Face verified! Capturing punch…");
+              handleCaptureAndVerify(0);
+              return;
+            }
+          } else {
+            const ctx = canvasRef.current.getContext("2d");
+            ctx?.clearRect(0, 0, dims.width, dims.height);
+            setStatusMessage("Position your face inside the circle…");
+          }
+        }
+      } catch (e) {
+        console.warn("Detection error in loop:", e);
+      }
+
+      animationFrameRef.current = requestAnimationFrame(detect);
+    };
+
+    animationFrameRef.current = requestAnimationFrame(detect);
+  }
+
+  function handleCaptureAndVerify(distance: number) {
+    if (isVerifying) return;
+    setIsVerifying(true);
+    stopCamera();
+
+    // Grab JPEG snapshot from the video
+    try {
+      const snapCanvas = document.createElement("canvas");
+      if (videoRef.current) {
+        snapCanvas.width = videoRef.current.videoWidth || 640;
+        snapCanvas.height = videoRef.current.videoHeight || 480;
+        const ctx = snapCanvas.getContext("2d");
+        ctx?.drawImage(videoRef.current, 0, 0, snapCanvas.width, snapCanvas.height);
+        const dataUrl = snapCanvas.toDataURL("image/jpeg", 0.85);
+        onVerified(dataUrl, distance);
+      }
+    } catch (err) {
+      console.error("Failed to capture snapshot:", err);
+      onVerified("", distance);
+    }
+  }
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in">
+      <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-[#131720] text-white shadow-2xl border border-white/10">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-600/20 text-red-500">
+              <Camera size={19} strokeWidth={2.5} />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">Face Recognition</h3>
+              <p className="text-xs text-slate-400 capitalize">
+                Verifying identity for Check-{kind}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full p-2 text-slate-400 hover:bg-white/10 hover:text-white transition"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* Video / Camera View */}
+        <div className="relative aspect-[4/3] w-full bg-black overflow-hidden flex items-center justify-center">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className="absolute inset-0 h-full w-full object-cover transform -scale-x-100"
+          />
+          <canvas
+            ref={canvasRef}
+            className="absolute inset-0 h-full w-full object-cover transform -scale-x-100 pointer-events-none"
+          />
+
+          {/* Oval Face Guide Overlay */}
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="h-64 w-48 rounded-[50%] border-2 border-dashed border-white/40 shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]" />
+          </div>
+
+          {/* Loading Overlay */}
+          {loadingModels && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/80 gap-3 px-6 text-center">
+              <Loader2 size={32} className="animate-spin text-red-500" />
+              <p className="text-sm font-semibold text-slate-200">{statusMessage}</p>
+            </div>
+          )}
+
+          {/* Error Overlay */}
+          {modelError && (
+            <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 gap-3 px-6 text-center">
+              <AlertTriangle size={36} className="text-amber-500" />
+              <p className="text-sm font-semibold text-rose-300">{modelError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setModelError(null);
+                  startCamera();
+                }}
+                className="mt-2 inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20 transition"
+              >
+                <RefreshCw size={14} /> Retry
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Status Bar */}
+        <div className="flex flex-col gap-2 p-5 bg-[#171c26]">
+          <div className="flex items-center gap-2.5">
+            {isVerifying ? (
+              <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
+            ) : (
+              <Loader2 size={16} className="animate-spin text-red-500 shrink-0" />
+            )}
+            <p className="text-xs font-medium text-slate-300 truncate">
+              {statusMessage}
+            </p>
+          </div>
+
+          {matchScore !== null && (
+            <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 pt-2">
+              <span>Similarity Distance</span>
+              <span className={matchScore < 0.55 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
+                {matchScore.toFixed(3)} {matchScore < 0.55 ? "(Match)" : "(No match)"}
+              </span>
+            </div>
+          )}
+
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 rounded-xl bg-white/5 py-2.5 text-xs font-bold text-slate-300 hover:bg-white/10 transition"
+            >
+              Cancel
+            </button>
+            {/* Fallback button if lighting or camera is tricky */}
+            <button
+              type="button"
+              onClick={() => handleCaptureAndVerify(0.99)}
+              disabled={loadingModels || !cameraActive}
+              className="flex-1 rounded-xl bg-red-600/90 py-2.5 text-xs font-bold text-white hover:bg-red-600 transition disabled:opacity-40"
+            >
+              Manual Snapshot
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

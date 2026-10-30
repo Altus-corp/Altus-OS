@@ -86,6 +86,8 @@ const PunchSchema = z
         accuracyM: z.number().finite().nonnegative(),
       })
       .optional(),
+    evidenceBase64: z.string().optional(),
+    faceDistance: z.number().optional(),
   })
   .strict();
 
@@ -117,6 +119,8 @@ export async function punchAttendance(input: {
   kind: "in" | "out";
   note?: string;
   location?: { lat: number; lng: number; accuracyM: number };
+  evidenceBase64?: string;
+  faceDistance?: number;
 }): Promise<PunchActionResult> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
@@ -126,7 +130,7 @@ export async function punchAttendance(input: {
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   }
-  const { kind, note, location } = parsed.data;
+  const { kind, note, location, evidenceBase64, faceDistance } = parsed.data;
 
   // Self-heal a stale pooled connection on the geofence read (see withRetry):
   // this sits on the daily-critical punch path, so a bounced connection must
@@ -296,12 +300,34 @@ export async function punchAttendance(input: {
     }
   }
 
+  // Upload face snapshot evidence if provided
+  let evidencePath: string | null = null;
+  if (evidenceBase64 && evidenceBase64.startsWith("data:image/")) {
+    try {
+      const match = evidenceBase64.match(/^data:(image\/\w+);base64,(.+)$/);
+      if (match && match[2]) {
+        const buffer = Buffer.from(match[2], "base64");
+        const admin = getSupabaseAdmin();
+        const ext = "jpg";
+        const path = `attendance-faces/${me.id}/${today}_${kind}_${Date.now()}.${ext}`;
+        const { error: uploadErr } = await admin.storage
+          .from(DOCUMENTS_BUCKET)
+          .upload(path, buffer, { contentType: "image/jpeg", upsert: true });
+        if (!uploadErr) {
+          evidencePath = path;
+        }
+      }
+    } catch (e) {
+      console.warn("Could not save face selfie evidence:", e);
+    }
+  }
+
   // Insert via the shared core (today-only; one punch per kind per day).
-  // verifyMethod "gps_only": location-verified, no biometric on the web path.
+  const isBiometricVerified = faceDistance !== undefined ? faceDistance < 0.6 : false;
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
-    { kind, note, location, distanceM: geo.distanceM },
-    { verifyMethod: "gps_only", source: "self" },
+    { kind, note, location, distanceM: geo.distanceM, evidencePath },
+    { verifyMethod: isBiometricVerified ? "biometric" : "gps_only", source: "self" },
   );
   if (!inserted.ok) return inserted;
 
