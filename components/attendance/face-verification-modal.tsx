@@ -59,7 +59,9 @@ export function FaceVerificationModal({
 
         const MODEL_URL = "/models/face";
         await Promise.all([
+          faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
           faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
           faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
         ]);
@@ -76,6 +78,7 @@ export function FaceVerificationModal({
 
         setStatusMessage("Reading profile photo for comparison…");
         try {
+          setStatusMessage("Analyzing profile photo biometrics…");
           const img = new Image();
           img.crossOrigin = "anonymous";
           img.src = profilePhotoUrl;
@@ -83,17 +86,27 @@ export function FaceVerificationModal({
             img.onload = res;
             img.onerror = () => rej(new Error("Unable to load profile photo image."));
           });
-          const singleResult = await faceapi
-            .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }))
-            .withFaceLandmarks(true)
+
+          // Use full SSD MobileNet first for maximum accuracy on static reference photo
+          let singleResult = await faceapi
+            .detectSingleFace(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.5 }))
+            .withFaceLandmarks(false) // false means full 68-point network
             .withFaceDescriptor();
+
+          // Fallback to TinyFaceDetector if SSD didn't find face on smaller thumbnail
+          if (!singleResult) {
+            singleResult = await faceapi
+              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.3 }))
+              .withFaceLandmarks(false)
+              .withFaceDescriptor();
+          }
 
           if (singleResult?.descriptor) {
             referenceDescriptorRef.current = singleResult.descriptor;
             setHasReferencePhoto(true);
           } else {
             setHasReferencePhoto(false);
-            setReferencePhotoError("Your profile photo does not show a clear frontal face. Please upload a clear passport-style photo.");
+            setReferencePhotoError("Your profile photo does not show a clear frontal face. Please upload a clear photo.");
             setLoadingModels(false);
             return;
           }
@@ -167,6 +180,8 @@ export function FaceVerificationModal({
     const faceapi = faceapiRef.current;
     if (!faceapi || !videoRef.current) return;
 
+    let matchStreak = 0;
+
     const detect = async () => {
       if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) {
         animationFrameRef.current = requestAnimationFrame(detect);
@@ -175,8 +190,8 @@ export function FaceVerificationModal({
 
       try {
         const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.5 }))
-          .withFaceLandmarks(true)
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.6 }))
+          .withFaceLandmarks(false) // use full 68-point network for precision
           .withFaceDescriptor();
 
         if (canvasRef.current && videoRef.current) {
@@ -188,18 +203,27 @@ export function FaceVerificationModal({
             if (referenceDescriptorRef.current && detection.descriptor) {
               const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
               setMatchScore(dist);
-              // distance < 0.55 indicates high-confidence match
-              if (dist < 0.55) {
+
+              // Strict matching: distance < 0.44 means true identity match
+              // Requires 3 consecutive frames to prevent momentary noise/false-positives
+              if (dist < 0.44) {
+                matchStreak += 1;
                 setIsMatched(true);
-                setStatusMessage("Face verified! Capturing punch…");
-                handleCaptureAndVerify(dist);
-                return;
+                if (matchStreak >= 3) {
+                  setStatusMessage("Face verified! Capturing punch…");
+                  handleCaptureAndVerify(dist);
+                  return;
+                } else {
+                  setStatusMessage(`Verifying match (${matchStreak}/3)…`);
+                }
               } else {
+                matchStreak = 0;
                 setIsMatched(false);
                 setStatusMessage("Face does not match your registered profile photo.");
               }
             }
           } else {
+            matchStreak = 0;
             setIsMatched(null);
             setStatusMessage("Position your face inside the frame…");
           }
@@ -353,9 +377,9 @@ export function FaceVerificationModal({
 
           {matchScore !== null && (
             <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 pt-2">
-              <span>Similarity Distance</span>
-              <span className={matchScore < 0.55 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
-                {matchScore.toFixed(3)} {matchScore < 0.55 ? "(Match)" : "(No match)"}
+              <span>Biometric Distance</span>
+              <span className={matchScore < 0.44 ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
+                {matchScore.toFixed(3)} {matchScore < 0.44 ? "(Identified)" : "(Unrecognized Face)"}
               </span>
             </div>
           )}

@@ -308,12 +308,20 @@ export async function punchAttendance(input: {
     }
   }
 
+  // Face recognition verification gate (web punches must pass facial verification)
+  if (faceDistance === undefined || faceDistance >= 0.44) {
+    return {
+      ok: false,
+      error: "Facial verification failed. Face does not match registered profile photo.",
+    };
+  }
+
   // Insert via the shared core (today-only; one punch per kind per day).
-  const isBiometricVerified = faceDistance !== undefined ? faceDistance < 0.6 : false;
+  const isBiometricVerified = faceDistance < 0.44;
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
     { kind, note, location, distanceM: geo.distanceM, evidencePath },
-    { verifyMethod: isBiometricVerified ? "biometric" : "gps_only", source: "self" },
+    { verifyMethod: "biometric", source: "self" },
   );
   if (!inserted.ok) return inserted;
 
