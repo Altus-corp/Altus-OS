@@ -12,20 +12,50 @@ type PunchLocation = { lat: number; lng: number; accuracyM: number };
 /** An employee can start at most three check-in/check-out sessions per day. */
 export const MAX_DAILY_PUNCH_PAIRS = 3;
 
+/** Default cooldown in seconds between consecutive punches (e.g. check-in then check-out) */
+export const DEFAULT_PUNCH_COOLDOWN_SECONDS = 120; // 2 minutes
+
+export function getPunchCooldownSeconds(): number {
+  const envVal = process.env.ATTENDANCE_PUNCH_COOLDOWN_SECONDS;
+  if (envVal !== undefined && envVal.trim() !== "") {
+    const parsed = parseInt(envVal, 10);
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      return parsed;
+    }
+  }
+  return DEFAULT_PUNCH_COOLDOWN_SECONDS;
+}
+
 async function validateNextPunch(employeeId: string, logDate: string, kind: "in" | "out"): Promise<string | null> {
   const [todayRows, lastRows] = await Promise.all([
     db
-      .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate })
+      .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate, loggedAt: attendanceLogs.loggedAt })
       .from(attendanceLogs)
       .where(and(eq(attendanceLogs.employeeId, employeeId), eq(attendanceLogs.logDate, logDate))),
     db
-      .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate })
+      .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate, loggedAt: attendanceLogs.loggedAt })
       .from(attendanceLogs)
       .where(eq(attendanceLogs.employeeId, employeeId))
       .orderBy(desc(attendanceLogs.loggedAt))
       .limit(1),
   ]);
   const last = lastRows[0] ?? null;
+
+  // Anti-rapid / accidental double-punch cooldown (configurable via env ATTENDANCE_PUNCH_COOLDOWN_SECONDS)
+  if (last?.loggedAt) {
+    const cooldownSec = getPunchCooldownSeconds();
+    if (cooldownSec > 0) {
+      const elapsedSec = Math.floor((Date.now() - new Date(last.loggedAt).getTime()) / 1000);
+      if (elapsedSec < cooldownSec) {
+        const remaining = cooldownSec - elapsedSec;
+        const mins = Math.floor(remaining / 60);
+        const secs = remaining % 60;
+        const timeStr = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+        return `Please wait ${timeStr} before recording another punch.`;
+      }
+    }
+  }
+
   if (kind === "out") return last?.kind === "in" ? null : "Check in before recording a check-out.";
   // An open session strictly within TODAY blocks a second consecutive check-in.
   // If the previous open check-in was from a prior day (e.g. forgotten logout from yesterday),

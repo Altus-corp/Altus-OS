@@ -200,7 +200,11 @@ export function PunchCard({
       : null;
   const withinFence = distanceM != null ? distanceM <= radiusM : null;
 
+  const isSubmittingRef = React.useRef(false);
+
   function punch(kind: "in" | "out") {
+    if (isSubmittingRef.current || pending) return;
+    isSubmittingRef.current = true;
     startTransition(async () => {
       try {
         const res = await withNetworkRetry(() =>
@@ -240,6 +244,8 @@ export function PunchCard({
         router.refresh();
       } catch (err) {
         fireToast({ message: mapPunchError(err), type: "error" });
+      } finally {
+        isSubmittingRef.current = false;
       }
     });
   }
