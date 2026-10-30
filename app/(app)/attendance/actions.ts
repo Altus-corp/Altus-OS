@@ -172,23 +172,9 @@ export async function punchAttendance(input: {
   const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere);
   if (!geo.ok) return { ok: false, error: geo.error };
 
-  // ── Office-network gate (WEB punch only) — closes the browser bypass ──
-  // The web punch has no device binding (browsers can't do the keystore id),
-  // so it's the "clock in from home in a browser" hole. When the office IP
-  // allowlist is set, the web punch must leave the office network — an IP a
-  // GPS-spoofer can't fake. Safe-default: no allowlist ⇒ off (nobody locked
-  // out). The device-bound mobile app punch is intentionally NOT gated here
-  // (staff may be on mobile data at the office; it carries the stronger
-  // device + mock + integrity anti-proxy instead).
-  const officeIp = mayPunchAnywhere
-    ? { configured: false, allowed: true, ip: null }
-    : await evaluateOfficeIp(settings.officeIpAllowlist);
-  if (officeIp.configured && !officeIp.allowed) {
-    return {
-      ok: false,
-      error: "Web attendance must be on the office network. For field or remote work, punch from the Altus app.",
-    };
-  }
+  // ── Office-network gate bypassed: attendance relies on facial recognition ──
+  // The Wi-Fi / office IP restriction is removed so facial recognition serves
+  // as the primary authentication barrier.
 
   const tz = me.timezone || "Asia/Kolkata";
   const today = localDateString(tz);

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Loader2, Camera, CheckCircle2, AlertTriangle, X, RefreshCw } from "lucide-react";
 
 interface FaceVerificationModalProps {
@@ -18,12 +19,18 @@ export function FaceVerificationModal({
   profilePhotoUrl,
   kind,
 }: FaceVerificationModalProps) {
+  const [mounted, setMounted] = React.useState(false);
   const [loadingModels, setLoadingModels] = React.useState(true);
   const [modelError, setModelError] = React.useState<string | null>(null);
   const [cameraActive, setCameraActive] = React.useState(false);
   const [statusMessage, setStatusMessage] = React.useState("Initializing AI models…");
   const [isVerifying, setIsVerifying] = React.useState(false);
   const [matchScore, setMatchScore] = React.useState<number | null>(null);
+  const [isMatched, setIsMatched] = React.useState<boolean | null>(null);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const [hasReferencePhoto, setHasReferencePhoto] = React.useState<boolean>(false);
   const [referencePhotoError, setReferencePhotoError] = React.useState<string | null>(null);
@@ -174,33 +181,27 @@ export function FaceVerificationModal({
 
         if (canvasRef.current && videoRef.current) {
           const dims = faceapi.matchDimensions(canvasRef.current, videoRef.current, true);
-          if (detection) {
-            const resized = faceapi.resizeResults(detection, dims);
-            const ctx = canvasRef.current.getContext("2d");
-            ctx?.clearRect(0, 0, dims.width, dims.height);
+          const ctx = canvasRef.current.getContext("2d");
+          ctx?.clearRect(0, 0, dims.width, dims.height);
 
+          if (detection) {
             if (referenceDescriptorRef.current && detection.descriptor) {
               const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
               setMatchScore(dist);
               // distance < 0.55 indicates high-confidence match
               if (dist < 0.55) {
-                ctx!.strokeStyle = "#22c55e"; // Green
-                ctx!.lineWidth = 3;
-                faceapi.draw.drawDetections(canvasRef.current, resized);
+                setIsMatched(true);
                 setStatusMessage("Face verified! Capturing punch…");
                 handleCaptureAndVerify(dist);
                 return;
               } else {
-                ctx!.strokeStyle = "#ef4444"; // Red
-                ctx!.lineWidth = 2;
-                faceapi.draw.drawDetections(canvasRef.current, resized);
+                setIsMatched(false);
                 setStatusMessage("Face does not match your registered profile photo.");
               }
             }
           } else {
-            const ctx = canvasRef.current.getContext("2d");
-            ctx?.clearRect(0, 0, dims.width, dims.height);
-            setStatusMessage("Position your face inside the circle…");
+            setIsMatched(null);
+            setStatusMessage("Position your face inside the frame…");
           }
         }
       } catch (e) {
@@ -235,10 +236,10 @@ export function FaceVerificationModal({
     }
   }
 
-  if (!isOpen) return null;
+  if (!mounted || !isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in">
+  return createPortal(
+    <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/85 p-4 backdrop-blur-md animate-in fade-in">
       <div className="relative w-full max-w-md overflow-hidden rounded-3xl bg-[#131720] text-white shadow-2xl border border-white/10">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
@@ -275,9 +276,17 @@ export function FaceVerificationModal({
             className="absolute inset-0 h-full w-full object-cover transform -scale-x-100 pointer-events-none"
           />
 
-          {/* Oval Face Guide Overlay */}
+          {/* Oval Face Guide Overlay with Dynamic Feedback */}
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <div className="h-64 w-48 rounded-[50%] border-2 border-dashed border-white/40 shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]" />
+            <div
+              className={`h-64 w-48 rounded-[50%] border-2 transition-all duration-300 shadow-[0_0_0_9999px_rgba(0,0,0,0.55)] ${
+                isMatched === true
+                  ? "border-emerald-500 shadow-[0_0_25px_rgba(16,185,129,0.5)] scale-105"
+                  : isMatched === false
+                  ? "border-rose-500 border-dashed"
+                  : "border-white/50 border-dashed"
+              }`}
+            />
           </div>
 
           {/* Missing Profile Photo Overlay */}
@@ -362,6 +371,7 @@ export function FaceVerificationModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
