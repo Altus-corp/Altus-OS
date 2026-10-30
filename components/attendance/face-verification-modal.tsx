@@ -79,19 +79,36 @@ export function FaceVerificationModal({
         setStatusMessage("Reading profile photo for comparison…");
         try {
           setStatusMessage("Analyzing profile photo biometrics…");
-          const img = new Image();
-          img.crossOrigin = "anonymous";
-          img.src = profilePhotoUrl;
-          await new Promise((res, rej) => {
-            img.onload = res;
-            img.onerror = () => rej(new Error("Unable to load profile photo image."));
-          });
 
-          // The profile photo has background crowd faces!
+          // Load image safely via blob to prevent CORS or tainted canvas errors
+          let imageSource: HTMLImageElement;
+          try {
+            const resp = await fetch(profilePhotoUrl);
+            const blob = await resp.blob();
+            const blobUrl = URL.createObjectURL(blob);
+            const img = new Image();
+            await new Promise((res, rej) => {
+              img.onload = res;
+              img.onerror = rej;
+              img.src = blobUrl;
+            });
+            imageSource = img;
+          } catch (fetchErr) {
+            // Fallback to direct image loading
+            const img = new Image();
+            img.crossOrigin = "anonymous";
+            await new Promise((res, rej) => {
+              img.onload = res;
+              img.onerror = () => rej(new Error("Unable to load profile photo image."));
+              img.src = profilePhotoUrl;
+            });
+            imageSource = img;
+          }
+
           // Use detectAllFaces and select the LARGEST face (the user in the foreground),
           // rather than picking a random background person.
           const allFaces = await faceapi
-            .detectAllFaces(img, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+            .detectAllFaces(imageSource, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
             .withFaceLandmarks(false)
             .withFaceDescriptor();
 
@@ -105,7 +122,7 @@ export function FaceVerificationModal({
           } else {
             // Fallback to TinyFaceDetector
             const tinyFaces = await faceapi
-              .detectAllFaces(img, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
+              .detectAllFaces(imageSource, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
               .withFaceLandmarks(false)
               .withFaceDescriptor();
             if (tinyFaces && tinyFaces.length > 0) {
