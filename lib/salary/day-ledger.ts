@@ -307,6 +307,9 @@ export type LedgerPay =
       mode: "attendance_only";
       /** Shown verbatim, so the blank columns explain themselves. */
       note: string;
+      /** Optional rate preserved from configuration/run for report headers even when row money is withheld. */
+      dailyRate?: number | null;
+      hourlyRate?: number | null;
     };
 
 export interface LedgerConfig {
@@ -654,10 +657,19 @@ export function buildDayLedger(input: DayLedgerInput): DayLedger {
   // hourly rate at all — its money is per day — so it carries null here and
   // earns through `dailyRate` below.
   const rate =
-    pay.mode === "attendance_only" || pay.mode === "daily" ? null : pay.hourlyRate;
-  const dailyRate = pay.mode === "daily" ? pay.dailyRate : null;
-  /** True when this month has ANY money view — either rate is enough. */
-  const priced = rate != null || dailyRate != null;
+    pay.mode === "daily"
+      ? null
+      : pay.mode === "attendance_only"
+        ? (pay.hourlyRate ?? null)
+        : pay.hourlyRate;
+  const dailyRate =
+    pay.mode === "daily"
+      ? pay.dailyRate
+      : pay.mode === "attendance_only"
+        ? (pay.dailyRate ?? null)
+        : null;
+  /** True when this month has ANY money view — either rate is enough. In attendance_only mode, row-level money is withheld. */
+  const priced = pay.mode !== "attendance_only" && (rate != null || dailyRate != null);
 
   // ── The two per-date charges the engine makes ──────────────────────────────
   // Read from the engine's own record, keyed by the date IT recorded, so the
