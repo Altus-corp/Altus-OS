@@ -106,11 +106,11 @@ export function FaceVerificationModal({
           }
 
           // Use detectAllFaces and select the LARGEST face (the user in the foreground),
-          // rather than picking a random background person.
+          // rather than picking a random background person. Note: detectAllFaces uses plural withFaceDescriptors()
           const allFaces = await faceapi
             .detectAllFaces(imageSource, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
             .withFaceLandmarks(false)
-            .withFaceDescriptor();
+            .withFaceDescriptors();
 
           let bestFace = null;
           if (allFaces && allFaces.length > 0) {
@@ -124,7 +124,7 @@ export function FaceVerificationModal({
             const tinyFaces = await faceapi
               .detectAllFaces(imageSource, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
               .withFaceLandmarks(false)
-              .withFaceDescriptor();
+              .withFaceDescriptors();
             if (tinyFaces && tinyFaces.length > 0) {
               bestFace = tinyFaces.reduce((max: any, cur: any) => {
                 const maxArea = max.detection.box.width * max.detection.box.height;
