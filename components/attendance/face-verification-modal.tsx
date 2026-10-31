@@ -139,14 +139,18 @@ export function FaceVerificationModal({
             setHasReferencePhoto(true);
           } else {
             setHasReferencePhoto(false);
-            setReferencePhotoError("Your profile photo does not show a clear frontal face. Please upload a clear photo.");
+            setReferencePhotoError(
+              `AI could not detect a face in the image at: ${profilePhotoUrl}. Please make sure the photo shows a clear frontal face.`
+            );
             setLoadingModels(false);
             return;
           }
         } catch (e: any) {
           console.warn("Could not load profile photo:", e);
           setHasReferencePhoto(false);
-          setReferencePhotoError("Could not load your profile photo for biometric comparison.");
+          setReferencePhotoError(
+            `Could not load photo from: "${profilePhotoUrl}". Error: ${e?.message || e}. Status: ${e?.status || "network"}`
+          );
           setLoadingModels(false);
           return;
         }
