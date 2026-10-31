@@ -267,31 +267,27 @@ export function FaceVerificationModal({
                   const rightEye = detection.landmarks.getRightEye();
                   const leftEAR = computeEAR(leftEye);
                   const rightEAR = computeEAR(rightEye);
-                  const avgEAR = (leftEAR + rightEAR) / 2;
-
-                  // EAR < 0.23 means eyes are closed
-                  if (avgEAR < 0.23) {
+                  // Typical eye EAR: Open is ~0.28-0.35, Closing/Closed is < 0.255
+                  // When eyes close:
+                  if (avgEAR < 0.26) {
                     eyeWasClosed = true;
-                  } else if (avgEAR > 0.28 && eyeWasClosed) {
-                    // Transition from closed to open = a confirmed natural blink!
+                  } else if (avgEAR > 0.27 && eyeWasClosed) {
+                    // Transition from closed to reopened = valid natural blink!
                     livenessBlinkPassed = true;
                     setHasBlinked(true);
                   }
                 }
 
                 if (!livenessBlinkPassed) {
-                  setBlinkPrompt("Please blink your eyes naturally to verify liveness…");
-                  setStatusMessage("Face matched! Now please blink your eyes…");
+                  setBlinkPrompt("Please blink your eyes naturally…");
+                  setStatusMessage("Face matched! Now blink once…");
                 } else {
                   // Both Face Match AND Blink verified
                   matchStreak += 1;
                   setBlinkPrompt(null);
-                  setStatusMessage("Identity & liveness verified! Capturing punch…");
-
-                  if (matchStreak >= 2) {
-                    handleCaptureAndVerify(dist);
-                    return;
-                  }
+                  setStatusMessage("Verified! Punching…");
+                  handleCaptureAndVerify(dist);
+                  return;
                 }
               } else {
                 matchStreak = 0;
