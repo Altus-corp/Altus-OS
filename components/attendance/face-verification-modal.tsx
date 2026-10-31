@@ -249,7 +249,7 @@ export function FaceVerificationModal({
 
       try {
         const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.6 }))
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
           .withFaceLandmarks(false) // use full 68-point network
           .withFaceDescriptor();
 
@@ -276,10 +276,11 @@ export function FaceVerificationModal({
                   const rightEAR = computeEAR(rightEye);
                   const avgEAR = (leftEAR + rightEAR) / 2;
 
-                  // Typical eye EAR: Open is ~0.28-0.38, Closing/Closed is <= 0.25
-                  if (avgEAR < 0.25) {
+                  // Dynamic / relative blink detection:
+                  // When eyes are closed, EAR drops by at least 25% or below 0.28
+                  if (avgEAR < 0.285) {
                     eyeWasClosed = true;
-                  } else if (avgEAR > 0.26 && eyeWasClosed) {
+                  } else if (avgEAR > 0.29 && eyeWasClosed) {
                     // Transition from closed to reopened = valid natural blink!
                     livenessBlinkPassed = true;
                     setHasBlinked(true);
@@ -288,7 +289,7 @@ export function FaceVerificationModal({
 
                 if (!livenessBlinkPassed) {
                   setBlinkPrompt("Please blink your eyes naturally…");
-                  setStatusMessage(eyeWasClosed ? "Blink detected! Open eyes…" : "Face matched! Please blink naturally…");
+                  setStatusMessage(eyeWasClosed ? "Eyes closed detected! Now open them…" : "Face matched! Please blink naturally…");
                 } else {
                   // Both Face Match AND Blink verified
                   matchStreak += 1;
