@@ -218,11 +218,18 @@ export function FaceVerificationModal({
 
   // Eye Aspect Ratio (EAR) helper to compute eye open/closed ratio from 6 2D landmarks
   function computeEAR(eye: { x: number; y: number }[]) {
+    if (!eye || eye.length < 6) return 0.3;
+    const p0 = eye[0]!;
+    const p1 = eye[1]!;
+    const p2 = eye[2]!;
+    const p3 = eye[3]!;
+    const p4 = eye[4]!;
+    const p5 = eye[5]!;
     // vertical distances
-    const v1 = Math.hypot(eye[1].x - eye[5].x, eye[1].y - eye[5].y);
-    const v2 = Math.hypot(eye[2].x - eye[4].x, eye[2].y - eye[4].y);
+    const v1 = Math.hypot(p1.x - p5.x, p1.y - p5.y);
+    const v2 = Math.hypot(p2.x - p4.x, p2.y - p4.y);
     // horizontal distance
-    const h = Math.hypot(eye[0].x - eye[3].x, eye[0].y - eye[3].y);
+    const h = Math.hypot(p0.x - p3.x, p0.y - p3.y);
     return (v1 + v2) / (2.0 * (h || 1));
   }
 
@@ -267,11 +274,12 @@ export function FaceVerificationModal({
                   const rightEye = detection.landmarks.getRightEye();
                   const leftEAR = computeEAR(leftEye);
                   const rightEAR = computeEAR(rightEye);
-                  // Typical eye EAR: Open is ~0.28-0.35, Closing/Closed is < 0.255
-                  // When eyes close:
-                  if (avgEAR < 0.26) {
+                  const avgEAR = (leftEAR + rightEAR) / 2;
+
+                  // Typical eye EAR: Open is ~0.28-0.38, Closing/Closed is <= 0.25
+                  if (avgEAR < 0.25) {
                     eyeWasClosed = true;
-                  } else if (avgEAR > 0.27 && eyeWasClosed) {
+                  } else if (avgEAR > 0.26 && eyeWasClosed) {
                     // Transition from closed to reopened = valid natural blink!
                     livenessBlinkPassed = true;
                     setHasBlinked(true);
@@ -280,7 +288,7 @@ export function FaceVerificationModal({
 
                 if (!livenessBlinkPassed) {
                   setBlinkPrompt("Please blink your eyes naturally…");
-                  setStatusMessage("Face matched! Now blink once…");
+                  setStatusMessage(eyeWasClosed ? "Blink detected! Open eyes…" : "Face matched! Please blink naturally…");
                 } else {
                   // Both Face Match AND Blink verified
                   matchStreak += 1;
