@@ -310,6 +310,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       officeLng={settings.officeLng}
       radiusM={settings.attendanceRadiusM}
       lastPunchLabel={lastPunchLabel}
+      profilePhotoUrl={me.avatarUrl}
     />
   );
 

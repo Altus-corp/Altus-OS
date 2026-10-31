@@ -88,6 +88,8 @@ const PunchSchema = z
         accuracyM: z.number().finite().nonnegative(),
       })
       .optional(),
+    evidenceBase64: z.string().optional(),
+    faceDistance: z.number().optional(),
   })
   .strict();
 
@@ -119,6 +121,8 @@ export async function punchAttendance(input: {
   kind: "in" | "out";
   note?: string;
   location?: { lat: number; lng: number; accuracyM: number };
+  evidenceBase64?: string;
+  faceDistance?: number;
 }): Promise<PunchActionResult> {
   const me = await requireUser();
   const limited = rateLimitOrError(me.id, "write");
@@ -128,7 +132,7 @@ export async function punchAttendance(input: {
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   }
-  const { kind, note, location } = parsed.data;
+  const { kind, note, location, evidenceBase64, faceDistance } = parsed.data;
 
   // Self-heal a stale pooled connection on the geofence read (see withRetry):
   // this sits on the daily-critical punch path, so a bounced connection must
@@ -169,21 +173,9 @@ export async function punchAttendance(input: {
   const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocation);
   if (!geo.ok) return { ok: false, error: geo.error };
 
-  // ── Office-network gate (WEB punch only) — closes the browser bypass ──
-  // The web punch has no device binding (browsers can't do the keystore id),
-  // so it's the "clock in from home in a browser" hole. When the office IP
-  // allowlist is set, the web punch must leave the office network — an IP a
-  // GPS-spoofer can't fake. Employees with allowed secondary location or punch-anywhere bypass this.
-  const networkBypass = mayPunchAnywhere || allowedLocation !== null;
-  const officeIp = networkBypass
-    ? { configured: false, allowed: true, ip: null }
-    : await evaluateOfficeIp(settings.officeIpAllowlist);
-  if (officeIp.configured && !officeIp.allowed) {
-    return {
-      ok: false,
-      error: "Web attendance must be on the office network. For field or remote work, punch from the Altus app.",
-    };
-  }
+  // ── Office-network gate bypassed: attendance relies on facial recognition ──
+  // The Wi-Fi / office IP restriction is removed so facial recognition serves
+  // as the primary authentication barrier.
 
 
   const tz = me.timezone || "Asia/Kolkata";
@@ -296,13 +288,44 @@ export async function punchAttendance(input: {
     }
   }
 
+  // Upload face snapshot evidence if provided
+  let evidencePath: string | null = null;
+  if (evidenceBase64 && evidenceBase64.startsWith("data:image/")) {
+    try {
+      const match = evidenceBase64.match(/^data:(image\/\w+);base64,(.+)$/);
+      if (match && match[2]) {
+        const buffer = Buffer.from(match[2], "base64");
+        const admin = getSupabaseAdmin();
+        const ext = "jpg";
+        const path = `attendance-faces/${me.id}/${today}_${kind}_${Date.now()}.${ext}`;
+        const { error: uploadErr } = await admin.storage
+          .from(DOCUMENTS_BUCKET)
+          .upload(path, buffer, { contentType: "image/jpeg", upsert: true });
+        if (!uploadErr) {
+          evidencePath = path;
+        }
+      }
+    } catch (e) {
+      console.warn("Could not save face selfie evidence:", e);
+    }
+  }
+
+  // Face recognition verification gate (web punches must pass facial verification)
+  if (faceDistance === undefined || faceDistance >= 0.52) {
+    return {
+      ok: false,
+      error: "Facial verification failed. Face does not match registered profile photo.",
+    };
+  }
+
   // Insert via the shared core (today-only; one punch per kind per day).
-  // verifyMethod "gps_only": location-verified, no biometric on the web path.
+  // verifyMethod "biometric" when face verified, fallback to gps_only
   const isOvernightShift = await mayWorkOvernightShift(me);
+  const isBiometricVerified = faceDistance < 0.52;
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
-    { kind, note, location, distanceM: geo.distanceM, isOvernightShift },
-    { verifyMethod: "gps_only", source: "self" },
+    { kind, note, location, distanceM: geo.distanceM, isOvernightShift, evidencePath },
+    { verifyMethod: isBiometricVerified ? "biometric" : "gps_only", source: "self" },
   );
   if (!inserted.ok) return inserted;
 
