@@ -561,11 +561,12 @@ function gradeMonth(
     const isConverted = dayCtx.converted.has(ymd);
     const isRedeemed = dayCtx.redeemed.has(ymd);
 
-    // Holiday-over-leave precedence: a holiday during an approved leave should
-    // NOT consume the leave (you don't burn a paid leave on a day off). So if
-    // it's a holiday, we pass leave:null and let the holiday/W-O credit stand.
+    // Holiday/Weekly-off precedence: a holiday or scheduled weekly off during an
+    // approved leave range should NOT consume the leave nor be docked as LWP (an employee
+    // is entitled to their weekly off credit). So if it's a holiday or weekly off,
+    // we pass leave:null and let the holiday/W-O credit stand.
     // Otherwise the engine's PL/LWP precedence applies.
-    const onLeave = isHoliday ? null : leaveOn(ymd, dayCtx.leaves);
+    const onLeave = isHoliday || isWeeklyOff ? null : leaveOn(ymd, dayCtx.leaves);
     const leave = onLeave?.kind ?? null;
     const leaveHalf = onLeave?.half ?? false;
 
