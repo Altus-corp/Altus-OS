@@ -6,6 +6,7 @@ import {
   octoberPolicyForDays,
 } from "@/lib/attendance/october-policy";
 import { reconcileMonth } from "@/lib/attendance/hour-balance";
+import { payrollMonthFor } from "@/lib/attendance/payroll-month";
 
 const schedule = { lateAfter: "10:50", earlyBefore: "19:30", fullDayMinutes: 540, halfDayMinutes: 300 };
 const ordinary = (date: string, workedMinutes: number, code = workedMinutes >= 540 ? "P" : "H/D", late = false) => ({
@@ -90,6 +91,31 @@ describe("October 2026 attendance policy", () => {
     expect(recon.weeks[0]?.expectedDays).toBe(5);
     expect(recon.weeks[0]?.weeklyTargetMinutes).toBe(45 * 60);
     expect(recon.weeks[0]?.requirementSatisfied).toBe(true);
+  });
+
+  it("restores half-day value in payableDayValue when 54h is met before 15 October 2026", () => {
+    // 5 full days (5 x 10h = 50h) + 1 half day (5h) = 55h in the week (> 54h waiver)
+    const weekDays = [
+      { logDate: "2026-10-05", code: "P", dayValue: 1, workedMinutes: 600, late: false, leftEarly: false, isWeeklyOff: false },
+      { logDate: "2026-10-06", code: "P", dayValue: 1, workedMinutes: 600, late: false, leftEarly: false, isWeeklyOff: false },
+      { logDate: "2026-10-07", code: "P", dayValue: 1, workedMinutes: 600, late: false, leftEarly: false, isWeeklyOff: false },
+      { logDate: "2026-10-08", code: "P", dayValue: 1, workedMinutes: 600, late: false, leftEarly: false, isWeeklyOff: false },
+      { logDate: "2026-10-09", code: "P", dayValue: 1, workedMinutes: 600, late: false, leftEarly: false, isWeeklyOff: false },
+      { logDate: "2026-10-10", code: "H/D", dayValue: 0.5, workedMinutes: 300, late: false, leftEarly: true, isWeeklyOff: false },
+      { logDate: "2026-10-11", code: "W/O", dayValue: 1, workedMinutes: 0, late: false, leftEarly: false, isWeeklyOff: true },
+    ];
+    const { payroll } = payrollMonthFor(weekDays, {
+      month: "2026-10",
+      cfg: {
+        dailyTargetMinutes: 9 * 60,
+        weeklyTargetMinutes: 54 * 60,
+        waiverThresholdMinutes: 54 * 60,
+        workingDaysPerWeek: 6,
+      },
+      refTodayISO: "2026-10-11",
+    });
+    // Raw sum is 5.5 working + 1 W/O = 6.5. With the 54h waiver absorbing the 10-Oct half day, payableDayValue is 7.0!
+    expect(payroll.payableDayValue).toBe(7);
   });
 });
 
