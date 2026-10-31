@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { Search, ShieldCheck, UserPlus, X, MapPin, Trash2, Edit3 } from "lucide-react";
 import { fireToast } from "@/lib/toast";
+
 import {
   SECURITY_ROLE_CATEGORIES,
   SECURITY_ROLE_LIST,
@@ -39,8 +41,14 @@ export function SecurityRolesPanel({
   const [locations, setLocations] = React.useState<AllowedLocation[]>(initialLocations);
   const [query, setQuery] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
+  const [mounted, setMounted] = React.useState(false);
+
+  React.useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Edit secondary geofence modal / form state
+
   const [editingPerson, setEditingPerson] = React.useState<Person | null>(null);
   const [locLabel, setLocLabel] = React.useState("Home");
   const [locCoords, setLocCoords] = React.useState("");
@@ -309,10 +317,10 @@ export function SecurityRolesPanel({
         )}
       </section>
 
-      {/* Modal for setting Secondary Geofence Location */}
-      {editingPerson && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+      {/* Modal for setting Secondary Geofence Location (rendered via Portal to avoid stacking/clipping) */}
+      {mounted && editingPerson && createPortal(
+        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
             <div className="flex items-center justify-between border-b border-hairline pb-3">
               <div>
                 <h3 className="text-base font-bold text-ink-strong">
@@ -323,7 +331,7 @@ export function SecurityRolesPanel({
               <button
                 type="button"
                 onClick={() => setEditingPerson(null)}
-                className="text-ink-muted hover:text-ink-strong"
+                className="rounded-lg p-1 text-ink-muted hover:bg-surface-soft hover:text-ink-strong"
               >
                 <X size={18} />
               </button>
@@ -390,8 +398,10 @@ export function SecurityRolesPanel({
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
 }
+
