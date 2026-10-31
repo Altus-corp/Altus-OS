@@ -14623,3 +14623,37 @@ export const twoStepVerifications = pgTable(
   ],
 );
 export type TwoStepVerification = typeof twoStepVerifications.$inferSelect;
+
+/**
+ * Secondary geofence allowance for an employee (migration 0272).
+ * Allows an employee to punch attendance either from the office OR from this
+ * approved secondary geofence location (e.g. Home).
+ */
+export const employeeAllowedLocations = pgTable(
+  "employee_allowed_locations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    employeeId: uuid("employee_id")
+      .notNull()
+      .references(() => employees.id, { onDelete: "cascade" }),
+    label: text("label").notNull().default("Secondary Location"),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    radiusM: integer("radius_m").notNull().default(100),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    createdById: uuid("created_by_id").references(() => employees.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    uniqueIndex("employee_allowed_locations_employee_id_uniq").on(t.employeeId),
+    index("employee_allowed_locations_employee_idx").on(t.employeeId),
+  ],
+);
+export type EmployeeAllowedLocation = typeof employeeAllowedLocations.$inferSelect;
+

@@ -47,6 +47,14 @@ export async function mayPunchAttendanceAnywhere(
   return hasSecurityRole(employee, "attendance_punch_anywhere");
 }
 
+/** May this employee work overnight shifts across midnight and bypass auto-close cron? */
+export async function mayWorkOvernightShift(
+  employee: Pick<Employee, "id" | "email">,
+): Promise<boolean> {
+  return hasSecurityRole(employee, "attendance_overnight_shift");
+}
+
+
 /** May this employee edit another person's attendance or override a month lock? */
 export async function canManageOthersAttendance(
   employee: Pick<Employee, "id" | "email">,
