@@ -22,7 +22,9 @@ import { getOrgSettings } from "@/lib/queries/org-settings";
 import { withRetry } from "@/lib/db/with-timeout";
 import { insertPunchRow, resolvePunchGeofence } from "@/lib/attendance/record-punch";
 import { evaluateOfficeIp } from "@/lib/attendance/office-ip";
-import { mayPunchAttendanceAnywhere } from "@/lib/auth/security-roles";
+import { mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
+import { getEmployeeAllowedLocation } from "@/lib/attendance/allowed-locations";
+
 
 import { isManagerWithReports, isMondayIST, managerMondayGoalState } from "@/lib/manager-gates";
 import {
@@ -159,24 +161,21 @@ export async function punchAttendance(input: {
   const webDevice = await resolveDeviceContext(me);
   if (!webDevice.allowed) return { ok: false, error: webDevice.error };
 
-  // ── Office geofence ──────────────────────────────────────────────────
+  // ── Geofence (Office or Allowed Secondary Location) ──────────────────
   // When office coordinates are configured the punch must carry a GPS fix
-  // inside the radius (with an accuracy guard — an imprecise fix asks for
-  // precise location). When no coordinates are set the punch is accepted from
-  // anywhere and location is still recorded. Shared verbatim with the mobile
-  // punch via resolvePunchGeofence so the rule never diverges.
-  const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere);
+  // inside the radius or within the employee's secondary allowed location (if assigned).
+  // When no coordinates are set the punch is accepted from anywhere.
+  const allowedLocation = await getEmployeeAllowedLocation(me.id);
+  const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocation);
   if (!geo.ok) return { ok: false, error: geo.error };
 
   // ── Office-network gate (WEB punch only) — closes the browser bypass ──
   // The web punch has no device binding (browsers can't do the keystore id),
   // so it's the "clock in from home in a browser" hole. When the office IP
   // allowlist is set, the web punch must leave the office network — an IP a
-  // GPS-spoofer can't fake. Safe-default: no allowlist ⇒ off (nobody locked
-  // out). The device-bound mobile app punch is intentionally NOT gated here
-  // (staff may be on mobile data at the office; it carries the stronger
-  // device + mock + integrity anti-proxy instead).
-  const officeIp = mayPunchAnywhere
+  // GPS-spoofer can't fake. Employees with allowed secondary location or punch-anywhere bypass this.
+  const networkBypass = mayPunchAnywhere || allowedLocation !== null;
+  const officeIp = networkBypass
     ? { configured: false, allowed: true, ip: null }
     : await evaluateOfficeIp(settings.officeIpAllowlist);
   if (officeIp.configured && !officeIp.allowed) {
@@ -185,6 +184,7 @@ export async function punchAttendance(input: {
       error: "Web attendance must be on the office network. For field or remote work, punch from the Altus app.",
     };
   }
+
 
   const tz = me.timezone || "Asia/Kolkata";
   const today = localDateString(tz);
@@ -298,12 +298,15 @@ export async function punchAttendance(input: {
 
   // Insert via the shared core (today-only; one punch per kind per day).
   // verifyMethod "gps_only": location-verified, no biometric on the web path.
+  const isOvernightShift = await mayWorkOvernightShift(me);
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
-    { kind, note, location, distanceM: geo.distanceM },
+    { kind, note, location, distanceM: geo.distanceM, isOvernightShift },
     { verifyMethod: "gps_only", source: "self" },
   );
   if (!inserted.ok) return inserted;
+
+  const punchDate = inserted.date;
 
   // ── Best-effort attendance notifications (Task A8) ───────────────────
   // The punch is committed above; a notify failure must never surface to the
@@ -315,13 +318,14 @@ export async function punchAttendance(input: {
   // after() is acceptable.
   if (kind === "in") {
     const inAt = clockInTz(new Date(), tz);
-    afterResponse(() => notifyOnInPunch(me, today, inAt));
+    afterResponse(() => notifyOnInPunch(me, punchDate, inAt));
   } else {
-    afterResponse(() => notifyOnDayFinalized(me, today));
+    afterResponse(() => notifyOnDayFinalized(me, punchDate));
   }
 
   revalidatePath("/attendance");
-  return { ok: true, date: today };
+  return { ok: true, date: punchDate };
+
 }
 
 // ════════════════════════════════════════════════════════════════════════════

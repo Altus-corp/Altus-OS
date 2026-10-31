@@ -9,6 +9,10 @@ import { hasDatabaseSuperAdminGrant } from "@/lib/security/super-admin-grants";
 import { grantSecurityRole, revokeSecurityRole } from "@/lib/auth/security-roles";
 import { isSecurityRole } from "@/lib/auth/security-roles-catalog";
 import { rateLimitOrError } from "@/lib/rate-limit";
+import {
+  setEmployeeAllowedLocation,
+  removeEmployeeAllowedLocation,
+} from "@/lib/attendance/allowed-locations";
 
 type Result = { ok: true } | { ok: false; error: string };
 const PATH = "/admin/security-roles";
@@ -44,4 +48,39 @@ export async function setSecurityRole(input: { employeeId: string; role: string;
     console.error("[security-roles] write failed", error);
     return { ok: false, error: "The role could not be saved. Try again." };
   }
+}
+
+export async function saveAllowedLocationAction(input: {
+  employeeId: string;
+  label?: string;
+  coordsOrUrl: string;
+  radiusM?: number;
+}): Promise<Result> {
+  const auth = await authorize();
+  if (!auth.ok) return auth;
+  const employeeId = String(input.employeeId ?? "").trim();
+  if (!employeeId) return { ok: false, error: "Employee is required." };
+  const res = await setEmployeeAllowedLocation({
+    employeeId,
+    label: input.label,
+    coordsOrUrl: input.coordsOrUrl,
+    radiusM: input.radiusM,
+    actorId: auth.actorId,
+  });
+  if (!res.ok) return res;
+  revalidatePath(PATH);
+  return { ok: true };
+}
+
+export async function removeAllowedLocationAction(input: {
+  employeeId: string;
+}): Promise<Result> {
+  const auth = await authorize();
+  if (!auth.ok) return auth;
+  const employeeId = String(input.employeeId ?? "").trim();
+  if (!employeeId) return { ok: false, error: "Employee is required." };
+  const res = await removeEmployeeAllowedLocation(employeeId);
+  if (!res.ok) return res;
+  revalidatePath(PATH);
+  return { ok: true };
 }

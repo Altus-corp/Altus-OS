@@ -217,8 +217,11 @@ export async function loadMySalaryMonths(
   // whose September run had never been generated would reach this page in
   // October and see only older imported rows: the loader refreshed October,
   // then built its dropdown exclusively from rows that already existed.
+  const want = opts.ledgerMonths ?? "none";
+  const wantsOpen = want === "first" || (Array.isArray(want) && want.includes(open));
+
   await Promise.all([
-    refreshSalaryRun(employeeId, open, now),
+    refreshSalaryRun(employeeId, open, now, { force: wantsOpen }),
     refreshSalaryRun(employeeId, latestClosed, now, { missingOnly: true }),
   ]);
 
@@ -227,7 +230,6 @@ export async function loadMySalaryMonths(
   // The active month is first when it exists, so "first" is the month the page
   // opens on. It is pinned to a value rather than read through `months` on every
   // call, because the refresh below may replace that array.
-  const want = opts.ledgerMonths ?? "none";
   const firstMonth = months[0]?.month;
   const ledgerFor: (month: string) => boolean =
     want === "none"
@@ -262,7 +264,7 @@ export async function loadMySalaryMonths(
     .map((m) => m.month);
   if (restale.length > 0) {
     const outcomes = await Promise.all(
-      restale.map((m) => refreshSalaryRun(employeeId, m, now)),
+      restale.map((m) => refreshSalaryRun(employeeId, m, now, { force: true })),
     );
     if (outcomes.includes("refreshed")) {
       months = prioritizeActiveSalaryMonth(await loadStoredMonths(employeeId, hourly), open);
@@ -554,7 +556,8 @@ async function withRealAttendance(
           hours,
           refTodayISO,
         };
-        const attributed = buildDayLedger({ ...base, pay: ledgerPayFor(m, wt) });
+        const targetPay = ledgerPayFor(m, wt);
+        const attributed = buildDayLedger({ ...base, pay: targetPay });
 
         // ── THE MONEY HAS TO ADD UP, OR IT DOES NOT GET SHOWN ─────────
         // The rupees come from the STORED run — the figure on the payslip and
@@ -574,11 +577,28 @@ async function withRealAttendance(
         // So the attendance stays — it is real, and it is the current record —
         // and the money is withheld with a reason. Self-healing: regenerate the
         // month's run and the columns come back.
+        // Even when row money is withheld, keep the rate metadata (dailyRate /
+        // hourlyRate) so the employee still sees their standard rate in the header.
         ledger = ledgerReconciles(attributed)
           ? attributed
           : buildDayLedger({
               ...base,
-              pay: { mode: "attendance_only", note: STALE_RUN_NOTE },
+              pay: {
+                mode: "attendance_only",
+                note: STALE_RUN_NOTE,
+                dailyRate:
+                  targetPay.mode === "daily"
+                    ? targetPay.dailyRate
+                    : targetPay.mode === "attendance_only"
+                      ? targetPay.dailyRate
+                      : null,
+                hourlyRate:
+                  targetPay.mode === "hours_schedule" || targetPay.mode === "hours_worked"
+                    ? targetPay.hourlyRate
+                    : targetPay.mode === "attendance_only"
+                      ? targetPay.hourlyRate
+                      : null,
+              },
             });
       } catch (err) {
         console.error("[my-salary] daily ledger failed for", m.month, err);

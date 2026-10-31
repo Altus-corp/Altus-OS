@@ -5,6 +5,8 @@ import { attendanceLogs, attendanceAuditLog } from "@/db/schema";
 import { localDateString } from "@/lib/format";
 import { forgottenLogoutHalfDayOn } from "@/lib/goals/flag";
 import { AUTO_PUNCH_OUT_STAMP, AUTO_PUNCH_OUT_NOTE } from "@/lib/attendance/auto-punch-out";
+import { listRoleHolders } from "@/lib/auth/security-roles";
+
 
 /**
  * FORGOTTEN LOGOUT → AUTOMATIC ABSENT.
@@ -83,9 +85,15 @@ async function run(request: Request): Promise<NextResponse> {
 
   // CHECKED IN, NO CHECK-OUT. Nothing else is a candidate: a day with a real
   // clock-out is left entirely alone, and a day with no clock-in is not a day.
+  // Overnight shift holders are exempt from the 23:59 close so their cross-midnight
+  // shift remains open until their checkout in the morning.
+  const overnightHolders = await listRoleHolders("attendance_overnight_shift").catch(() => []);
+  const overnightEmpIds = new Set(overnightHolders.map((h) => h.employeeId));
+
   const missing = [...latest.entries()]
-    .filter(([, punch]) => punch.kind === "in")
+    .filter(([empId, punch]) => punch.kind === "in" && !overnightEmpIds.has(empId))
     .map(([employeeId, punch]) => [employeeId, punch.loggedAt] as const);
+
 
   let closed = 0;
   const failed: string[] = [];

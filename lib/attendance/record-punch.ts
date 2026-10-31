@@ -76,10 +76,25 @@ async function validateNextPunch(employeeId: string, logDate: string, kind: "in"
  * `attendance_radius_m`; otherwise location is recorded but never rejected.
  * Returns the distance-to-office (or null when unfenced) on success.
  */
+export interface AllowedPunchLocation {
+  lat: number;
+  lng: number;
+  radiusM: number;
+  label?: string;
+}
+
+/**
+ * Gate 1 — geofence evaluation.
+ * Evaluates whether the punch location is inside the office geofence OR the employee's
+ * configured secondary allowed location (e.g. approved home location).
+ * Bypassed entirely when `bypass` is true (e.g. `attendance_punch_anywhere`).
+ * Returns distanceM on success (null if unfenced).
+ */
 export function resolvePunchGeofence(
   settings: OrgSettings,
   location: PunchLocation | undefined,
   bypass = false,
+  allowedLocation?: AllowedPunchLocation | null,
 ): { ok: true; distanceM: number | null } | { ok: false; error: string } {
   if (bypass) {
     const distanceM = location && settings.officeLat != null && settings.officeLng != null
@@ -87,8 +102,10 @@ export function resolvePunchGeofence(
       : null;
     return { ok: true, distanceM };
   }
-  const fenced = settings.officeLat != null && settings.officeLng != null;
-  if (!fenced) {
+  const officeFenced = settings.officeLat != null && settings.officeLng != null;
+  const secondaryFenced = allowedLocation != null && allowedLocation.lat != null && allowedLocation.lng != null;
+
+  if (!officeFenced && !secondaryFenced) {
     return { ok: true, distanceM: null };
   }
   if (!location) {
@@ -97,24 +114,65 @@ export function resolvePunchGeofence(
       error: "Location is required to punch — please allow location access.",
     };
   }
-  const distanceM = distanceMeters(
-    location.lat,
-    location.lng,
-    settings.officeLat!,
-    settings.officeLng!,
-  );
-  const verdict = evaluateGeofence(distanceM, location.accuracyM, settings.attendanceRadiusM);
-  if (!verdict.ok) {
+
+  // Check 1: Office geofence (if configured)
+  let officeVerdict: ReturnType<typeof evaluateGeofence> | null = null;
+  let officeDistanceM: number | null = null;
+  if (officeFenced) {
+    officeDistanceM = distanceMeters(
+      location.lat,
+      location.lng,
+      settings.officeLat!,
+      settings.officeLng!,
+    );
+    officeVerdict = evaluateGeofence(officeDistanceM, location.accuracyM, settings.attendanceRadiusM);
+    if (officeVerdict.ok) {
+      return { ok: true, distanceM: officeDistanceM };
+    }
+  }
+
+  // Check 2: Secondary allowed location (if configured)
+  if (secondaryFenced) {
+    const secDistanceM = distanceMeters(
+      location.lat,
+      location.lng,
+      allowedLocation.lat,
+      allowedLocation.lng,
+    );
+    const secVerdict = evaluateGeofence(secDistanceM, location.accuracyM, allowedLocation.radiusM);
+    if (secVerdict.ok) {
+      return { ok: true, distanceM: secDistanceM };
+    }
+  }
+
+  // If both failed or only office was checked:
+  if (officeVerdict && officeVerdict.reason === "too_imprecise") {
     return {
       ok: false,
-      error:
-        verdict.reason === "too_imprecise"
-          ? `GPS too imprecise (±${Math.round(location.accuracyM)}m). Turn on Precise/High-accuracy location and try again.`
-          : `You're ~${Math.round(verdict.effectiveDistanceM)}m from the office — punches register only within ${settings.attendanceRadiusM}m.`,
+      error: `GPS too imprecise (±${Math.round(location.accuracyM)}m). Turn on Precise/High-accuracy location and try again.`,
     };
   }
-  return { ok: true, distanceM };
+
+  if (secondaryFenced) {
+    const secDistanceM = distanceMeters(
+      location.lat,
+      location.lng,
+      allowedLocation.lat,
+      allowedLocation.lng,
+    );
+    const locName = allowedLocation.label || "allowed location";
+    return {
+      ok: false,
+      error: `You're not at the office (~${Math.round(officeDistanceM ?? 0)}m away) or your ${locName} (~${Math.round(secDistanceM)}m away). Punches are only permitted at registered locations.`,
+    };
+  }
+
+  return {
+    ok: false,
+    error: `You're ~${Math.round(officeVerdict?.effectiveDistanceM ?? 0)}m from the office — punches register only within ${settings.attendanceRadiusM}m.`,
+  };
 }
+
 
 export interface PunchVerification {
   verifyMethod: "biometric" | "gps_only" | "none";
@@ -125,6 +183,69 @@ export interface PunchVerification {
   integrityVerdict?: string | null; // strong | device | basic | failed | unverified
   mockLocation?: boolean | null;
   anomalyFlags?: string[] | null;
+}
+
+/** Cutoff hour (local time) before which overnight punches attribute to the previous calendar day */
+export const OVERNIGHT_SHIFT_CUTOFF_HOUR = 6;
+
+/** Helper to add/subtract calendar days from YYYY-MM-DD */
+export function shiftDateString(ymd: string, days: number): string {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Check if local time is before the overnight cutoff (e.g. between 00:00 and 05:59) */
+export function isEarlyMorningHours(date: Date, tz: string, cutoffHour = OVERNIGHT_SHIFT_CUTOFF_HOUR): boolean {
+  const hourStr = new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz,
+    hour: "2-digit",
+    hour12: false,
+  }).format(date);
+  const hour = parseInt(hourStr, 10);
+  return !Number.isNaN(hour) && hour < cutoffHour;
+}
+
+/**
+ * Determine the canonical logDate for a punch.
+ * If the employee has overnight shift permission and punches early morning (before 06:00 AM),
+ * we check if they have an active session started on the previous day. If so (or if checking out),
+ * the punch attributes to the previous day's shift date.
+ */
+export async function resolvePunchLogDate(
+  employeeId: string,
+  now: Date,
+  tz: string,
+  kind: "in" | "out",
+  isOvernightPermitted = false,
+): Promise<string> {
+  const calendarToday = localDateString(tz);
+  if (!isOvernightPermitted) {
+    return calendarToday;
+  }
+
+  if (isEarlyMorningHours(now, tz)) {
+    const yesterday = shiftDateString(calendarToday, -1);
+    // Check if there is an open check-in from yesterday
+    const [lastYesterday] = await db
+      .select({ kind: attendanceLogs.kind })
+      .from(attendanceLogs)
+      .where(and(eq(attendanceLogs.employeeId, employeeId), eq(attendanceLogs.logDate, yesterday)))
+      .orderBy(desc(attendanceLogs.loggedAt))
+      .limit(1);
+
+    if (lastYesterday?.kind === "in") {
+      // Open session from yesterday, attribute checkout (or continuation) to yesterday
+      return yesterday;
+    }
+
+    if (kind === "out") {
+      // An out-punch in the early morning for an overnight worker attributes to yesterday
+      return yesterday;
+    }
+  }
+
+  return calendarToday;
 }
 
 /**
@@ -141,14 +262,23 @@ export async function insertPunchRow(
     note?: string | null;
     location?: PunchLocation;
     distanceM: number | null;
+    isOvernightShift?: boolean;
   },
   verification: PunchVerification,
 ): Promise<{ ok: true; date: string } | { ok: false; error: string }> {
   const tz = actor.timezone || "Asia/Kolkata";
-  const today = localDateString(tz);
+  const now = new Date();
+  const today = await resolvePunchLogDate(
+    actor.id,
+    now,
+    tz,
+    fields.kind,
+    fields.isOvernightShift ?? false,
+  );
   const { kind, note, location, distanceM } = fields;
   const sequenceError = await validateNextPunch(actor.id, today, kind);
   if (sequenceError) return { ok: false, error: sequenceError };
+
 
   const values = {
     employeeId: actor.id,
