@@ -263,6 +263,7 @@ export async function insertPunchRow(
     location?: PunchLocation;
     distanceM: number | null;
     isOvernightShift?: boolean;
+    evidencePath?: string | null;
   },
   verification: PunchVerification,
 ): Promise<{ ok: true; date: string } | { ok: false; error: string }> {
@@ -275,7 +276,7 @@ export async function insertPunchRow(
     fields.kind,
     fields.isOvernightShift ?? false,
   );
-  const { kind, note, location, distanceM } = fields;
+  const { kind, note, location, distanceM, evidencePath } = fields;
   const sequenceError = await validateNextPunch(actor.id, today, kind);
   if (sequenceError) return { ok: false, error: sequenceError };
 
@@ -289,6 +290,7 @@ export async function insertPunchRow(
     lng: location?.lng ?? null,
     accuracyM: location?.accuracyM ?? null,
     distanceM,
+    evidencePath: evidencePath ?? null,
     verifyMethod: verification.verifyMethod,
     credentialId: verification.credentialId ?? null,
     mobileDeviceId: verification.mobileDeviceId ?? null,
