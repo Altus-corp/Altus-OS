@@ -19,6 +19,8 @@ interface InviteEmployeeDialogProps {
    * Date or an Internship Start Date.
    */
   designationOptions?: { id: string; name: string; employeeType: string }[];
+  /** Paying entities for issuing the canonical Employee Code. */
+  entityOptions?: { id: string; name: string; codePrefix: string | null }[];
   /** True only for super-admins (Hetesh / Manan) — gates the admin toggle. */
   canManageAdmins: boolean;
 }
@@ -26,6 +28,7 @@ interface InviteEmployeeDialogProps {
 export function InviteEmployeeDialog({
   departmentOptions,
   designationOptions = [],
+  entityOptions = [],
   canManageAdmins,
 }: InviteEmployeeDialogProps) {
   const [open, setOpen]       = useState(false);
@@ -34,6 +37,7 @@ export function InviteEmployeeDialog({
   const [role, setRole]       = useState<"doer" | "initiator" | "both">("doer");
   const [deptIds, setDeptIds] = useState<string[]>([]);
   const [primaryId, setPrimaryId] = useState<string | null>(null);
+  const [payingEntityId, setPayingEntityId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   /* ── 0244 · EMPLOYEE TYPE, PROBATION AND INTERNSHIP ─────────────────────
      All four are required for a NON-INTERN before the server will create the
@@ -59,6 +63,7 @@ export function InviteEmployeeDialog({
   function reset() {
     setName(""); setEmail(""); setRole("doer");
     setDeptIds([]); setPrimaryId(null);
+    setPayingEntityId(null);
     setIsAdmin(false); setError(null);
     setDesignationId(null); setKindOverride("");
     setProbationEnd(""); setInternshipStart("");
@@ -67,6 +72,10 @@ export function InviteEmployeeDialog({
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    if (!payingEntityId && entityOptions.length > 0) {
+      setError("Select a Paying Entity to generate the Employee Code.");
+      return;
+    }
     // Checked here as well as on the server so the admin gets the message beside
     // the form rather than after a round trip — the server is still the gate.
     if (!isInternHire && !probationEnd) {
@@ -84,6 +93,7 @@ export function InviteEmployeeDialog({
         role,
         departmentIds: deptIds,
         primaryDepartmentId: primaryId,
+        payingEntityId: payingEntityId || null,
         isAdmin,
         designationId,
         employeeType: kindOverride === "" ? null : (kindOverride as "employee" | "intern"),
@@ -169,6 +179,23 @@ export function InviteEmployeeDialog({
                 }}
               />
             </Field>
+
+            {entityOptions.length > 0 && (
+              <Field label="Paying Entity *">
+                <Select
+                  value={payingEntityId ?? ""}
+                  onValueChange={(v) => setPayingEntityId(v || null)}
+                  placeholder="Select Paying Entity…"
+                  options={entityOptions.map((e) => ({
+                    value: e.id,
+                    label: e.codePrefix ? `${e.name} (${e.codePrefix})` : e.name,
+                  }))}
+                />
+                <p className="mt-1 text-[12.5px] text-[#64748B]">
+                  Used to generate the official Employee Code (e.g. A-101, U-101).
+                </p>
+              </Field>
+            )}
 
             {/* ── 0244 · EMPLOYEE TYPE ────────────────────────────────────────
                 The designation decides employee type, and employee type decides

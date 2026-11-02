@@ -63,6 +63,8 @@ export const InviteEmployeeSchema = z.object({
   departmentIds:        departmentIdsField,
   primaryDepartmentId:  primaryDepartmentIdField,
   isAdmin:     z.boolean().default(false),
+  /** Paying entity — required to issue the canonical Employee Code upon creation. */
+  payingEntityId: z.union([z.string().uuid(), z.literal(""), z.null()]).optional(),
   /**
    * 0244 — WHICH DESIGNATION, AND THEREFORE WHICH EMPLOYEE TYPE.
    *

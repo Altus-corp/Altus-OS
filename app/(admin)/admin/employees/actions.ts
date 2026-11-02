@@ -354,6 +354,7 @@ export async function inviteEmployee(input: InviteEmployeeInput): Promise<{
       isAdmin:      parsed.isAdmin,
       firebaseUid:  fbUid,
       invitedAt:    new Date(),
+      payingEntityId: parsed.payingEntityId || null,
       designationId: parsed.designationId || null,
       // NULL = follow the designation. Storing "employee" instead would freeze
       // today's designation flag onto the person.
