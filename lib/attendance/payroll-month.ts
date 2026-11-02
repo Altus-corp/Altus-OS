@@ -207,9 +207,17 @@ export function payrollMonthFor(
   });
   const hours = payableHoursForMonth(graded, recon, cfg.dailyTargetMinutes);
   const rawPayableDayValue = payableDayValue(joined, refTodayISO);
-  const forgivenHalfDayValue = octoberFullTimePolicy ? 0 :
-    (recon.warnedHalfDays + recon.waiverAbsorbedHalfDays) *
-    HALF_DAY_SALARY_FRACTION;
+  // Before 15 October 2026, the 54-hour weekly waiver absorbs half-day deductions and restores
+  // them to full pay in payableDayValue.
+  const waivedWeekSet = new Set(
+    recon.weeks.filter((w) => w.deviationsWaived).map((w) => w.weekKey),
+  );
+  const absorbedBefore15th = joined.filter(
+    (d) => d.logDate < "2026-10-15" && d.code === "H/D" && waivedWeekSet.has(weekKeyOf(d.logDate)),
+  ).length;
+  const forgivenHalfDayValue = octoberFullTimePolicy
+    ? absorbedBefore15th * HALF_DAY_SALARY_FRACTION
+    : (recon.warnedHalfDays + recon.waiverAbsorbedHalfDays) * HALF_DAY_SALARY_FRACTION;
 
   // Hours the employee was REQUIRED to work so far — elapsed working days ×
   // daily target — through the SAME shared predicate the self-view uses

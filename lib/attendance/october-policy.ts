@@ -90,8 +90,11 @@ export function octoberBalanceRecovery(days: readonly OctoberPolicyDay[]): Set<s
 
   for (let i = 0; i < rows.length; i += 1) {
     const short = rows[i]!;
-    // Any ordinary half day with worked minutes under full day target is eligible for recovery
-    if (!isOrdinary(short) || short.code !== "H/D" || short.workedMinutes < OCTOBER_HALF_DAY_MINUTES || short.workedMinutes >= OCTOBER_FULL_DAY_MINUTES) continue;
+    // Any ordinary day with at least 7.5h (OCTOBER_RECOVERABLE_MINUTES) and under 9h (540m) is eligible for 3-day recovery
+    const isRecoverableShortage = isOrdinary(short) &&
+      short.workedMinutes >= OCTOBER_RECOVERABLE_MINUTES &&
+      short.workedMinutes < OCTOBER_FULL_DAY_MINUTES;
+    if (!isRecoverableShortage) continue;
     let remaining = OCTOBER_FULL_DAY_MINUTES - short.workedMinutes;
     let opportunities = 0;
     const allocations: Array<{ date: string; minutes: number }> = [];
