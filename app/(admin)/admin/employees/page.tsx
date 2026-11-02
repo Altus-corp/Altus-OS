@@ -148,6 +148,7 @@ export default async function EmployeesPage() {
           <InviteEmployeeDialog
             departmentOptions={departmentOptions}
             designationOptions={masterOptions.designations}
+            entityOptions={masterOptions.entities}
             canManageAdmins={canManageAdmins}
           />
         </>
