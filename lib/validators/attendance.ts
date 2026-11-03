@@ -70,24 +70,52 @@ export const AdminReplaceDaySessions = z
   .strict()
   .superRefine((value, ctx) => {
     let previousOut = -1;
+    let crossedMidnight = false;
+
     value.sessions.forEach((session, index) => {
       const minutes = (time: string) => {
         const [hours, mins] = time.split(":").map(Number);
         return (hours ?? 0) * 60 + (mins ?? 0);
       };
-      const start = minutes(session.inHHmm);
-      if (start <= previousOut) {
-        ctx.addIssue({ code: "custom", path: ["sessions", index, "inHHmm"], message: "Sessions must be in time order and cannot overlap." });
+
+      let start = minutes(session.inHHmm);
+      // If we already crossed midnight, or start rolls over midnight relative to previousOut
+      if (crossedMidnight || (previousOut >= 14 * 60 && start <= 12 * 60)) {
+        crossedMidnight = true;
+        start += 24 * 60;
       }
+
+      if (start <= previousOut) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["sessions", index, "inHHmm"],
+          message: "Sessions must be in time order and cannot overlap.",
+        });
+      }
+
       if (session.outHHmm == null) {
         if (index !== value.sessions.length - 1) {
-          ctx.addIssue({ code: "custom", path: ["sessions", index, "outHHmm"], message: "Only the final session may be left open." });
+          ctx.addIssue({
+            code: "custom",
+            path: ["sessions", index, "outHHmm"],
+            message: "Only the final session may be left open.",
+          });
         }
         return;
       }
-      const end = minutes(session.outHHmm);
+
+      let end = minutes(session.outHHmm);
+      if (crossedMidnight || (start >= 14 * 60 && end <= 12 * 60)) {
+        crossedMidnight = true;
+        end += 24 * 60;
+      }
+
       if (end <= start) {
-        ctx.addIssue({ code: "custom", path: ["sessions", index, "outHHmm"], message: "Check-out must be later than check-in." });
+        ctx.addIssue({
+          code: "custom",
+          path: ["sessions", index, "outHHmm"],
+          message: "Check-out must be later than check-in.",
+        });
       }
       previousOut = end;
     });

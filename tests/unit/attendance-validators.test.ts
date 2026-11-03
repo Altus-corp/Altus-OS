@@ -198,4 +198,49 @@ describe("AdminReplaceDaySessions", () => {
       sessions: [{ inHHmm: "29:00", outHHmm: null }],
     }).success).toBe(false);
   });
+
+  it("accepts overnight sessions crossing midnight", () => {
+    // The exact case reported: evening sessions followed by past-midnight session
+    expect(
+      AdminReplaceDaySessions.safeParse({
+        ...base,
+        sessions: [
+          { inHHmm: "18:02", outHHmm: "22:42" },
+          { inHHmm: "23:40", outHHmm: "23:59" },
+          { inHHmm: "00:00", outHHmm: "00:10" },
+        ],
+      }).success
+    ).toBe(true);
+
+    // Single session spanning across midnight
+    expect(
+      AdminReplaceDaySessions.safeParse({
+        ...base,
+        sessions: [{ inHHmm: "21:00", outHHmm: "05:00" }],
+      }).success
+    ).toBe(true);
+
+    // Two sessions past midnight in correct order
+    expect(
+      AdminReplaceDaySessions.safeParse({
+        ...base,
+        sessions: [
+          { inHHmm: "22:00", outHHmm: "01:00" },
+          { inHHmm: "01:30", outHHmm: "04:00" },
+        ],
+      }).success
+    ).toBe(true);
+  });
+
+  it("rejects overlapping sessions even when crossing midnight", () => {
+    expect(
+      AdminReplaceDaySessions.safeParse({
+        ...base,
+        sessions: [
+          { inHHmm: "22:00", outHHmm: "01:00" },
+          { inHHmm: "00:30", outHHmm: "03:00" },
+        ],
+      }).success
+    ).toBe(false);
+  });
 });
