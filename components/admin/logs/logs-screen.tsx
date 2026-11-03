@@ -302,7 +302,14 @@ export function LogsScreen({
                 <Td>{r.module ?? "—"}</Td>
                 <Td>{r.page ?? "—"}</Td>
                 <Td strong>{LOG_EVENT_LABELS[r.eventType as LogEventType] ?? r.eventType}</Td>
-                <Td>{r.resourceName ?? r.resourceId ?? "—"}</Td>
+                <Td>
+                  <div>{r.resourceName ?? r.resourceId ?? "—"}</div>
+                  {r.reason && (
+                    <div className="text-[11px] text-ink-muted italic max-w-[240px] truncate" title={r.reason}>
+                      Reason: {r.reason}
+                    </div>
+                  )}
+                </Td>
                 <Td>
                   {r.status ? (
                     <span className={`rounded px-1.5 py-0.5 text-[11px] font-bold ${r.status === "DENIED" || r.status === "FAILED" ? "bg-altus-red-soft text-altus-red" : "bg-surface-soft text-ink-soft"}`}>
