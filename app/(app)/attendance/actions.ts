@@ -20,7 +20,7 @@ import { afterResponse } from "@/lib/after";
 import { localDateString } from "@/lib/format";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import { withRetry } from "@/lib/db/with-timeout";
-import { insertPunchRow, resolvePunchGeofence } from "@/lib/attendance/record-punch";
+import { insertPunchRow, resolvePunchGeofence, shiftDateString } from "@/lib/attendance/record-punch";
 import { evaluateOfficeIp } from "@/lib/attendance/office-ip";
 import { mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
 import { getEmployeeAllowedLocation } from "@/lib/attendance/allowed-locations";
@@ -992,10 +992,37 @@ export async function adminReplaceDaySessions(input: unknown): Promise<ActionRes
   });
   if (!createAuth.ok) return createAuth;
 
-  const replacement = sessions.flatMap((session) => [
-    { kind: "in" as const, timeHHmm: session.inHHmm },
-    ...(session.outHHmm ? [{ kind: "out" as const, timeHHmm: session.outHHmm }] : []),
-  ]);
+  // Build punches with accurate calendar date offsets when sessions cross midnight
+  let crossedMidnight = false;
+  let previousOutMin = -1;
+  const minutes = (time: string) => {
+    const [hours, mins] = time.split(":").map(Number);
+    return (hours ?? 0) * 60 + (mins ?? 0);
+  };
+
+  const replacement: Array<{ kind: "in" | "out"; timeHHmm: string; punchDate: string }> = [];
+  for (const session of sessions) {
+    let startMin = minutes(session.inHHmm);
+    if (crossedMidnight || (previousOutMin >= 14 * 60 && startMin <= 12 * 60)) {
+      crossedMidnight = true;
+      startMin += 24 * 60;
+    }
+    const inPunchDate = crossedMidnight ? shiftDateString(logDate, 1) : logDate;
+    replacement.push({ kind: "in", timeHHmm: session.inHHmm, punchDate: inPunchDate });
+
+    if (session.outHHmm) {
+      let endMin = minutes(session.outHHmm);
+      if (crossedMidnight || (startMin >= 14 * 60 && endMin <= 12 * 60)) {
+        crossedMidnight = true;
+        endMin += 24 * 60;
+      }
+      const outPunchDate = crossedMidnight ? shiftDateString(logDate, 1) : logDate;
+      replacement.push({ kind: "out", timeHHmm: session.outHHmm, punchDate: outPunchDate });
+      previousOutMin = endMin;
+    } else {
+      previousOutMin = startMin;
+    }
+  }
 
   let inserted: Array<{ id: string; kind: "in" | "out"; loggedAt: Date }> = [];
   try {
@@ -1010,7 +1037,7 @@ export async function adminReplaceDaySessions(input: unknown): Promise<ActionRes
           employeeId,
           logDate,
           kind: punch.kind,
-          loggedAt: zonedWallClockToUtc(logDate, punch.timeHHmm, tz),
+          loggedAt: zonedWallClockToUtc(punch.punchDate, punch.timeHHmm, tz),
           source: "admin" as const,
           reason,
           recordedById: me.id,
