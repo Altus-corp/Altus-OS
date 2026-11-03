@@ -58,6 +58,7 @@ import {
   isPrivilegedChange,
 } from "@/lib/security/attendance-authorization";
 import { recordAttendanceAudit } from "@/lib/security/attendance-audit";
+import { auditLog } from "@/lib/logs/audit";
 import { selfCorrectionWindow } from "@/lib/security/attendance-time-rules";
 import { isSystemAutoPunchOut } from "@/lib/attendance/auto-punch-out";
 
@@ -1412,6 +1413,11 @@ const CorrectOwnPunch = z
     timeHHmm: z.string().regex(/^\d{2}:\d{2}$/, "Enter a time as HH:mm"),
     /** Today, or any past day — the window rule decides, not the date. */
     logDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Bad date"),
+    /** Why the employee is editing their punch (required explanation). */
+    reason: z
+      .string()
+      .trim()
+      .min(3, "Please enter a reason for the change (at least 3 characters)"),
   })
   .strict();
 
@@ -1447,7 +1453,7 @@ export async function correctOwnPunch(input: unknown): Promise<ActionResult> {
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? "Invalid input" };
   }
-  const { kind, timeHHmm, logDate } = parsed.data;
+  const { kind, timeHHmm, logDate, reason } = parsed.data;
 
   const editable = await assertMonthEditable(logDate);
   if (!editable.ok) return editable;
@@ -1490,10 +1496,11 @@ export async function correctOwnPunch(input: unknown): Promise<ActionResult> {
   if (!auth.ok) return auth;
 
   const loggedAt = zonedWallClockToUtc(logDate, timeHHmm, tz);
+  const oldPunchTime = punchTimeLabel(before.loggedAt, tz);
   try {
     await db
       .update(attendanceLogs)
-      .set({ loggedAt, reason: "correction" })
+      .set({ loggedAt, reason: "correction", note: reason })
       .where(eq(attendanceLogs.id, before.id));
   } catch (err) {
     return { ok: false, error: `DB: ${err instanceof Error ? err.message : String(err)}` };
@@ -1502,9 +1509,45 @@ export async function correctOwnPunch(input: unknown): Promise<ActionResult> {
   await auditPunch(me.id, me.id, "attendance_punch_self_correct", {
     logDate,
     kind,
-    from: punchTimeLabel(before.loggedAt, tz),
+    from: oldPunchTime,
     to: timeHHmm,
+    reason,
   });
+
+  // Global activity audit log — visible in Admin Panel → Logs
+  auditLog({
+    eventType: "UPDATE",
+    employeeId: me.id,
+    route: "/attendance",
+    module: "attendance",
+    page: "attendance",
+    resourceType: "attendance_log",
+    resourceId: before.id,
+    resourceName: `${kind === "in" ? "Check-in" : "Check-out"} · ${logDate}`,
+    action: "self_correct",
+    status: "SUCCESS",
+    reason,
+    changes: [
+      {
+        field: kind === "in" ? "check_in_time" : "check_out_time",
+        before: oldPunchTime,
+        after: timeHHmm,
+      },
+      {
+        field: "reason",
+        before: before.reason ?? null,
+        after: reason,
+      },
+    ],
+    metadata: {
+      logDate,
+      kind,
+      reason,
+      oldTime: oldPunchTime,
+      newTime: timeHHmm,
+    },
+  }).catch((err) => console.error("[attendance] activity log error on self-correct:", err));
+
   // A privileged manager correcting their own punch OUTSIDE their window lands
   // here too, and that one IS audited — `isPrivilegedChange` is what tells the
   // two apart, so the ordinary case stays out of the trail and the exceptional
@@ -1517,9 +1560,9 @@ export async function correctOwnPunch(input: unknown): Promise<ActionResult> {
       action: "update",
       attendanceDate: logDate,
       punchKind: kind,
-      oldValue: punchTimeLabel(before.loggedAt, tz),
+      oldValue: oldPunchTime,
       newValue: timeHHmm,
-      reason: "correction",
+      reason,
       authorization: auth,
     });
   }
