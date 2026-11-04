@@ -32,7 +32,20 @@ function parseExcelDate(val: unknown): string | null {
     return val.toISOString().slice(0, 10);
   }
   const s = String(val).trim();
+  // Match dd-mmm-yyyy (e.g. 15-Nov-2026 or 15-nov-2026)
+  const ddMmmYyyy = s.match(/^(\d{1,2})[-/\s]([A-Za-z]{3})[-/\s](\d{4})$/);
+  if (ddMmmYyyy && ddMmmYyyy[1] && ddMmmYyyy[2] && ddMmmYyyy[3]) {
+    const [, d, mStr, y] = ddMmmYyyy;
+    const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    const mIndex = months.indexOf(mStr.toLowerCase());
+    if (mIndex !== -1) {
+      const m = String(mIndex + 1).padStart(2, "0");
+      return `${y}-${m}-${d.padStart(2, "0")}`;
+    }
+  }
+  // YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  // DD-MM-YYYY or DD/MM/YYYY
   const ddmmyyyy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
   if (ddmmyyyy && ddmmyyyy[1] && ddmmyyyy[2] && ddmmyyyy[3]) {
     const [, d, m, y] = ddmmyyyy;
@@ -175,7 +188,10 @@ export async function parseBillingDocumentsWorkbook(
     const customerEmail = String(row[colIndex.email] ?? "").trim() || (matchedCustomer?.email ?? null);
     const customerWhatsapp = String(row[colIndex.whatsapp] ?? "").trim() || (matchedCustomer?.phone ?? null);
     const customerGstin = String(row[colIndex.gstin] ?? "").trim().toUpperCase() || (matchedCustomer?.gstin ?? null);
-    const placeOfSupply = String(row[colIndex.placeOfSupply] ?? "").trim() || (matchedCustomer?.stateCode ?? null);
+    const rawPos = String(row[colIndex.placeOfSupply] ?? "").trim();
+    // Support "27" or "27 - Maharashtra"
+    const stateCodeMatch = rawPos.match(/^(\d{2})/);
+    const placeOfSupply = stateCodeMatch ? stateCodeMatch[1] : (rawPos || (matchedCustomer?.stateCode ?? null));
 
     // Item details
     const itemName = String(row[colIndex.item] ?? "").trim();
@@ -231,7 +247,7 @@ export async function parseBillingDocumentsWorkbook(
       customerEmail,
       customerWhatsapp,
       customerGstin,
-      placeOfSupply,
+      placeOfSupply: placeOfSupply ?? null,
       itemName,
       sacCode,
       quantity,
