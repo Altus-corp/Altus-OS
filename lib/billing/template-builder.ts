@@ -39,7 +39,7 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
   header.height = 28;
   header.eachCell((cell) => {
     cell.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: "FFFFFFFF" } };
-    cell.fill = fill("FF7C3AED"); // Billing Purple
+    cell.fill = fill("FF1E3A8A"); // Navy Blue (FF1E3A8A)
     cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     cell.border = border;
   });
@@ -255,3 +255,4 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
 
   return (await workbook.xlsx.writeBuffer()) as ArrayBuffer;
 }
+
