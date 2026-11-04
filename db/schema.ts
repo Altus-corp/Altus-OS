@@ -4304,8 +4304,6 @@ export const outstandingProducts = pgTable(
     /** Short product code, e.g. "BSS" / "GP". Unique case-insensitively among
      *  the rows that have one (partial unique index in 0217). */
     code: text("code"),
-    /** Customer-facing product name. Null means use the product name. */
-    displayName: text("display_name"),
     /** Billing (0229) — additive and nullable, so Outstanding is untouched.
      *  These pre-fill a billing line the moment a product is picked. */
     sacCode: text("sac_code"),
