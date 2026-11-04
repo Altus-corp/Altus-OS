@@ -504,7 +504,10 @@ describe("Admin configured working hours", () => {
       ORG,
     );
 
-    // Full day target matches configured span 8.5 hrs = 510 minutes
+    // Full day target matches configured span 8.5 hrs = 510 minutes, and week matches 51 hrs = 3060 minutes
+    expect(cfg.dailyTargetMinutes).toBe(510);
+    expect(cfg.weeklyTargetMinutes).toBe(510 * 6);
+    expect(cfg.waiverThresholdMinutes).toBe(510 * 6);
     expect(cfg.fullDayMinutes).toBe(510);
     expect(cfg.halfDayMinutes).toBe(Math.round(510 * (5 / 9)));
     expect(cfg.lateAfter).toBe("11:40");

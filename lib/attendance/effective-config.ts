@@ -295,22 +295,27 @@ export function resolveEffectiveConfig(
     ? (adminWeekly ?? defaultDailyMinutesFor(workerType) * WORKING_DAYS_PER_WEEK)
     : null; // resolved below from the day, for span-driven types
 
-  // Contractual for every type that is not an hourly shift (see the 0228 note
-  // above): never the scheduled span, so timings cannot re-price attendance.
-  const dailyTargetMinutes = hourlyShift
-    ? weeklyTargetMinutes! / WORKING_DAYS_PER_WEEK
-    : defaultDailyMinutesFor(workerType);
-
-  // ── Day-grade cutoffs ────────────────────────────────────────────────────
-  let fullDayMinutes: number;
-  let halfDayMinutes: number;
-
-  // If super admin has configured specific official shift timings (e.g. 10:50 - 19:20 = 8.5h),
-  // derive the shift span so the day cutoffs respect what admin set (8.5h -> 8.5h, 8h -> 8h, 9h -> 9h).
+  // Contractual for standard types: 9h/54h for standard full-time.
+  // Exception: When an employee's scheduled shift is explicitly configured to 8.5 hours
+  // (510 minutes, e.g. 10:30–19:00 or 10:50–19:20), their daily target is 510 minutes (8.5h),
+  // which also scales their weekly requirement to 51h (510m × 6).
   const scheduledSpan =
     normClock(emp.attOfficialStart) && normClock(emp.attOfficialEnd)
       ? clockToMinutes(officialEnd) - clockToMinutes(officialStart)
       : null;
+
+  const isConfiguredEightAndHalfHours =
+    !hourlyShift && scheduledSpan === 510;
+
+  const dailyTargetMinutes = hourlyShift
+    ? weeklyTargetMinutes! / WORKING_DAYS_PER_WEEK
+    : isConfiguredEightAndHalfHours
+      ? 510
+      : defaultDailyMinutesFor(workerType);
+
+  // ── Day-grade cutoffs ────────────────────────────────────────────────────
+  let fullDayMinutes: number;
+  let halfDayMinutes: number;
 
   if (hourlyShift) {
     // COLLEGE / AFTERNOON SHIFT + PART-TIME (Sir, 2026-08): a full shift IS the
@@ -368,6 +373,9 @@ export function resolveEffectiveConfig(
   // let a 12h timing make a complete 54h week earn only 4.5 days: the same rule
   // overridden by timings, just through the hours-rule divisor instead.
   //
+  // Exception: When an employee is explicitly configured for an 8.5h shift (510 min),
+  // their weekly requirement is 51h (510 × 6 = 3060m).
+  //
   // ── AND `adminWeekly` IS STILL IGNORED HERE, ON PURPOSE ──────────────────
   // The obvious-looking `?? adminWeekly` belongs in neither branch. A stored
   // `weekly_target_minutes` is the HOURLY shifts' field; when somebody moves
@@ -378,7 +386,10 @@ export function resolveEffectiveConfig(
   // this when the clause was briefly added. A full-timer's week is 54h,
   // full stop.
   const resolvedWeeklyMinutes =
-    weeklyTargetMinutes ?? defaultDailyMinutesFor(workerType) * WORKING_DAYS_PER_WEEK;
+    weeklyTargetMinutes ??
+    (isConfiguredEightAndHalfHours
+      ? 510 * WORKING_DAYS_PER_WEEK
+      : defaultDailyMinutesFor(workerType) * WORKING_DAYS_PER_WEEK);
 
   // ── Saturday (0228) ──────────────────────────────────────────────────────
   // Null means "same as Mon–Fri", which is why adding these columns changed

@@ -183,7 +183,8 @@ export function payrollMonthFor(
   // The query layer has already finalized October full-time day outcomes using
   // the shared policy evaluator.  Do not revive the retired weekly waiver or
   // charge a late mark again here.
-  const octoberFullTimePolicy = month >= "2026-10" && cfg.dailyTargetMinutes === 9 * 60;
+  const octoberFullTimePolicy =
+    month >= "2026-10" && (cfg.dailyTargetMinutes === 9 * 60 || cfg.dailyTargetMinutes === 510);
   const graded: GradedDayInput[] = joined.map((d) => ({
     date: d.logDate,
     weekKey: weekKeyOf(d.logDate),
