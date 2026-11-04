@@ -2,21 +2,6 @@ import { format } from "date-fns";
 import { STATUS_LABELS_FALLBACK } from "@/lib/format";
 import { PRIORITY_LABELS, type ApprovalStatus } from "@/db/enums";
 import type { TaskExportRow } from "@/lib/queries/tasks";
-
-/**
- * Rich-export columns shared between XLSX and PDF task exports.
- *
- * Both routes display human-readable labels (status, priority, approval)
- * and date-fns-formatted dates rather than raw enum values + ISO strings.
- * The CSV export at /tasks/export keeps its raw enum-based payload so
- * downstream automations (Zapier, scripts) aren't broken — these two
- * formats are designed for humans.
- */
-
-import { format } from "date-fns";
-import { STATUS_LABELS_FALLBACK } from "@/lib/format";
-import { PRIORITY_LABELS, type ApprovalStatus } from "@/db/enums";
-import type { TaskExportRow } from "@/lib/queries/tasks";
 import { formatMinutesLabel } from "@/lib/tasks/time/types";
 
 /**
