@@ -5,7 +5,7 @@ import {
 import { and, eq, gte, inArray, isNotNull, isNull, lt, or, asc, desc, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { unstable_cache } from "next/cache";
-import { db, employees, tasks, taskTimeRollup } from "@/lib/db";
+import { db, employees, tasks, taskTimeRollup, taskChecklistItems } from "@/lib/db";
 import { TASK_STATUSES, TASK_PRIORITIES, PENDING_STATUSES } from "@/db/enums";
 import type { TaskStatus, ApprovalStatus } from "@/db/enums";
 import { employeeIdsInDepartments } from "@/lib/queries/departments";
@@ -890,23 +890,38 @@ async function listAgendaTasksUncached(employeeId: string): Promise<BoardTask[]>
 export interface TaskExportRow {
   id: string;
   shortId: string | null;
-  subject: string | null;
+  taskNo: number | null;
+  client: string | null;
   title: string;
+  subject: string | null;
+  description: string | null;
+  notes: string | null;
   status: (typeof TASK_STATUSES)[number];
   priority: (typeof TASK_PRIORITIES)[number];
+  approvalStatus: "approved" | "not_approved" | "cancelled" | "transferred" | "on_hold" | "archived" | null;
+  approvalLevel: "none" | "manager" | "admin" | null;
+  approvalNote: string | null;
   doerName: string | null;
   initiatorName: string | null;
+  creatorName: string | null;
+  approverName: string | null;
+  approvedByName: string | null;
   department: string | null;
   createdAt: Date;
+  startsAt: Date | null;
   dueAt: Date;
+  revisedTargetDate: Date | null;
   completedAt: Date | null;
   approvedAt: Date | null;
   updatedAt: Date;
   archived: boolean;
-  // Tier-3 (2026-05-20) additions — surfaced for XLSX/PDF exports.
   tags: string[] | null;
-  approvalStatus: "approved" | "not_approved" | "cancelled" | "transferred" | "on_hold" | "archived" | null;
-  revisedTargetDate: Date | null;
+  estimatedMinutes: number | null;
+  totalActiveSeconds: number;
+  sessionCount: number;
+  rejectionCount: number;
+  recurrence: string | null;
+  checklistSummary: string | null;
 }
 
 /**
@@ -957,16 +972,24 @@ export async function listTasksForExport(
 
   const doerEmp = alias(employees, "doer_emp");
   const initEmp = alias(employees, "init_emp");
+  const creatorEmp = alias(employees, "creator_emp");
+  const approverEmp = alias(employees, "approver_emp");
+  const managerEmp = alias(employees, "mgr_emp");
 
   const rows = await db
     .select({
       id: tasks.id,
       shortId: tasks.shortId,
+      taskNo: tasks.taskNo,
+      client: tasks.client,
       title: tasks.title,
       subject: tasks.subject,
+      description: tasks.description,
+      notes: tasks.notes,
       status: tasks.status,
       priority: tasks.priority,
       createdAt: tasks.createdAt,
+      startsAt: tasks.startsAt,
       // Effective due (revised ?? original) for the export's due column.
       dueAt: effectiveDueAtSql(),
       completedAt: tasks.completedAt,
@@ -976,37 +999,99 @@ export async function listTasksForExport(
       doerName: doerEmp.name,
       department: doerEmp.department,
       initiatorName: initEmp.name,
+      creatorName: creatorEmp.name,
+      approverName: managerEmp.name,
+      approvedByName: approverEmp.name,
       tags: tasks.tags,
       approvalStatus: tasks.approvalStatus,
+      approvalLevel: tasks.approvalLevel,
+      approvalNote: tasks.approvalNote,
       revisedTargetDate: tasks.revisedTargetDate,
+      estimatedMinutes: tasks.estimatedMinutes,
+      recurrence: tasks.recurrence,
+      totalActiveSeconds: taskTimeRollup.totalActiveSeconds,
+      sessionCount: taskTimeRollup.sessionCount,
+      rejectionCount: taskTimeRollup.rejectionCount,
     })
     .from(tasks)
     .leftJoin(doerEmp, eq(tasks.doerId, doerEmp.id))
     .leftJoin(initEmp, eq(tasks.initiatorId, initEmp.id))
+    .leftJoin(creatorEmp, eq(tasks.createdById, creatorEmp.id))
+    .leftJoin(approverEmp, eq(tasks.approvedById, approverEmp.id))
+    .leftJoin(managerEmp, eq(doerEmp.managerId, managerEmp.id))
+    .leftJoin(taskTimeRollup, eq(tasks.id, taskTimeRollup.taskId))
     .where(and(...conditions))
     .orderBy(desc(tasks.createdAt))
     .limit(limit);
 
-  return rows.map((r) => ({
-    id: r.id,
-    shortId: r.shortId ?? null,
-    title: r.title,
-    subject: r.subject,
-    status: r.status,
-    priority: r.priority,
-    doerName: r.doerName ?? null,
-    initiatorName: r.initiatorName ?? null,
-    department: r.department ?? null,
-    createdAt: r.createdAt,
-    dueAt: r.dueAt,
-    completedAt: r.completedAt,
-    approvedAt: r.approvedAt,
-    updatedAt: r.updatedAt,
-    archived: r.archived,
-    tags: r.tags ?? null,
-    approvalStatus: r.approvalStatus,
-    revisedTargetDate: r.revisedTargetDate,
-  }));
+  // Batch query checklist counts for the exported tasks
+  const taskIds = rows.map((r) => r.id);
+  const checklistMap = new Map<string, { total: number; done: number }>();
+  if (taskIds.length > 0) {
+    const chunk = 500;
+    for (let i = 0; i < taskIds.length; i += chunk) {
+      const slice = taskIds.slice(i, i + chunk);
+      const items = await db
+        .select({
+          taskId: taskChecklistItems.taskId,
+          done: taskChecklistItems.done,
+        })
+        .from(taskChecklistItems)
+        .where(inArray(taskChecklistItems.taskId, slice));
+
+      for (const item of items) {
+        let entry = checklistMap.get(item.taskId);
+        if (!entry) {
+          entry = { total: 0, done: 0 };
+          checklistMap.set(item.taskId, entry);
+        }
+        entry.total++;
+        if (item.done) entry.done++;
+      }
+    }
+  }
+
+  return rows.map((r) => {
+    const cl = checklistMap.get(r.id);
+    const checklistSummary = cl ? `${cl.done}/${cl.total} completed` : null;
+
+    return {
+      id: r.id,
+      shortId: r.shortId ?? null,
+      taskNo: r.taskNo ?? null,
+      client: r.client ?? null,
+      title: r.title,
+      subject: r.subject,
+      description: r.description ?? null,
+      notes: r.notes ?? null,
+      status: r.status,
+      priority: r.priority,
+      approvalStatus: r.approvalStatus,
+      approvalLevel: r.approvalLevel ?? "none",
+      approvalNote: r.approvalNote ?? null,
+      doerName: r.doerName ?? null,
+      initiatorName: r.initiatorName ?? null,
+      creatorName: r.creatorName ?? null,
+      approverName: r.approverName ?? null,
+      approvedByName: r.approvedByName ?? null,
+      department: r.department ?? null,
+      createdAt: r.createdAt,
+      startsAt: r.startsAt ?? null,
+      dueAt: r.dueAt,
+      completedAt: r.completedAt,
+      approvedAt: r.approvedAt,
+      updatedAt: r.updatedAt,
+      archived: r.archived,
+      tags: r.tags ?? null,
+      estimatedMinutes: r.estimatedMinutes ?? null,
+      totalActiveSeconds: r.totalActiveSeconds ?? 0,
+      sessionCount: r.sessionCount ?? 0,
+      rejectionCount: r.rejectionCount ?? 0,
+      recurrence: r.recurrence ?? null,
+      checklistSummary,
+      revisedTargetDate: r.revisedTargetDate,
+    };
+  });
 }
 
 /**

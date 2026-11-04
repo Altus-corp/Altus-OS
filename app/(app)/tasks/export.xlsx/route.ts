@@ -70,19 +70,37 @@ export async function GET(request: Request): Promise<Response> {
   ];
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  // Reasonable default column widths for the 11 columns.
+  // Column widths matched to RICH_EXPORT_HEADERS
   ws["!cols"] = [
-    { wch: 28 }, // Client Name
-    { wch: 18 }, // Subject
-    { wch: 14 }, // Status
+    { wch: 12 }, // Task ID
+    { wch: 26 }, // Client Name
+    { wch: 30 }, // Title
+    { wch: 20 }, // Subject / Category
+    { wch: 45 }, // Description
+    { wch: 30 }, // Notes
+    { wch: 15 }, // Status
     { wch: 16 }, // Approval Status
-    { wch: 22 }, // Priority
-    { wch: 18 }, // Doer
-    { wch: 18 }, // Initiator
+    { wch: 14 }, // Approval Level
+    { wch: 16 }, // Priority
+    { wch: 20 }, // Doer (Assignee)
+    { wch: 18 }, // Department
+    { wch: 20 }, // Initiator (Raised By)
+    { wch: 20 }, // Created By
+    { wch: 20 }, // Approver (Manager)
+    { wch: 20 }, // Approved By
+    { wch: 20 }, // Created At
+    { wch: 14 }, // Start Date
     { wch: 14 }, // Due Date
     { wch: 18 }, // Revised Target Date
-    { wch: 14 }, // Created At
-    { wch: 24 }, // Tags
+    { wch: 20 }, // Completed At
+    { wch: 20 }, // Approved At
+    { wch: 15 }, // Estimated Time
+    { wch: 16 }, // Actual Time Spent
+    { wch: 14 }, // Work Sessions
+    { wch: 18 }, // Rework / Rejections
+    { wch: 20 }, // Checklist Progress
+    { wch: 16 }, // Recurring
+    { wch: 25 }, // Tags
   ];
 
   const wb = XLSX.utils.book_new();
