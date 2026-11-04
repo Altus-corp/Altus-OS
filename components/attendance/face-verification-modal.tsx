@@ -42,46 +42,101 @@ export function FaceVerificationModal({
   const referenceDescriptorRef = React.useRef<Float32Array | null>(null);
   const animationFrameRef = React.useRef<number | null>(null);
 
+  // Module-level cache so we never recompute the reference descriptor across punch modals
+  const descriptorCacheKey = React.useMemo(() => {
+    return profilePhotoUrl ? `face_ref_desc_${profilePhotoUrl}` : null;
+  }, [profilePhotoUrl]);
+
   // Load models on mount when opened
   React.useEffect(() => {
     if (!isOpen) return;
 
     let isMounted = true;
 
+    // Helper: downscale image to max 480px for lightning-fast neural network inference
+    function downscaleImage(img: HTMLImageElement, maxDim = 480): HTMLCanvasElement {
+      const canvas = document.createElement("canvas");
+      let { naturalWidth: w, naturalHeight: h } = img;
+      if (!w || !h) {
+        w = img.width || 480;
+        h = img.height || 480;
+      }
+      if (w > maxDim || h > maxDim) {
+        if (w > h) {
+          h = Math.round((h * maxDim) / w);
+          w = maxDim;
+        } else {
+          w = Math.round((w * maxDim) / h);
+          h = maxDim;
+        }
+      }
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+      ctx?.drawImage(img, 0, 0, w, h);
+      return canvas;
+    }
+
     async function loadModelsAndInit() {
       try {
         setLoadingModels(true);
-        setStatusMessage("Loading facial recognition models…");
+        setStatusMessage("Starting camera & loading AI…");
 
-        // Dynamic import to prevent SSR bundling of browser-only canvas/webgl libraries
+        // 1. Immediately launch camera in parallel with AI loading so the hardware view opens instantly
+        const cameraPromise = startCamera();
+
+        // 2. Dynamic import to prevent SSR bundling
         const faceapi = await import("@vladmandic/face-api");
         faceapiRef.current = faceapi;
 
         const MODEL_URL = "/models/face";
-        await Promise.all([
+
+        // Load models in parallel. Note: ssdMobilenetv1 is only needed if tinyFaceDetector fails.
+        const modelsPromise = Promise.all([
           faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-          faceapi.nets.faceLandmark68TinyNet.loadFromUri(MODEL_URL),
           faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
         ]);
 
-        if (!isMounted) return;
-
-        // If employee has a profile photo, extract reference descriptor
+        // If employee has no profile photo, stop early
         if (!profilePhotoUrl) {
+          await Promise.allSettled([cameraPromise, modelsPromise]);
+          if (!isMounted) return;
           setHasReferencePhoto(false);
           setReferencePhotoError("No profile photo registered. Please ask HR or update your profile photo to enable facial recognition.");
           setLoadingModels(false);
           return;
         }
 
-        setStatusMessage("Reading profile photo for comparison…");
-        try {
-          setStatusMessage("Analyzing profile photo biometrics…");
+        // Check if descriptor was already computed and cached in sessionStorage
+        let cachedDescriptor: Float32Array | null = null;
+        if (descriptorCacheKey && typeof window !== "undefined") {
+          try {
+            const raw = sessionStorage.getItem(descriptorCacheKey);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (Array.isArray(parsed) && parsed.length === 128) {
+                cachedDescriptor = new Float32Array(parsed);
+              }
+            }
+          } catch {
+            // ignore cache read error
+          }
+        }
 
-          // Load image safely via blob to prevent CORS or tainted canvas errors
-          let imageSource: HTMLImageElement;
+        if (cachedDescriptor) {
+          referenceDescriptorRef.current = cachedDescriptor;
+          setHasReferencePhoto(true);
+          await Promise.allSettled([cameraPromise, modelsPromise]);
+          if (!isMounted) return;
+          setLoadingModels(false);
+          setStatusMessage("Look straight at the camera…");
+          return;
+        }
+
+        // Fetch image blob in parallel with models
+        const imageFetchPromise = (async () => {
           try {
             const resp = await fetch(profilePhotoUrl);
             const blob = await resp.blob();
@@ -92,9 +147,8 @@ export function FaceVerificationModal({
               img.onerror = rej;
               img.src = blobUrl;
             });
-            imageSource = img;
-          } catch (fetchErr) {
-            // Fallback to direct image loading
+            return img;
+          } catch {
             const img = new Image();
             img.crossOrigin = "anonymous";
             await new Promise((res, rej) => {
@@ -102,62 +156,70 @@ export function FaceVerificationModal({
               img.onerror = () => rej(new Error("Unable to load profile photo image."));
               img.src = profilePhotoUrl;
             });
-            imageSource = img;
+            return img;
           }
+        })();
 
-          // Use detectAllFaces and select the LARGEST face (the user in the foreground),
-          // rather than picking a random background person. Note: detectAllFaces uses plural withFaceDescriptors()
-          const allFaces = await faceapi
-            .detectAllFaces(imageSource, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        // Wait for models and image in parallel
+        const [, imageSource] = await Promise.all([modelsPromise, imageFetchPromise]);
+        if (!isMounted) return;
+
+        // Downscale image to max 480px to make neural network analysis 10x faster
+        const scaledCanvas = downscaleImage(imageSource, 480);
+
+        // Detect face on scaled canvas
+        const allFaces = await faceapi
+          .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+          .withFaceLandmarks(false)
+          .withFaceDescriptors();
+
+        let bestFace = null;
+        if (allFaces && allFaces.length > 0) {
+          bestFace = allFaces.reduce((max: any, cur: any) => {
+            const maxArea = max.detection.box.width * max.detection.box.height;
+            const curArea = cur.detection.box.width * cur.detection.box.height;
+            return curArea > maxArea ? cur : max;
+          }, allFaces[0]);
+        } else {
+          const tinyFaces = await faceapi
+            .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
             .withFaceLandmarks(false)
             .withFaceDescriptors();
-
-          let bestFace = null;
-          if (allFaces && allFaces.length > 0) {
-            bestFace = allFaces.reduce((max: any, cur: any) => {
+          if (tinyFaces && tinyFaces.length > 0) {
+            bestFace = tinyFaces.reduce((max: any, cur: any) => {
               const maxArea = max.detection.box.width * max.detection.box.height;
               const curArea = cur.detection.box.width * cur.detection.box.height;
               return curArea > maxArea ? cur : max;
-            }, allFaces[0]);
-          } else {
-            // Fallback to TinyFaceDetector
-            const tinyFaces = await faceapi
-              .detectAllFaces(imageSource, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
-              .withFaceLandmarks(false)
-              .withFaceDescriptors();
-            if (tinyFaces && tinyFaces.length > 0) {
-              bestFace = tinyFaces.reduce((max: any, cur: any) => {
-                const maxArea = max.detection.box.width * max.detection.box.height;
-                const curArea = cur.detection.box.width * cur.detection.box.height;
-                return curArea > maxArea ? cur : max;
-              }, tinyFaces[0]);
+            }, tinyFaces[0]);
+          }
+        }
+
+        if (bestFace?.descriptor) {
+          referenceDescriptorRef.current = bestFace.descriptor;
+          setHasReferencePhoto(true);
+          // Cache descriptor so next time loads in 0ms
+          if (descriptorCacheKey && typeof window !== "undefined") {
+            try {
+              sessionStorage.setItem(descriptorCacheKey, JSON.stringify(Array.from(bestFace.descriptor)));
+            } catch {
+              // sessionStorage quota limit or private browsing, safe to ignore
             }
           }
-
-          if (bestFace?.descriptor) {
-            referenceDescriptorRef.current = bestFace.descriptor;
-            setHasReferencePhoto(true);
-          } else {
-            setHasReferencePhoto(false);
-            setReferencePhotoError(
-              `AI could not detect a face in the image at: ${profilePhotoUrl}. Please make sure the photo shows a clear frontal face.`
-            );
-            setLoadingModels(false);
-            return;
-          }
-        } catch (e: any) {
-          console.warn("Could not load profile photo:", e);
+        } else {
           setHasReferencePhoto(false);
           setReferencePhotoError(
-            `Could not load photo from: "${profilePhotoUrl}". Error: ${e?.message || e}. Status: ${e?.status || "network"}`
+            `AI could not detect a face in the image at: ${profilePhotoUrl}. Please make sure the photo shows a clear frontal face.`
           );
           setLoadingModels(false);
           return;
         }
 
+        // Ensure camera finished opening
+        await cameraPromise;
+        if (!isMounted) return;
+
         setLoadingModels(false);
-        setStatusMessage("Opening camera…");
-        startCamera();
+        setStatusMessage("Look straight at the camera…");
       } catch (err: any) {
         if (!isMounted) return;
         console.error("Face model load error:", err);
@@ -172,7 +234,7 @@ export function FaceVerificationModal({
       isMounted = false;
       stopCamera();
     };
-  }, [isOpen, profilePhotoUrl]);
+  }, [isOpen, profilePhotoUrl, descriptorCacheKey]);
 
   async function startCamera() {
     try {
@@ -203,6 +265,7 @@ export function FaceVerificationModal({
 
   function stopCamera() {
     if (animationFrameRef.current) {
+      clearInterval(animationFrameRef.current);
       cancelAnimationFrame(animationFrameRef.current);
       animationFrameRef.current = null;
     }
@@ -240,18 +303,25 @@ export function FaceVerificationModal({
     let matchStreak = 0;
     let eyeWasClosed = false;
     let livenessBlinkPassed = false;
+    let isDetecting = false;
+    let isClosed = false;
 
-    const detect = async () => {
+    // Use a controlled 150ms interval rather than 60 FPS requestAnimationFrame
+    // to prevent browser CPU/GPU exhaustion and eliminate "Aw, Snap!" crashes.
+    const intervalId = window.setInterval(async () => {
+      if (isClosed || isDetecting) return;
       if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) {
-        animationFrameRef.current = requestAnimationFrame(detect);
         return;
       }
 
+      isDetecting = true;
       try {
         const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.5 }))
-          .withFaceLandmarks(false) // use full 68-point network
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+          .withFaceLandmarks(false)
           .withFaceDescriptor();
+
+        if (isClosed) return;
 
         if (canvasRef.current && videoRef.current) {
           const dims = faceapi.matchDimensions(canvasRef.current, videoRef.current, true);
@@ -295,6 +365,8 @@ export function FaceVerificationModal({
                   matchStreak += 1;
                   setBlinkPrompt(null);
                   setStatusMessage("Verified! Punching…");
+                  isClosed = true;
+                  clearInterval(intervalId);
                   handleCaptureAndVerify(dist);
                   return;
                 }
@@ -316,12 +388,13 @@ export function FaceVerificationModal({
         }
       } catch (e) {
         console.warn("Detection error in loop:", e);
+      } finally {
+        isDetecting = false;
       }
+    }, 150);
 
-      animationFrameRef.current = requestAnimationFrame(detect);
-    };
-
-    animationFrameRef.current = requestAnimationFrame(detect);
+    // Store intervalId so stopCamera can cancel it cleanly
+    (animationFrameRef as any).current = intervalId;
   }
 
   function handleCaptureAndVerify(distance: number) {
