@@ -16,8 +16,8 @@ import {
   previewBillingDocumentsImport,
   commitBillingDocumentsImportAction,
 } from "@/app/(app)/billing/documents/import-actions";
-import type { BillingImportPreview } from "@/lib/billing/bulk-import";
-import { BILLING_DOCUMENT_TEMPLATE_HEADERS } from "@/lib/billing/bulk-import";
+import type { BillingImportPreview } from "@/lib/billing/bulk-import-types";
+import { BILLING_DOCUMENT_TEMPLATE_HEADERS } from "@/lib/billing/bulk-import-types";
 import { BILLING_PURPLE, BILLING_PURPLE_DEEP, rupeesCompact } from "@/lib/billing/ui";
 import { fireToast } from "@/lib/toast";
 

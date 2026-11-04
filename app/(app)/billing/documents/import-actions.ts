@@ -5,9 +5,9 @@ import { revalidatePath } from "next/cache";
 import {
   parseBillingDocumentsWorkbook,
   commitBillingDocumentsImport,
-  type BillingImportPreview,
   type CommitBillingImportResult,
 } from "@/lib/billing/bulk-import";
+import type { BillingImportPreview } from "@/lib/billing/bulk-import-types";
 import type { BillingActor } from "@/lib/billing/documents";
 
 const LIST_PATH = "/billing/documents";

@@ -3,7 +3,7 @@ import { requireUser } from "@/lib/auth/current";
 import { accessFor, requireWorkspace } from "@/lib/auth/workspace-access";
 import { canAccessWorkspace } from "@/lib/workspaces";
 import { apiViewDenial } from "@/lib/permissions/api-guard";
-import { BILLING_DOCUMENT_TEMPLATE_HEADERS } from "@/lib/billing/bulk-import";
+import { BILLING_DOCUMENT_TEMPLATE_HEADERS } from "@/lib/billing/bulk-import-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
