@@ -15,7 +15,7 @@ import {
 import { recentFinancialYears } from "@/lib/billing/numbering";
 import { BILLING_PURPLE, BILLING_PURPLE_DEEP, CARD_STYLE, rupeesCompact } from "@/lib/billing/ui";
 import { BillingDocumentsList } from "@/components/billing/documents-list";
-import { DocumentYearPicker } from "@/components/billing/document-year-picker";
+import { BillingHeaderActions } from "@/components/billing/documents-header-actions";
 
 /**
  * /billing/documents — the document ledger.
@@ -107,16 +107,7 @@ export default async function BillingDocumentsPage({ searchParams }: PageProps) 
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <DocumentYearPicker years={years} activeYear={year} currentYear={currentYear} />
-            <Link
-              href={"/billing/documents/new" as Route}
-              className="inline-flex h-10 items-center gap-2 rounded-chip px-4 text-[13px] font-bold text-white"
-              style={{ background: `linear-gradient(135deg, ${BILLING_PURPLE}, ${BILLING_PURPLE_DEEP})` }}
-            >
-              <FilePlus2 size={15} /> New document
-            </Link>
-          </div>
+          <BillingHeaderActions years={years} activeYear={year} currentYear={currentYear} />
         </div>
       </header>
 
