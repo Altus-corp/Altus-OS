@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BILLING_DOC_TYPES, BILLING_DOC_STATUSES } from "@/db/enums";
+import { TDS_RATES } from "@/lib/billing/tax";
 
 /**
  * BILLING — pure (DB-free) zod schemas for every write action in the module.
@@ -130,6 +131,10 @@ export const BillingDocumentSchema = z
     customerContactName: optionalText(200),
     customerEmail: optionalEmail,
     customerWhatsapp: optionalPhone,
+    /** Contact No (0273) — separate from WhatsApp; free text so a landline fits. */
+    customerPhone: optionalText(40),
+    /** Customer PAN for this document; pre-filled from the customer (0273). */
+    customerPan: optionalPan,
     customerGstin: optionalGstin,
     placeOfSupplyState: optionalText(100),
     placeOfSupplyCode: optionalUpper(2),
@@ -143,6 +148,14 @@ export const BillingDocumentSchema = z
     gstApplicable: z.boolean().default(true),
     isReverseCharge: z.boolean().default(false),
     isExempt: z.boolean().default(false),
+
+    /** TDS % on the taxable value (0273). One of TDS_RATES. */
+    tdsRate: z.preprocess(
+      (v) => (v === "" || v === null || v === undefined ? 0 : Number(v)),
+      z
+        .number()
+        .refine((n) => (TDS_RATES as readonly number[]).includes(n), "Choose a TDS rate of 0, 1, 2, 5 or 10%"),
+    ),
 
     lines: z.array(BillingLineSchema).min(1, "Add at least one product or service"),
 

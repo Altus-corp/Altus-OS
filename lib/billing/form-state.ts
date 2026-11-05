@@ -40,6 +40,10 @@ export interface DocumentFormState {
   customerContactName: string;
   customerEmail: string;
   customerWhatsapp: string;
+  /** Contact No — separate from WhatsApp (0273). */
+  customerPhone: string;
+  /** Customer PAN for this document, pre-filled from the customer (0273). */
+  customerPan: string;
   customerGstin: string;
   placeOfSupplyCode: string;
   serviceDescription: string;
@@ -50,6 +54,8 @@ export interface DocumentFormState {
   gstApplicable: boolean;
   isReverseCharge: boolean;
   isExempt: boolean;
+  /** TDS % on the taxable value, as a string ("0", "1", "2", "5", "10"). */
+  tdsRate: string;
   lines: LineState[];
   sourceDocumentId: string | null;
   sourceLabel: string | null;

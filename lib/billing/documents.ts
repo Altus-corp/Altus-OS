@@ -1,5 +1,5 @@
 import "server-only";
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   billingCustomers,
@@ -9,6 +9,7 @@ import {
   billingEntityProfiles,
   billingPaymentTerms,
   orgSettings,
+  outstandingProducts,
   type BillingCustomerSnapshot,
   type BillingDocument,
   type BillingSellerSnapshot,
@@ -19,7 +20,8 @@ import { buildSellerSnapshot } from "@/lib/billing/seller";
 import { entityChargesGst } from "@/lib/billing/gst-entities";
 import { DUMMY_ENTITY_PROFILES, withDummyFallback } from "@/lib/billing/master";
 import { allocateDocNo, canConvert, dueDateFor, financialYear, todayISO } from "@/lib/billing/numbering";
-import { computeLine, computeTotals, money, resolveGstMode, type Totals } from "@/lib/billing/tax";
+import { computeLine, computeTds, computeTotals, money, resolveGstMode, type Totals } from "@/lib/billing/tax";
+import { billingCodeFor } from "@/lib/billing/billing-codes";
 import { generateBlockers, type BillingDocumentParsed } from "@/lib/validators/billing";
 
 /**
@@ -79,9 +81,13 @@ export interface DocumentPayload {
   seller: BillingSellerSnapshot;
   customer: BillingCustomerSnapshot;
   totals: Totals;
+  /** TDS on the taxable value (0273). */
+  tds: { tdsRate: number; tdsAmount: number; netReceivable: number };
   lines: {
     productId: string | null;
     code: string | null;
+    /** Billing group code, from the product master at save time (0273). */
+    billingCode: string;
     name: string;
     description: string | null;
     sacCode: string | null;
@@ -169,6 +175,18 @@ export async function buildDocumentPayload(
 
   const seller = buildSellerSnapshot(input.entityId, profile, org?.logoUrl ?? null);
 
+  // BILLING CODE FROM THE MASTER, never from the client: the form shows it
+  // read-only, and a posted value is ignored. A line with no product is MISC.
+  const productIds = [...new Set(input.lines.map((l) => l.productId).filter((id): id is string => !!id))];
+  const productCodes = new Map<string, string | null>();
+  if (productIds.length > 0) {
+    const rows = await db
+      .select({ id: outstandingProducts.id, billingCode: outstandingProducts.billingCode })
+      .from(outstandingProducts)
+      .where(inArray(outstandingProducts.id, productIds));
+    for (const r of rows) productCodes.set(r.id, r.billingCode);
+  }
+
   // The master supplies the defaults; the values ON THE DOCUMENT win, because
   // the user is allowed to correct an address or an email for one invoice
   // without editing the master row behind it.
@@ -178,8 +196,8 @@ export async function buildDocumentPayload(
     contactName: clean(input.customerContactName) ?? customerRow?.contactName ?? null,
     email: clean(input.customerEmail) ?? customerRow?.email ?? null,
     whatsapp: clean(input.customerWhatsapp) ?? customerRow?.whatsapp ?? null,
-    phone: customerRow?.phone ?? null,
-    pan: customerRow?.pan ?? null,
+    phone: clean(input.customerPhone) ?? customerRow?.phone ?? null,
+    pan: clean(input.customerPan) ?? customerRow?.pan ?? null,
     gstin: clean(input.customerGstin) ?? customerRow?.gstin ?? null,
     addressLine1: customerRow?.addressLine1 ?? null,
     addressLine2: customerRow?.addressLine2 ?? null,
@@ -199,12 +217,14 @@ export async function buildDocumentPayload(
   });
 
   const totals = computeTotals(input.lines, mode);
+  const tds = computeTds(totals, input.tdsRate);
 
   const lines = input.lines.map((l, i) => {
     const c = computeLine(l, mode);
     return {
       productId: l.productId ?? null,
       code: clean(l.code),
+      billingCode: billingCodeFor(l.productId ? productCodes.get(l.productId) : null),
       name: l.name.trim(),
       description: clean(l.description),
       sacCode: clean(l.sacCode) ?? clean(input.sacCode) ?? profile?.defaultSacCode ?? null,
@@ -227,7 +247,7 @@ export async function buildDocumentPayload(
   const paymentTermsLabel = clean(input.paymentTermsLabel) ?? termRow?.label ?? null;
   const dueDate = clean(input.dueDate) ?? dueDateFor(input.docDate, termRow?.dueDays ?? null);
 
-  return { seller, customer, totals, lines, dueDate, paymentTermsLabel };
+  return { seller, customer, totals, tds, lines, dueDate, paymentTermsLabel };
 }
 
 function documentColumns(
@@ -268,6 +288,8 @@ function documentColumns(
     igstAmount: money2(totals.igstAmount),
     roundOff: money2(totals.roundOff),
     total: money2(totals.total),
+    tdsRate: money2(payload.tds.tdsRate),
+    tdsAmount: money2(payload.tds.tdsAmount),
     amountInWords: amountInWords(totals.total),
     updatedById: actor.id,
     updatedAt: new Date(),
@@ -519,6 +541,8 @@ export async function convertBillingDocument(
           igstAmount: source.igstAmount,
           roundOff: source.roundOff,
           total: source.total,
+          tdsRate: source.tdsRate,
+          tdsAmount: source.tdsAmount,
           amountInWords: source.amountInWords,
           sourceDocumentId: source.id,
           sourceDocNo: source.docNo,
@@ -534,6 +558,7 @@ export async function convertBillingDocument(
             documentId: newId,
             productId: l.productId,
             code: l.code,
+            billingCode: l.billingCode,
             name: l.name,
             description: l.description,
             sacCode: l.sacCode,

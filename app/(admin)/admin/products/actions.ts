@@ -9,6 +9,7 @@ import { requireAdmin } from "@/lib/auth/current";
 import { requireModuleEdit } from "@/lib/permissions/resolve";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import { CACHE_TAGS } from "@/lib/cache-tags";
+import { BILLING_CODES } from "@/lib/billing/billing-codes";
 
 /**
  * THE PRODUCT MASTER — write paths.
@@ -58,10 +59,18 @@ const CodeSchema = z
   .max(24, "Code is too long")
   .regex(/^[A-Za-z0-9._-]*$/, "Code can use letters, digits, dot, dash and underscore only");
 
+/** Billing group code (0273). "" clears it, which billing reads as MISC. */
+const BillingCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine((v) => v === "" || (BILLING_CODES as readonly string[]).includes(v), "Choose a billing code from the list");
+
 const CreateSchema = z
   .object({
     name: NameSchema,
     code: CodeSchema.optional(),
+    billingCode: BillingCodeSchema.optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
   })
   .strict();
@@ -70,6 +79,7 @@ const UpdateSchema = z
   .object({
     name: NameSchema.optional(),
     code: CodeSchema.optional(),
+    billingCode: BillingCodeSchema.optional(),
     isActive: z.boolean().optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
   })
@@ -130,7 +140,12 @@ export async function createProduct(
   try {
     const [row] = await db
       .insert(outstandingProducts)
-      .values({ name, code, sortOrder: parsed.data.sortOrder ?? 100 })
+      .values({
+        name,
+        code,
+        billingCode: parsed.data.billingCode?.trim() || null,
+        sortOrder: parsed.data.sortOrder ?? 100,
+      })
       .returning({ id: outstandingProducts.id });
     if (!row) return { ok: false, error: "DB: insert returned no row" };
     bust();
@@ -182,6 +197,7 @@ export async function updateProduct(
   const patch: Record<string, unknown> = { updatedAt: new Date() };
   if (parsed.data.name !== undefined) patch.name = parsed.data.name;
   if (nextCode !== undefined) patch.code = nextCode;
+  if (parsed.data.billingCode !== undefined) patch.billingCode = parsed.data.billingCode || null;
   if (parsed.data.isActive !== undefined) patch.isActive = parsed.data.isActive;
   if (parsed.data.sortOrder !== undefined) patch.sortOrder = parsed.data.sortOrder;
 

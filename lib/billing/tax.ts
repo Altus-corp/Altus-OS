@@ -234,3 +234,21 @@ export function gstModeLabel(mode: BillingGstMode, rates: number[]): string {
       return "No GST";
   }
 }
+
+/** TDS rates offered on a document (0273). 0 means no TDS. */
+export const TDS_RATES = [0, 1, 2, 5, 10] as const;
+
+/**
+ * TDS on the TAXABLE VALUE (before GST), the usual Indian practice. Returns the
+ * TDS amount and what the customer actually pays after deducting it. The
+ * invoice total itself is unchanged: TDS is withheld by the customer, not a
+ * discount on the supply.
+ */
+export function computeTds(
+  totals: Pick<Totals, "taxableValue" | "total">,
+  tdsRate: number | string | null | undefined,
+): { tdsRate: number; tdsAmount: number; netReceivable: number } {
+  const rate = Math.min(Math.max(money(tdsRate ?? 0), 0), 100);
+  const tdsAmount = round2((totals.taxableValue * rate) / 100);
+  return { tdsRate: rate, tdsAmount, netReceivable: round2(totals.total - tdsAmount) };
+}

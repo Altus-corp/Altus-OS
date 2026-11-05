@@ -177,6 +177,18 @@ export function InvoiceView({ vm, Img = NextImg }: { vm: InvoiceViewModel; Img?:
                 <td className="lbl">Total Amount Payable</td>
                 <td className="amt">{fmtMoney(vm.total)}</td>
               </tr>
+              {vm.tdsAmount > 0 ? (
+                <>
+                  <tr>
+                    <td className="lbl">Less TDS @ {vm.tdsRate}%</td>
+                    <td className="amt">− {fmtMoney(vm.tdsAmount)}</td>
+                  </tr>
+                  <tr>
+                    <td className="lbl">Net Receivable</td>
+                    <td className="amt">{fmtMoney(vm.netReceivable)}</td>
+                  </tr>
+                </>
+              ) : null}
             </tbody>
           </table>
 

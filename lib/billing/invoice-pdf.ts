@@ -343,6 +343,10 @@ function drawTotals(doc: PDFKit.PDFDocument, vm: InvoiceViewModel): void {
   hr(doc, doc.y);
   doc.y += 7;
   row("Total Amount Payable", fmtMoney(vm.total), { bold: true, size: 11 });
+  if (vm.tdsAmount > 0) {
+    row(`Less TDS @ ${vm.tdsRate}%`, `- ${fmtMoney(vm.tdsAmount)}`);
+    row("Net Receivable", fmtMoney(vm.netReceivable), { bold: true });
+  }
   doc.y += 4;
   hr(doc, doc.y, true);
   doc.y += 10;

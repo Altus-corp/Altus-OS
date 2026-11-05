@@ -80,6 +80,8 @@ export default async function EditBillingDocumentPage({
     customerContactName: d.customerContactName ?? "",
     customerEmail: d.customerEmail ?? "",
     customerWhatsapp: d.customerWhatsapp ?? "",
+    customerPhone: d.customerSnapshot?.phone ?? "",
+    customerPan: d.customerSnapshot?.pan ?? "",
     customerGstin: d.customerGstin ?? "",
     placeOfSupplyCode: d.placeOfSupplyCode ?? "",
     serviceDescription: d.serviceDescription ?? "",
@@ -90,6 +92,7 @@ export default async function EditBillingDocumentPage({
     gstApplicable: d.gstApplicable,
     isReverseCharge: d.isReverseCharge,
     isExempt: d.gstMode === "exempt",
+    tdsRate: String(Number(d.tdsRate ?? 0)),
     lines: found.lines.map(toLineState),
     sourceDocumentId: d.sourceDocumentId,
     sourceLabel: d.sourceDocNo && d.sourceDocType

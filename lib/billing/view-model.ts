@@ -104,6 +104,10 @@ export interface InvoiceViewModel {
   taxRows: LabelledValue[];
   roundOff: number;
   total: number;
+  /** TDS on the taxable value (0273). Zero when no TDS — renderers skip it. */
+  tdsRate: number;
+  tdsAmount: number;
+  netReceivable: number;
   amountInWords: string;
   gstMode: BillingGstMode;
 
@@ -256,6 +260,8 @@ export function buildInvoiceViewModel(
   // customer and is still what the Email screen sends to; it is simply not part
   // of this sheet.
   billTo.push({ label: "GSTIN", value: customer.gstin ?? "Unregistered" });
+  const pan = clean(customer.pan);
+  if (pan) billTo.push({ label: "PAN", value: pan });
 
   // THE THREE-ROW LADDER, exactly as the reference prints it:
   //
@@ -331,6 +337,9 @@ export function buildInvoiceViewModel(
     taxRows: taxRowsOut,
     roundOff: round2(num(document.roundOff)),
     total: num(document.total),
+    tdsRate: num(document.tdsRate),
+    tdsAmount: num(document.tdsAmount),
+    netReceivable: round2(num(document.total) - num(document.tdsAmount)),
     amountInWords: document.amountInWords ?? "",
     gstMode: document.gstMode,
     identityRows,

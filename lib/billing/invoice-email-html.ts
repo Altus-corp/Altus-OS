@@ -99,6 +99,8 @@ export function invoiceDocumentHtml(vm: InvoiceViewModel): string {
     vm.roundOff !== 0 ? totalRow("Round Off", fmtMoney(vm.roundOff)) : "",
     `<tr><td colspan="2" style="border-top:1px solid ${LINE};padding:0;height:6px"></td></tr>`,
     totalRow("Total Amount Payable", fmtMoney(vm.total), true),
+    vm.tdsAmount > 0 ? totalRow(`Less TDS @ ${vm.tdsRate}%`, `- ${fmtMoney(vm.tdsAmount)}`) : "",
+    vm.tdsAmount > 0 ? totalRow("Net Receivable", fmtMoney(vm.netReceivable), true) : "",
   ].join("");
 
   const footerBlocks = [...vm.identityRows, ...vm.paymentRows];

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import * as Dialog from "@radix-ui/react-dialog";
 import { MoreHorizontal, Pencil, Plus, Power } from "lucide-react";
 import { fireToast } from "@/lib/toast";
+import { BILLING_CODES, DEFAULT_BILLING_CODE } from "@/lib/billing/billing-codes";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -40,6 +41,8 @@ import type {
 export interface ProductItem {
   id: string;
   code: string | null;
+  /** Billing group code (0273); null shows as MISC. */
+  billingCode: string | null;
   name: string;
   isActive: boolean;
   sortOrder: number;
@@ -115,6 +118,20 @@ export function ProductMasterList({ items, createAction, updateAction, canEdit }
                   —
                 </span>
               ),
+          },
+          {
+            key: "billingCode",
+            label: "Billing Code",
+            className: "w-32",
+            sortValue: (r) => r.billingCode ?? DEFAULT_BILLING_CODE,
+            render: (r) => (
+              <span
+                className={`font-mono text-[13px] font-semibold tracking-wide ${r.billingCode ? "text-ink-strong" : "text-ink-subtle"}`}
+                title={r.billingCode ? undefined : "Not set — billed as MISC"}
+              >
+                {r.billingCode ?? DEFAULT_BILLING_CODE}
+              </span>
+            ),
           },
           {
             key: "name",
@@ -299,6 +316,7 @@ function CreateProductDialog({
 }) {
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
+  const [billingCode, setBillingCode] = useState("");
   const [name, setName] = useState("");
   const [sortOrder, setSortOrder] = useState(100);
   const [error, setError] = useState<string | null>(null);
@@ -306,6 +324,7 @@ function CreateProductDialog({
 
   function reset() {
     setCode("");
+    setBillingCode("");
     setName("");
     setSortOrder(100);
     setError(null);
@@ -318,6 +337,7 @@ function CreateProductDialog({
       const res = await createAction({
         name: name.trim(),
         code: code.trim(),
+        billingCode,
         sortOrder,
       });
       if (!res.ok) {
@@ -378,6 +398,7 @@ function CreateProductDialog({
                 className={`${FIELD_INPUT} font-mono uppercase`}
               />
             </Field>
+            <BillingCodeField value={billingCode} onChange={setBillingCode} />
             <Field label="Product Name">
               <input
                 required
@@ -425,6 +446,7 @@ function EditProductDialog({
   onDone: () => void;
 }) {
   const [code, setCode] = useState(item.code ?? "");
+  const [billingCode, setBillingCode] = useState(item.billingCode ?? "");
   const [name, setName] = useState(item.name);
   const [sortOrder, setSortOrder] = useState(item.sortOrder);
   const [error, setError] = useState<string | null>(null);
@@ -441,6 +463,7 @@ function EditProductDialog({
     // Sent whenever it differs from what is stored, INCLUDING when it becomes
     // empty — an empty code is a deliberate clear, and the action stores NULL.
     if (nextCode !== (item.code ?? "")) patch.code = nextCode;
+    if (billingCode !== (item.billingCode ?? "")) patch.billingCode = billingCode;
     if (sortOrder !== item.sortOrder) patch.sortOrder = sortOrder;
 
     if (Object.keys(patch).length === 0) {
@@ -487,6 +510,7 @@ function EditProductDialog({
                 className={`${FIELD_INPUT} font-mono uppercase`}
               />
             </Field>
+            <BillingCodeField value={billingCode} onChange={setBillingCode} />
             <Field label="Product Name">
               <input
                 required
@@ -574,5 +598,24 @@ function DialogButtons({
         {pending ? pendingLabel : submitLabel}
       </button>
     </div>
+  );
+}
+
+/** Billing group code picker (0273). Blank = not set, billed as MISC. */
+function BillingCodeField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field
+      label="Billing Code"
+      hint="Printed on invoices and the bulk-upload sheet. Many products can share one. Leave as MISC if unsure."
+    >
+      <select value={value} onChange={(e) => onChange(e.target.value)} className={`${FIELD_INPUT} font-mono`}>
+        <option value="">MISC (default)</option>
+        {BILLING_CODES.filter((c) => c !== DEFAULT_BILLING_CODE).map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </select>
+    </Field>
   );
 }

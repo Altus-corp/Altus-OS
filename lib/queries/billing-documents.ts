@@ -387,6 +387,7 @@ export async function listBillableProducts(): Promise<BillableProduct[]> {
       id: outstandingProducts.id,
       name: outstandingProducts.name,
       code: outstandingProducts.code,
+      billingCode: outstandingProducts.billingCode,
       description: outstandingProducts.description,
       sacCode: outstandingProducts.sacCode,
       defaultRate: outstandingProducts.defaultRate,
@@ -395,7 +396,7 @@ export async function listBillableProducts(): Promise<BillableProduct[]> {
     .from(outstandingProducts)
     .where(and(eq(outstandingProducts.isActive, true), eq(outstandingProducts.isBillable, true)))
     .orderBy(asc(outstandingProducts.sortOrder), asc(outstandingProducts.name));
-  return withDummyFallback(rows, DUMMY_PRODUCTS);
+  return withDummyFallback<BillableProduct>(rows, DUMMY_PRODUCTS);
 }
 
 export async function listPaymentTerms(includeInactive = false): Promise<BillingPaymentTerm[]> {

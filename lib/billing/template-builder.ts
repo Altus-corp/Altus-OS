@@ -1,9 +1,34 @@
 import "server-only";
 import ExcelJS from "exceljs";
 import { listBillingEntities } from "@/lib/billing/entities";
-import { listBillingCustomers } from "@/lib/queries/billing-documents";
+import { listBillableProducts, listBillingCustomers } from "@/lib/queries/billing-documents";
 import { GST_STATES } from "@/lib/billing/states";
-import { BILLING_DOCUMENT_TEMPLATE_HEADERS } from "./bulk-import-types";
+import { TDS_RATES } from "@/lib/billing/tax";
+import { billingCodeFor, DEFAULT_BILLING_CODE } from "@/lib/billing/billing-codes";
+import {
+  BILLING_DOCUMENT_TEMPLATE_HEADERS,
+  BILLING_TAX_OPTIONS,
+  type BillingTemplateHeader,
+} from "./bulk-import-types";
+
+/**
+ * THE BULK-UPLOAD TEMPLATE, built from the masters at download time.
+ *
+ * Every dropdown is read from the master that owns it when the file is
+ * downloaded, so the sheet never drifts from the application:
+ *
+ *   Issuing Entity   ← Billing Profiles (the companies an invoice is issued from)
+ *   Customer Name    ← Customer Master (KYC'd billing customers)
+ *   Product/Service  ← Products master (active, billable)
+ *   Code             ← each product's Billing code (blank → MISC)
+ *
+ * Document type, place of supply, GST rate, TDS rate and Tax are fixed lists
+ * (statutory or system values), the same ones the form offers.
+ *
+ * The sheet is PROTECTED without a password: the header row and the AUTO
+ * columns (Address, Code, both Amounts) are locked; every input cell is not.
+ * The upload never trusts the AUTO columns — it recomputes them.
+ */
 
 const DATA_START = 2;
 const DATA_END = 500;
@@ -11,185 +36,218 @@ const DATE_FMT = "dd-mmm-yyyy";
 const fill = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
 const border = { bottom: { style: "hair" as const, color: { argb: "FFE2E8F0" } } };
 
+const UNITS = ["nos", "hrs", "days", "months", "units", "sets"];
+const GST_RATES = ["0", "5", "12", "18", "28"];
+const DOC_TYPES = ["Tax Invoice", "Proforma Invoice", "Quotation"];
+
+/** Column letter for a template header (A, B, … AB). */
+function col(header: BillingTemplateHeader): string {
+  let n = BILLING_DOCUMENT_TEMPLATE_HEADERS.indexOf(header) + 1;
+  let s = "";
+  while (n > 0) {
+    const r = (n - 1) % 26;
+    s = String.fromCharCode(65 + r) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
+function addressOf(c: {
+  addressLine1?: string | null;
+  addressLine2?: string | null;
+  city?: string | null;
+  stateName?: string | null;
+  pincode?: string | null;
+}): string {
+  return [c.addressLine1, c.addressLine2, [c.city, c.stateName, c.pincode].filter(Boolean).join(", ")]
+    .map((x) => x?.trim())
+    .filter(Boolean)
+    .join(", ");
+}
+
+const listRule = (name: string, title: string, error: string): ExcelJS.DataValidation => ({
+  type: "list",
+  allowBlank: true,
+  formulae: [name],
+  showErrorMessage: true,
+  errorStyle: "stop",
+  errorTitle: title,
+  error,
+});
+
+const dateRule = (title: string): ExcelJS.DataValidation => ({
+  type: "date",
+  operator: "between",
+  formulae: [new Date(2000, 0, 1), new Date(2099, 11, 31)],
+  allowBlank: true,
+  showErrorMessage: true,
+  errorStyle: "stop",
+  errorTitle: title,
+  error: "Please enter a valid date in dd-mmm-yyyy format (e.g. 15-Nov-2026).",
+  showInputMessage: true,
+  promptTitle: "Date Format",
+  prompt: "Format: dd-mmm-yyyy (e.g. 15-Nov-2026)",
+});
+
 export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
-  const [entities, customers] = await Promise.all([
+  const [entities, customers, products] = await Promise.all([
     listBillingEntities(),
     listBillingCustomers(),
+    listBillableProducts(),
   ]);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Altus Corp";
   workbook.created = new Date();
+  // Formulas are written without cached results; recalc when opened.
+  workbook.calcProperties.fullCalcOnLoad = true;
 
   const sheet = workbook.addWorksheet("Billing Documents", {
     views: [{ state: "frozen", ySplit: 1, showGridLines: true }],
   });
-
   const lists = workbook.addWorksheet("_lists", { state: "veryHidden" });
 
-  // Column widths
-  // 1: Doc Type, 2: Entity, 3: Customer, 4: Doc Date, 5: Due Date, 6: Contact, 7: Email, 8: Whatsapp, 9: GSTIN, 10: POS, 11: Item, 12: SAC, 13: Qty, 14: Unit, 15: Rate, 16: Discount, 17: GST%, 18: Remarks
-  const widths = [18, 24, 28, 16, 16, 20, 24, 18, 18, 20, 32, 14, 10, 10, 14, 12, 12, 28];
-  widths.forEach((w, i) => {
-    sheet.getColumn(i + 1).width = w;
+  const widths: Record<BillingTemplateHeader, number> = {
+    "Document Type": 18,
+    "Issuing Entity": 24,
+    "Customer Name": 28,
+    "Kind Attention": 22,
+    "Place of Supply": 22,
+    Address: 36,
+    "Contact No": 16,
+    "Customer GSTIN": 18,
+    "Customer PAN": 14,
+    Code: 9,
+    "Invoice Number": 14,
+    "Document Date": 14,
+    "Due Date": 14,
+    "Product/Service Name": 28,
+    "Product/Service Description": 32,
+    "SAC/HSN Code": 12,
+    Quantity: 10,
+    Rate: 14,
+    Unit: 10,
+    "Discount %": 11,
+    "Amount (Without GST)": 16,
+    "GST Rate %": 11,
+    "Amount (With GST)": 16,
+    "TDS %": 9,
+    Notes: 28,
+    "Customer Email": 24,
+    "Customer WhatsApp": 16,
+    Tax: 20,
+  };
+  BILLING_DOCUMENT_TEMPLATE_HEADERS.forEach((h, i) => {
+    sheet.getColumn(i + 1).width = widths[h];
   });
 
-  // Header Row
+  // Header row
   const header = sheet.addRow([...BILLING_DOCUMENT_TEMPLATE_HEADERS]);
-  header.height = 28;
+  header.height = 30;
   header.eachCell((cell) => {
     cell.font = { name: "Calibri", size: 10.5, bold: true, color: { argb: "FFFFFFFF" } };
-    cell.fill = fill("FF1E3A8A"); // Navy Blue (FF1E3A8A)
+    cell.fill = fill("FF1E3A8A");
     cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     cell.border = border;
   });
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: BILLING_DOCUMENT_TEMPLATE_HEADERS.length } };
 
-  // Setup Hidden Lookup Lists
-  // Col A: Document Types
-  const docTypes = ["Tax Invoice", "Proforma Invoice", "Quotation"];
-  lists.getColumn(1).values = ["Doc Type", ...docTypes];
-
-  // Col B: Issuing Entities
-  const entityNames = entities.map((e) => e.displayName);
-  lists.getColumn(2).values = ["Entity", ...entityNames];
-
-  // Col C: Customer Names
+  // ── Hidden lists, from the masters ──────────────────────────────────────
   const customerNames = customers.map((c) => c.name);
-  lists.getColumn(3).values = ["Customer", ...customerNames];
+  const lookups: { col: string; name: string; title: string; values: string[] }[] = [
+    { col: "A", name: "BillingDocTypes", title: "Doc Type", values: DOC_TYPES },
+    { col: "B", name: "BillingEntities", title: "Entity", values: entities.map((e) => e.displayName) },
+    { col: "C", name: "BillingCustomers", title: "Customer", values: customerNames },
+    { col: "D", name: "BillingCustomerAddresses", title: "Address", values: customers.map(addressOf) },
+    { col: "E", name: "BillingStates", title: "State", values: GST_STATES.map((s) => `${s.code} - ${s.name}`) },
+    { col: "F", name: "BillingUnits", title: "Unit", values: UNITS },
+    { col: "G", name: "BillingGstRates", title: "GST Rate", values: GST_RATES },
+    { col: "H", name: "BillingProducts", title: "Product/Service", values: products.map((p) => p.name) },
+    {
+      col: "I",
+      name: "BillingProductCodes",
+      title: "Code",
+      values: products.map((p) => billingCodeFor(p.billingCode)),
+    },
+    { col: "J", name: "BillingTdsRates", title: "TDS %", values: TDS_RATES.map(String) },
+    { col: "K", name: "BillingTaxOptions", title: "Tax", values: [...BILLING_TAX_OPTIONS] },
+  ];
+  for (const l of lookups) {
+    lists.getColumn(l.col).values = [l.title, ...l.values];
+    // At least one data row so the name is always a valid range.
+    const end = Math.max(l.values.length + 1, 2);
+    workbook.definedNames.add(`'_lists'!$${l.col}$2:$${l.col}$${end}`, l.name);
+  }
 
-  // Col D: GST States
-  const stateLabels = GST_STATES.map((s) => `${s.code} - ${s.name}`);
-  lists.getColumn(4).values = ["State", ...stateLabels];
+  // ── Data rows ───────────────────────────────────────────────────────────
+  const C = {
+    docType: col("Document Type"),
+    entity: col("Issuing Entity"),
+    customer: col("Customer Name"),
+    pos: col("Place of Supply"),
+    address: col("Address"),
+    pan: col("Customer PAN"),
+    code: col("Code"),
+    docDate: col("Document Date"),
+    dueDate: col("Due Date"),
+    product: col("Product/Service Name"),
+    qty: col("Quantity"),
+    rate: col("Rate"),
+    unit: col("Unit"),
+    discount: col("Discount %"),
+    amount: col("Amount (Without GST)"),
+    gstRate: col("GST Rate %"),
+    amountGst: col("Amount (With GST)"),
+    tds: col("TDS %"),
+    tax: col("Tax"),
+  };
+  const autoCols = new Set([C.address, C.code, C.amount, C.amountGst]);
+  const lastCol = BILLING_DOCUMENT_TEMPLATE_HEADERS.length;
 
-  // Col E: Units
-  const units = ["nos", "hrs", "days", "months", "units", "sets"];
-  lists.getColumn(5).values = ["Unit", ...units];
-
-  // Col F: GST Rates
-  const gstRates = ["0", "5", "12", "18", "28"];
-  lists.getColumn(6).values = ["GST Rate", ...gstRates];
-
-  const docTypeEnd = Math.max(docTypes.length + 1, 2);
-  const entityEnd = Math.max(entityNames.length + 1, 2);
-  const customerEnd = Math.max(customerNames.length + 1, 2);
-  const stateEnd = Math.max(stateLabels.length + 1, 2);
-  const unitEnd = Math.max(units.length + 1, 2);
-  const gstRateEnd = Math.max(gstRates.length + 1, 2);
-
-  workbook.definedNames.add("'_lists'!$A$2:$A$" + docTypeEnd, "BillingDocTypes");
-  workbook.definedNames.add("'_lists'!$B$2:$B$" + entityEnd, "BillingEntities");
-  workbook.definedNames.add("'_lists'!$C$2:$C$" + customerEnd, "BillingCustomers");
-  workbook.definedNames.add("'_lists'!$D$2:$D$" + stateEnd, "BillingStates");
-  workbook.definedNames.add("'_lists'!$E$2:$E$" + unitEnd, "BillingUnits");
-  workbook.definedNames.add("'_lists'!$F$2:$F$" + gstRateEnd, "BillingGstRates");
-
-  // Format and validate data rows (NO sample data, strictly empty rows with validation)
   for (let r = DATA_START; r <= DATA_END; r++) {
     const row = sheet.getRow(r);
     row.height = 22;
 
-    const cDocType = sheet.getCell(`A${r}`);
-    const cEntity = sheet.getCell(`B${r}`);
-    const cCustomer = sheet.getCell(`C${r}`);
-    const cDocDate = sheet.getCell(`D${r}`);
-    const cDueDate = sheet.getCell(`E${r}`);
-    const cContact = sheet.getCell(`F${r}`);
-    const cEmail = sheet.getCell(`G${r}`);
-    const cPhone = sheet.getCell(`H${r}`);
-    const cGstin = sheet.getCell(`I${r}`);
-    const cPos = sheet.getCell(`J${r}`);
-    const cItem = sheet.getCell(`K${r}`);
-    const cSac = sheet.getCell(`L${r}`);
-    const cQty = sheet.getCell(`M${r}`);
-    const cUnit = sheet.getCell(`N${r}`);
-    const cRate = sheet.getCell(`O${r}`);
-    const cDiscount = sheet.getCell(`P${r}`);
-    const cGstRate = sheet.getCell(`Q${r}`);
-    const cRemarks = sheet.getCell(`R${r}`);
+    // Every input cell is unlocked; the AUTO cells stay locked.
+    for (let c = 1; c <= lastCol; c++) {
+      const cell = row.getCell(c);
+      const letter = sheet.getColumn(c).letter;
+      if (!autoCols.has(letter)) cell.protection = { locked: false };
+    }
 
-    // Dropdown validation: Document Type (Strict: errorStyle 'stop')
-    cDocType.dataValidation = {
-      type: "list",
-      allowBlank: true,
-      formulae: ["BillingDocTypes"],
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid Document Type",
-      error: "Please select a valid document type from the dropdown.",
-    };
+    const at = (letter: string) => sheet.getCell(`${letter}${r}`);
 
-    // Dropdown validation: Issuing Entity
-    cEntity.dataValidation = {
-      type: "list",
-      allowBlank: true,
-      formulae: ["BillingEntities"],
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid Issuing Entity",
-      error: "Please select an issuing company from the dropdown.",
-    };
+    at(C.docType).dataValidation = listRule("BillingDocTypes", "Invalid Document Type", "Please select a document type from the dropdown.");
+    at(C.entity).dataValidation = listRule("BillingEntities", "Invalid Issuing Entity", "Please select an issuing company from the dropdown.");
+    at(C.customer).dataValidation = listRule("BillingCustomers", "Invalid Customer", "Please select a customer from the dropdown. New customers are added through New Customer KYC.");
+    at(C.pos).dataValidation = listRule("BillingStates", "Invalid Place of Supply", "Please select a state from the dropdown.");
+    at(C.product).dataValidation = listRule("BillingProducts", "Invalid Product/Service", "Please select a product or service from the dropdown.");
+    at(C.unit).dataValidation = listRule("BillingUnits", "Invalid Unit", "Please select a unit from the dropdown.");
+    at(C.gstRate).dataValidation = listRule("BillingGstRates", "Invalid GST Rate", "Please select a GST rate (0, 5, 12, 18, 28).");
+    at(C.tds).dataValidation = listRule("BillingTdsRates", "Invalid TDS %", "Please select a TDS rate (0, 1, 2, 5, 10).");
+    at(C.tax).dataValidation = listRule("BillingTaxOptions", "Invalid Tax", "Please select the tax treatment from the dropdown.");
 
-    // Dropdown validation: Customer Name (Select from existing master)
-    cCustomer.dataValidation = {
-      type: "list",
-      allowBlank: true,
-      formulae: ["BillingCustomers"],
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid Customer",
-      error: "Please select a customer from the dropdown list.",
-    };
+    at(C.docDate).numFmt = DATE_FMT;
+    at(C.docDate).alignment = { horizontal: "center", vertical: "middle" };
+    at(C.docDate).dataValidation = dateRule("Invalid Date");
+    at(C.dueDate).numFmt = DATE_FMT;
+    at(C.dueDate).alignment = { horizontal: "center", vertical: "middle" };
+    at(C.dueDate).dataValidation = dateRule("Invalid Due Date");
 
-    // Date validation: Document Date (dd-mmm-yyyy format, strict date check)
-    cDocDate.numFmt = DATE_FMT;
-    cDocDate.alignment = { horizontal: "center", vertical: "middle" };
-    cDocDate.dataValidation = {
-      type: "date",
-      operator: "between",
-      formulae: [new Date(2000, 0, 1), new Date(2099, 11, 31)],
+    at(C.pan).dataValidation = {
+      type: "textLength",
+      operator: "equal",
+      formulae: [10],
       allowBlank: true,
       showErrorMessage: true,
       errorStyle: "stop",
-      errorTitle: "Invalid Date",
-      error: "Please enter a valid date in dd-mmm-yyyy format (e.g. 15-Nov-2026).",
-      showInputMessage: true,
-      promptTitle: "Date Format",
-      prompt: "Format: dd-mmm-yyyy (e.g. 15-Nov-2026)",
+      errorTitle: "Invalid PAN",
+      error: "PAN has 10 characters, e.g. ABCDE1234F.",
     };
 
-    // Date validation: Due Date
-    cDueDate.numFmt = DATE_FMT;
-    cDueDate.alignment = { horizontal: "center", vertical: "middle" };
-    cDueDate.dataValidation = {
-      type: "date",
-      operator: "between",
-      formulae: [new Date(2000, 0, 1), new Date(2099, 11, 31)],
-      allowBlank: true,
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid Due Date",
-      error: "Please enter a valid due date in dd-mmm-yyyy format.",
-      showInputMessage: true,
-      promptTitle: "Date Format",
-      prompt: "Format: dd-mmm-yyyy",
-    };
-
-    // Place of Supply Dropdown
-    cPos.dataValidation = {
-      type: "list",
-      allowBlank: true,
-      formulae: ["BillingStates"],
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid Place of Supply",
-      error: "Please select a state from the dropdown.",
-    };
-
-    // Number validation: Quantity (positive number)
-    cQty.numFmt = "#,##0";
-    cQty.alignment = { horizontal: "right", vertical: "middle" };
-    cQty.dataValidation = {
+    at(C.qty).numFmt = "#,##0.###";
+    at(C.qty).alignment = { horizontal: "right", vertical: "middle" };
+    at(C.qty).dataValidation = {
       type: "decimal",
       operator: "greaterThan",
       formulae: [0],
@@ -200,22 +258,9 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       error: "Quantity must be greater than zero.",
     };
 
-    // Unit Dropdown
-    cUnit.alignment = { horizontal: "center", vertical: "middle" };
-    cUnit.dataValidation = {
-      type: "list",
-      allowBlank: true,
-      formulae: ["BillingUnits"],
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid Unit",
-      error: "Please select a unit from the dropdown.",
-    };
-
-    // Currency/Rate validation: Rate (non-negative)
-    cRate.numFmt = '"Rs. "#,##0.00';
-    cRate.alignment = { horizontal: "right", vertical: "middle" };
-    cRate.dataValidation = {
+    at(C.rate).numFmt = '"Rs. "#,##0.00';
+    at(C.rate).alignment = { horizontal: "right", vertical: "middle" };
+    at(C.rate).dataValidation = {
       type: "decimal",
       operator: "greaterThanOrEqual",
       formulae: [0],
@@ -226,10 +271,9 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       error: "Rate cannot be negative.",
     };
 
-    // Discount % validation: between 0 and 100
-    cDiscount.numFmt = '0"%"';
-    cDiscount.alignment = { horizontal: "right", vertical: "middle" };
-    cDiscount.dataValidation = {
+    at(C.discount).numFmt = '0.##"%"';
+    at(C.discount).alignment = { horizontal: "right", vertical: "middle" };
+    at(C.discount).dataValidation = {
       type: "decimal",
       operator: "between",
       formulae: [0, 100],
@@ -240,19 +284,63 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       error: "Discount must be between 0% and 100%.",
     };
 
-    // GST Rate % dropdown
-    cGstRate.alignment = { horizontal: "center", vertical: "middle" };
-    cGstRate.dataValidation = {
-      type: "list",
-      allowBlank: true,
-      formulae: ["BillingGstRates"],
-      showErrorMessage: true,
-      errorStyle: "stop",
-      errorTitle: "Invalid GST Rate",
-      error: "Please select a valid GST rate (0, 5, 12, 18, 28).",
+    at(C.unit).alignment = { horizontal: "center", vertical: "middle" };
+    at(C.gstRate).alignment = { horizontal: "center", vertical: "middle" };
+    at(C.tds).alignment = { horizontal: "center", vertical: "middle" };
+
+    // AUTO cells — formulas, locked, shaded so they read as "not for typing".
+    const auto = (letter: string, formula: string, numFmt?: string) => {
+      const cell = at(letter);
+      cell.value = { formula, date1904: false } as ExcelJS.CellFormulaValue;
+      cell.fill = fill("FFF1F5F9");
+      cell.alignment = { vertical: "middle", horizontal: numFmt ? "right" : "left", wrapText: false };
+      if (numFmt) cell.numFmt = numFmt;
     };
+    auto(
+      C.address,
+      `IF(${C.customer}${r}="","",IFERROR(INDEX(BillingCustomerAddresses,MATCH(${C.customer}${r},BillingCustomers,0)),""))`,
+    );
+    auto(
+      C.code,
+      `IF(${C.product}${r}="","",IFERROR(INDEX(BillingProductCodes,MATCH(${C.product}${r},BillingProducts,0)),"${DEFAULT_BILLING_CODE}"))`,
+    );
+    at(C.code).alignment = { horizontal: "center", vertical: "middle" };
+    at(C.code).font = { bold: true };
+    auto(
+      C.amount,
+      `IF(OR(${C.qty}${r}="",${C.rate}${r}=""),"",ROUND(${C.qty}${r}*${C.rate}${r}*(1-N(${C.discount}${r})/100),2))`,
+      '"Rs. "#,##0.00',
+    );
+    // An ESTIMATE for the person filling the sheet: GST is only added for a
+    // GST-issuing entity, and the server recomputes everything on upload.
+    auto(
+      C.amountGst,
+      `IF(${C.amount}${r}="","",IF(OR(${C.tax}${r}="No GST",${C.tax}${r}="Exempt / zero-rated"),${C.amount}${r},ROUND(${C.amount}${r}*(1+N(${C.gstRate}${r})/100),2)))`,
+      '"Rs. "#,##0.00',
+    );
   }
+
+  // Header notes on the AUTO columns and Invoice Number.
+  const note = (h: BillingTemplateHeader, text: string) => {
+    sheet.getCell(`${col(h)}1`).note = text;
+  };
+  note("Address", "Filled automatically from the customer. Locked.");
+  note("Code", "Filled automatically from the product's Billing code (Admin › Products). Locked.");
+  note("Amount (Without GST)", "Quantity × Rate − Discount. Locked; recalculated on upload.");
+  note("Amount (With GST)", "Estimate only. Locked; the app recalculates GST on upload.");
+  note(
+    "Invoice Number",
+    "Use the same value on several rows to put them on ONE invoice (e.g. 1, 1, 2). The real invoice number is assigned automatically.",
+  );
+
+  await sheet.protect("", {
+    selectLockedCells: true,
+    selectUnlockedCells: true,
+    formatColumns: true,
+    formatRows: true,
+    autoFilter: true,
+    sort: true,
+  });
 
   return (await workbook.xlsx.writeBuffer()) as ArrayBuffer;
 }
-

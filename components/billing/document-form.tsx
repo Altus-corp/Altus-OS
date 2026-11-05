@@ -13,7 +13,8 @@ import { fireToast } from "@/lib/toast";
 import { BILLING_DOC_TYPES, BILLING_DOC_TYPE_LABELS, type BillingDocType } from "@/db/enums";
 import { useDocTypeTitle } from "@/components/billing/doc-type-title";
 import type { BillingSellerSnapshot } from "@/db/schema";
-import { computeLine, computeTotals, gstModeLabel, money, resolveGstMode } from "@/lib/billing/tax";
+import { computeLine, computeTds, computeTotals, gstModeLabel, money, resolveGstMode, TDS_RATES } from "@/lib/billing/tax";
+import { billingCodeFor } from "@/lib/billing/billing-codes";
 import { dueDateFor } from "@/lib/billing/numbering";
 import { emptyLine, type DocumentFormState, type LineState } from "@/lib/billing/form-state";
 import { GST_STATES, stateByCode, stateFromGstin } from "@/lib/billing/states";
@@ -68,6 +69,8 @@ export interface FormProduct {
   id: string;
   name: string;
   code: string | null;
+  /** Billing group code (WKS, OS, RENT…); null → MISC (0273). */
+  billingCode?: string | null;
   description: string | null;
   sacCode: string | null;
   defaultRate: string | null;
@@ -171,6 +174,7 @@ export function BillingDocumentForm({
     exempt: gstAllowed && form.isExempt,
   });
   const totals = computeTotals(form.lines, gstMode);
+  const tds = computeTds(totals, form.tdsRate);
 
   // ── Customer selection fills everything it can ───────────────────────────
   function pickCustomer(id: string | null) {
@@ -192,6 +196,8 @@ export function BillingDocumentForm({
       customerContactName: c.contactName ?? "",
       customerEmail: c.email ?? "",
       customerWhatsapp: c.whatsapp ?? c.phone ?? "",
+      customerPhone: c.phone ?? "",
+      customerPan: c.pan ?? "",
       customerGstin: c.gstin ?? "",
       placeOfSupplyCode: stateCode,
       ...(term
@@ -295,6 +301,8 @@ export function BillingDocumentForm({
       customerContactName: form.customerContactName,
       customerEmail: form.customerEmail,
       customerWhatsapp: form.customerWhatsapp,
+      customerPhone: form.customerPhone,
+      customerPan: form.customerPan,
       customerGstin: form.customerGstin,
       placeOfSupplyState: stateByCode(form.placeOfSupplyCode)?.name ?? "",
       placeOfSupplyCode: form.placeOfSupplyCode,
@@ -306,6 +314,7 @@ export function BillingDocumentForm({
       gstApplicable: gstOn,
       isReverseCharge: gstAllowed && form.isReverseCharge,
       isExempt: gstAllowed && form.isExempt,
+      tdsRate: Number(form.tdsRate || 0),
       sourceDocumentId: form.sourceDocumentId,
       lines: form.lines.map((l) => ({
         productId: l.productId,
@@ -549,6 +558,14 @@ export function BillingDocumentForm({
                 placeholder="+91…"
               />
             </Field>
+            <Field label="Contact No">
+              <input
+                className={INPUT}
+                value={form.customerPhone}
+                onChange={(e) => set("customerPhone", e.target.value)}
+                placeholder="Phone or landline"
+              />
+            </Field>
             <Field label="Customer GSTIN">
               <input
                 className={INPUT}
@@ -563,6 +580,15 @@ export function BillingDocumentForm({
                   }));
                 }}
                 placeholder="27ABCDE1234F1Z5"
+              />
+            </Field>
+            <Field label="Customer PAN">
+              <input
+                className={INPUT}
+                value={form.customerPan}
+                onChange={(e) => set("customerPan", e.target.value.toUpperCase())}
+                maxLength={10}
+                placeholder="ABCDE1234F"
               />
             </Field>
             <Field label="Place of supply">
@@ -799,7 +825,19 @@ export function BillingDocumentForm({
                         />
                       </Field>
 
-                      <div className="mt-3 grid grid-cols-[minmax(0,0.7fr)_minmax(0,1.3fr)_minmax(0,2fr)] gap-3 max-md:grid-cols-1">
+                      <div className="mt-3 grid grid-cols-[minmax(0,0.6fr)_minmax(0,0.7fr)_minmax(0,1.3fr)_minmax(0,2fr)] gap-3 max-md:grid-cols-1">
+                        {/* BILLING CODE — read-only. It comes from the product
+                            master (Admin › Products) and the server takes it
+                            from there on save; a line with no product is MISC. */}
+                        <Field label="Billing code">
+                          <input
+                            className={`${INPUT} bg-surface-soft font-bold`}
+                            value={billingCodeFor(products.find((p) => p.id === line.productId)?.billingCode)}
+                            readOnly
+                            tabIndex={-1}
+                            aria-readonly="true"
+                          />
+                        </Field>
                         <Field label="Product code">
                           <input
                             className={INPUT}
@@ -980,7 +1018,7 @@ export function BillingDocumentForm({
 
         {/* 5 — Payment + remarks --------------------------------------- */}
         <Section title="Payment &amp; remarks">
-          <div className="grid grid-cols-3 gap-4 max-md:grid-cols-1">
+          <div className="grid grid-cols-4 gap-4 max-lg:grid-cols-2 max-md:grid-cols-1">
             <Field label="Payment terms">
               <Select
                 options={[
@@ -1005,6 +1043,14 @@ export function BillingDocumentForm({
                 value={form.dueDate}
                 onChange={(e) => set("dueDate", e.target.value)}
                 className={INPUT}
+              />
+            </Field>
+            <Field label="TDS %">
+              <Select
+                options={TDS_RATES.map((r) => ({ value: String(r), label: r === 0 ? "No TDS" : `${r}%` }))}
+                value={form.tdsRate || "0"}
+                onValueChange={(v) => set("tdsRate", v || "0")}
+                ariaLabel="TDS %"
               />
             </Field>
           </div>
@@ -1133,6 +1179,12 @@ export function BillingDocumentForm({
               </span>
             </div>
           </div>
+          {tds.tdsAmount > 0 ? (
+            <dl className="mt-3 space-y-2 border-t border-hairline pt-3 text-[13px]">
+              <TotalRow label={`Less TDS @ ${tds.tdsRate}%`} value={`− ${fmtMoney(tds.tdsAmount)}`} />
+              <TotalRow label="Net receivable" value={fmtMoney(tds.netReceivable)} />
+            </dl>
+          ) : null}
 
           {error ? <Note tone="warn">{error}</Note> : null}
 

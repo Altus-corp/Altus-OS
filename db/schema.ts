@@ -4304,6 +4304,9 @@ export const outstandingProducts = pgTable(
     /** Short product code, e.g. "BSS" / "GP". Unique case-insensitively among
      *  the rows that have one (partial unique index in 0217). */
     code: text("code"),
+    /** Billing group code (WKS, OS, RENT, COM, RET, BLL) — 0273. Shared by many
+     *  products, so separate from `code`. NULL is treated as MISC. */
+    billingCode: text("billing_code"),
     /** Billing (0229) — additive and nullable, so Outstanding is untouched.
      *  These pre-fill a billing line the moment a product is picked. */
     sacCode: text("sac_code"),
@@ -13778,6 +13781,9 @@ export const billingDocuments = pgTable(
       .default("cgst_sgst"),
     gstApplicable: boolean("gst_applicable").notNull().default(true),
     isReverseCharge: boolean("is_reverse_charge").notNull().default(false),
+    /** TDS % on the taxable value, and its amount (0273). */
+    tdsRate: numeric("tds_rate", { precision: 5, scale: 2 }).notNull().default("0"),
+    tdsAmount: numeric("tds_amount", { precision: 14, scale: 2 }).notNull().default("0"),
     subtotal: numeric("subtotal", { precision: 14, scale: 2 })
       .notNull()
       .default("0"),
@@ -13852,6 +13858,8 @@ export const billingDocumentLines = pgTable(
       onDelete: "set null",
     }),
     code: text("code"),
+    /** Billing group code copied from the product on save (0273). */
+    billingCode: text("billing_code"),
     name: text("name").notNull(),
     description: text("description"),
     sacCode: text("sac_code"),

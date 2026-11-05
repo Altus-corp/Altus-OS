@@ -3,22 +3,40 @@ import * as XLSX from "xlsx";
 import { db } from "@/lib/db";
 import { billingCustomers } from "@/db/schema";
 import { eq, and, isNull } from "drizzle-orm";
-import { BILLING_DOC_TYPES, type BillingDocType } from "@/db/enums";
-import { DEFAULT_ENTITY_ID } from "@/lib/hr/entities";
+import type { BillingDocType } from "@/db/enums";
 import { listBillingEntities } from "@/lib/billing/entities";
-import { computeLine, resolveGstMode } from "@/lib/billing/tax";
+import { entityChargesGst } from "@/lib/billing/gst-entities";
+import { computeLine, resolveGstMode, TDS_RATES } from "@/lib/billing/tax";
 import { todayISO } from "@/lib/billing/numbering";
+import { billingCodeFor } from "@/lib/billing/billing-codes";
+import { productFullName } from "@/lib/billing/product-names";
+import { listBillableProducts, resolveAllSellerSnapshots } from "@/lib/queries/billing-documents";
 import { generateBillingDocument, saveBillingDocument, type BillingActor } from "@/lib/billing/documents";
-import type { BillingDocumentParsed } from "@/lib/validators/billing";
+import { PAN_RE, type BillingDocumentParsed } from "@/lib/validators/billing";
 import {
   BILLING_DOCUMENT_TEMPLATE_HEADERS,
+  BILLING_TAX_OPTIONS,
+  taxFlags,
   type BillingImportPreview,
   type BillingImportRowPreview,
+  type BillingTaxOption,
+  type BillingTemplateHeader,
 } from "./bulk-import-types";
 
 export { BILLING_DOCUMENT_TEMPLATE_HEADERS, type BillingImportPreview, type BillingImportRowPreview };
 
 export const MAX_BILLING_IMPORT_ROWS = 500;
+
+/**
+ * BILLING BULK UPLOAD.
+ *
+ * Reads the template built by `template-builder.ts`, whose columns mirror the
+ * New Billing form. Every dropdown column must hold a value from its master:
+ * an unknown issuing entity, customer or product is a ROW ERROR, never a silent
+ * fallback — a pasted or typed value that the sheet's dropdown would have
+ * rejected is rejected here too. The AUTO columns (Address, Code, Amounts) are
+ * ignored and recomputed by the same save path the form uses.
+ */
 
 function normalizeHeader(h: unknown): string {
   return String(h ?? "")
@@ -32,7 +50,6 @@ function parseExcelDate(val: unknown): string | null {
     return val.toISOString().slice(0, 10);
   }
   const s = String(val).trim();
-  // Match dd-mmm-yyyy (e.g. 15-Nov-2026 or 15-nov-2026)
   const ddMmmYyyy = s.match(/^(\d{1,2})[-/\s]([A-Za-z]{3})[-/\s](\d{4})$/);
   if (ddMmmYyyy && ddMmmYyyy[1] && ddMmmYyyy[2] && ddMmmYyyy[3]) {
     const [, d, mStr, y] = ddMmmYyyy;
@@ -43,9 +60,7 @@ function parseExcelDate(val: unknown): string | null {
       return `${y}-${m}-${d.padStart(2, "0")}`;
     }
   }
-  // YYYY-MM-DD
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  // DD-MM-YYYY or DD/MM/YYYY
   const ddmmyyyy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
   if (ddmmyyyy && ddmmyyyy[1] && ddmmyyyy[2] && ddmmyyyy[3]) {
     const [, d, m, y] = ddmmyyyy;
@@ -58,81 +73,110 @@ function parseExcelDate(val: unknown): string | null {
   return null;
 }
 
+/** Older template headers still accepted, so a sheet filled before 0273 reads. */
+const HEADER_ALIASES: Partial<Record<BillingTemplateHeader, string[]>> = {
+  "Kind Attention": ["Customer Contact", "Contact Person"],
+  "Product/Service Name": ["Item/Service Name", "Item", "Product", "Service"],
+  Notes: ["Remarks", "Narration"],
+};
+
+const empty = (): BillingImportPreview => ({
+  rows: [],
+  groupedDocumentsCount: 0,
+  totalAmount: 0,
+  totalTax: 0,
+  validCount: 0,
+  errorCount: 0,
+});
+
+/** Rows with the same key become ONE document. */
+function groupKeyOf(r: Pick<BillingImportRowPreview, "invoiceRef" | "docType" | "entityId" | "customerName" | "docDate">): string {
+  if (r.invoiceRef) return `ref|${r.invoiceRef.toLowerCase()}`;
+  return `${r.docType}|${r.entityId}|${r.customerName.toLowerCase()}|${r.docDate}`;
+}
+
 export async function parseBillingDocumentsWorkbook(
   buffer: ArrayBuffer | Buffer,
 ): Promise<BillingImportPreview> {
   const wb = XLSX.read(buffer, { type: "buffer", cellDates: true });
   const sheetName = wb.SheetNames[0];
-  if (!sheetName) {
-    return { rows: [], groupedDocumentsCount: 0, totalAmount: 0, totalTax: 0, validCount: 0, errorCount: 0, fatal: "The uploaded workbook has no sheets." };
-  }
+  if (!sheetName) return { ...empty(), fatal: "The uploaded workbook has no sheets." };
   const ws = wb.Sheets[sheetName];
-  if (!ws) {
-    return { rows: [], groupedDocumentsCount: 0, totalAmount: 0, totalTax: 0, validCount: 0, errorCount: 0, fatal: "Could not read sheet from workbook." };
-  }
+  if (!ws) return { ...empty(), fatal: "Could not read sheet from workbook." };
   const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as unknown[][];
-  if (matrix.length < 2) {
-    return { rows: [], groupedDocumentsCount: 0, totalAmount: 0, totalTax: 0, validCount: 0, errorCount: 0, fatal: "The uploaded sheet is empty or contains only headers." };
-  }
+  if (matrix.length < 2) return { ...empty(), fatal: "The uploaded sheet is empty or contains only headers." };
 
-  // Find header row (check top 5 rows)
+  // Header row: the first of the top 5 rows that has a "Customer Name" cell.
   let headerRowIndex = -1;
   for (let i = 0; i < Math.min(matrix.length, 5); i++) {
-    const row = matrix[i] ?? [];
-    const normalized = row.map(normalizeHeader);
-    if (normalized.some((h) => h.includes("customer") || h.includes("doctype") || h.includes("item"))) {
+    const normalized = (matrix[i] ?? []).map(normalizeHeader);
+    if (normalized.includes("customername")) {
       headerRowIndex = i;
       break;
     }
   }
-
   if (headerRowIndex === -1) {
-    return { rows: [], groupedDocumentsCount: 0, totalAmount: 0, totalTax: 0, validCount: 0, errorCount: 0, fatal: "Could not identify the header row in the spreadsheet." };
+    return { ...empty(), fatal: "Could not find the header row. Download a fresh template and fill that in." };
   }
 
   const rawHeaders = (matrix[headerRowIndex] ?? []).map(normalizeHeader);
-  const colIndex = {
-    docType: rawHeaders.findIndex((h) => h.includes("doctype") || h.includes("type")),
-    entity: rawHeaders.findIndex((h) => h.includes("entity") || h.includes("issuing") || h.includes("company")),
-    customer: rawHeaders.findIndex((h) => h.includes("customer") || h.includes("client") || h.includes("billto")),
-    docDate: rawHeaders.findIndex((h) => h.includes("docdate") || h.includes("invoicedate") || h.includes("date")),
-    dueDate: rawHeaders.findIndex((h) => h.includes("due")),
-    contact: rawHeaders.findIndex((h) => h.includes("contact") || h.includes("attention")),
-    email: rawHeaders.findIndex((h) => h.includes("email")),
-    whatsapp: rawHeaders.findIndex((h) => h.includes("whatsapp") || h.includes("phone") || h.includes("mobile")),
-    gstin: rawHeaders.findIndex((h) => h.includes("gstin") || h.includes("gstno")),
-    placeOfSupply: rawHeaders.findIndex((h) => h.includes("place") || h.includes("pos") || h.includes("state")),
-    item: rawHeaders.findIndex((h) => h.includes("item") || h.includes("service") || h.includes("description") || h.includes("product")),
-    sac: rawHeaders.findIndex((h) => h.includes("sac") || h.includes("hsn")),
-    qty: rawHeaders.findIndex((h) => h.includes("qty") || h.includes("quantity")),
-    unit: rawHeaders.findIndex((h) => h.includes("unit")),
-    rate: rawHeaders.findIndex((h) => h.includes("rate") || h.includes("price") || h.includes("amount")),
-    discount: rawHeaders.findIndex((h) => h.includes("discount")),
-    gstRate: rawHeaders.findIndex((h) => h.includes("gstrate") || h.includes("gst%")),
-    remarks: rawHeaders.findIndex((h) => h.includes("remark") || h.includes("note")),
+  /** EXACT header match (case/space-insensitive), then the old aliases. */
+  const idx = (h: BillingTemplateHeader): number => {
+    for (const name of [h, ...(HEADER_ALIASES[h] ?? [])]) {
+      const i = rawHeaders.indexOf(normalizeHeader(name));
+      if (i !== -1) return i;
+    }
+    return -1;
   };
+  const required: BillingTemplateHeader[] = ["Issuing Entity", "Customer Name", "Product/Service Name", "Quantity", "Rate"];
+  const missing = required.filter((h) => idx(h) === -1);
+  if (missing.length > 0) {
+    return { ...empty(), fatal: `Missing column(s): ${missing.join(", ")}. Download a fresh template and fill that in.` };
+  }
 
-  const [entitiesList, existingCustomers] = await Promise.all([
+  const [entitiesList, existingCustomers, products] = await Promise.all([
     listBillingEntities(),
     db
       .select({
         id: billingCustomers.id,
         name: billingCustomers.name,
         gstin: billingCustomers.gstin,
-        stateName: billingCustomers.stateName,
+        pan: billingCustomers.pan,
         stateCode: billingCustomers.stateCode,
         email: billingCustomers.email,
         phone: billingCustomers.phone,
+        whatsapp: billingCustomers.whatsapp,
         contactName: billingCustomers.contactName,
       })
       .from(billingCustomers)
       .where(and(eq(billingCustomers.isActive, true), isNull(billingCustomers.deletedAt))),
+    listBillableProducts(),
   ]);
+  const sellers = await resolveAllSellerSnapshots(entitiesList.map((e) => e.id));
 
-  const customerMapByName = new Map<string, typeof existingCustomers[0]>();
-  for (const c of existingCustomers) {
-    customerMapByName.set(c.name.trim().toLowerCase(), c);
+  const customerByName = new Map(existingCustomers.map((c) => [c.name.trim().toLowerCase(), c]));
+  // A product is found by its master name, its code or its full billing name.
+  const productByKey = new Map<string, (typeof products)[number]>();
+  for (const p of products) {
+    for (const k of [p.name, p.code, productFullName(p)]) {
+      const key = k?.trim().toLowerCase();
+      if (key && !productByKey.has(key)) productByKey.set(key, p);
+    }
   }
+
+  const cell = (row: unknown[], h: BillingTemplateHeader): string => {
+    const i = idx(h);
+    return i === -1 ? "" : String(row[i] ?? "").trim();
+  };
+  const raw = (row: unknown[], h: BillingTemplateHeader): unknown => {
+    const i = idx(h);
+    return i === -1 ? "" : row[i];
+  };
+  const num = (v: string): number | null => {
+    if (v === "") return null;
+    const n = Number(v.replace(/[,%\s]|Rs\.?/gi, ""));
+    return Number.isFinite(n) ? n : NaN;
+  };
 
   const rows: BillingImportRowPreview[] = [];
   let totalAmount = 0;
@@ -144,134 +188,152 @@ export async function parseBillingDocumentsWorkbook(
     if (!row || row.every((c) => String(c ?? "").trim() === "")) continue;
     if (rows.length >= MAX_BILLING_IMPORT_ROWS) break;
 
-    const rowNumber = r + 1;
     const errors: string[] = [];
 
-    // Document Type: tax_invoice | proforma_invoice | quotation
-    const rawType = String(row[colIndex.docType] ?? "").trim().toLowerCase().replace(/[\s-_]+/g, "");
+    // Document type
+    const rawType = cell(row, "Document Type").toLowerCase().replace(/[\s_-]+/g, "");
     let docType: BillingDocType = "tax_invoice";
     if (rawType.includes("proforma")) docType = "proforma_invoice";
     else if (rawType.includes("quotation") || rawType.includes("quote")) docType = "quotation";
     else if (rawType && !rawType.includes("tax") && !rawType.includes("invoice")) {
-      errors.push(`Invalid document type: "${row[colIndex.docType]}". Use Tax Invoice, Proforma Invoice, or Quotation.`);
+      errors.push(`Invalid document type "${cell(row, "Document Type")}". Use Tax Invoice, Proforma Invoice or Quotation.`);
     }
 
-    // Entity
-    const rawEntity = String(row[colIndex.entity] ?? "").trim();
-    let matchedEntity = entitiesList.find(
-      (e) =>
-        e.id.toLowerCase() === rawEntity.toLowerCase() ||
-        e.displayName.toLowerCase() === rawEntity.toLowerCase(),
+    // Issuing entity — must be a billing company. No silent default.
+    const rawEntity = cell(row, "Issuing Entity");
+    const entity = entitiesList.find(
+      (e) => e.id.toLowerCase() === rawEntity.toLowerCase() || e.displayName.toLowerCase() === rawEntity.toLowerCase(),
     );
-    if (!matchedEntity) {
-      matchedEntity = entitiesList.find((e) => e.id === DEFAULT_ENTITY_ID) ?? entitiesList[0];
+    if (!rawEntity) errors.push("Issuing Entity is required.");
+    else if (!entity) errors.push(`Issuing Entity "${rawEntity}" is not in Billing Profiles.`);
+
+    // Customer — must already be in the Customer Master (same rule as the form).
+    const customerName = cell(row, "Customer Name");
+    const customer = customerByName.get(customerName.toLowerCase()) ?? null;
+    if (!customerName) errors.push("Customer Name is required.");
+    else if (!customer) errors.push(`Customer "${customerName}" is not in the Customer Master. Onboard them in New Customer KYC first.`);
+
+    // Dates
+    const docDate = parseExcelDate(raw(row, "Document Date")) ?? todayISO();
+    const dueDate = parseExcelDate(raw(row, "Due Date"));
+    if (dueDate && dueDate < docDate) errors.push("Due Date is before the Document Date.");
+
+    // Customer details: the sheet wins, the customer record fills blanks.
+    const customerContact = cell(row, "Kind Attention") || customer?.contactName || null;
+    const customerPhone = cell(row, "Contact No") || customer?.phone || null;
+    const customerEmail = cell(row, "Customer Email") || customer?.email || null;
+    const customerWhatsapp = cell(row, "Customer WhatsApp") || customer?.whatsapp || null;
+    const customerGstin = cell(row, "Customer GSTIN").toUpperCase() || customer?.gstin || null;
+    const customerPan = cell(row, "Customer PAN").toUpperCase() || customer?.pan || null;
+    if (customerPan && !PAN_RE.test(customerPan)) errors.push(`Customer PAN "${customerPan}" is not valid (e.g. ABCDE1234F).`);
+    const rawPos = cell(row, "Place of Supply");
+    const posMatch = rawPos.match(/^(\d{2})/);
+    const placeOfSupply = posMatch?.[1] ?? customer?.stateCode ?? (customerGstin ? customerGstin.slice(0, 2) : null);
+
+    // Product / service — must be in the Products master.
+    const rawProduct = cell(row, "Product/Service Name");
+    const product = productByKey.get(rawProduct.toLowerCase()) ?? null;
+    if (!rawProduct) errors.push("Product/Service Name is required.");
+    else if (!product) errors.push(`Product/Service "${rawProduct}" is not in the Products master.`);
+
+    const description = cell(row, "Product/Service Description") || product?.description || null;
+    const sacCode = cell(row, "SAC/HSN Code") || product?.sacCode || null;
+
+    const qty = num(cell(row, "Quantity"));
+    const quantity = qty ?? 1;
+    if (qty !== null && !(qty > 0)) errors.push("Quantity must be a number greater than zero.");
+
+    const rateN = num(cell(row, "Rate"));
+    const rate = rateN ?? Number(product?.defaultRate ?? 0);
+    if (rateN === null && !product?.defaultRate) errors.push("Rate is required.");
+    if (rateN !== null && !(rateN >= 0)) errors.push("Rate must be a number of zero or more.");
+
+    const unit = cell(row, "Unit") || "nos";
+
+    const disc = num(cell(row, "Discount %"));
+    const discountPct = disc ?? 0;
+    if (disc !== null && !(disc >= 0 && disc <= 100)) errors.push("Discount % must be between 0 and 100.");
+
+    const gst = num(cell(row, "GST Rate %"));
+    const gstRate = gst ?? Number(product?.defaultGstRate ?? 18);
+    if (gst !== null && ![0, 5, 12, 18, 28].includes(gst)) errors.push("GST Rate % must be 0, 5, 12, 18 or 28.");
+
+    const tdsN = num(cell(row, "TDS %"));
+    const tdsRate = tdsN ?? 0;
+    if (tdsN !== null && !(TDS_RATES as readonly number[]).includes(tdsN)) errors.push("TDS % must be 0, 1, 2, 5 or 10.");
+
+    const rawTax = cell(row, "Tax");
+    const tax = (BILLING_TAX_OPTIONS.find((o) => o.toLowerCase() === rawTax.toLowerCase()) ?? "GST applicable") as BillingTaxOption;
+    if (rawTax && !BILLING_TAX_OPTIONS.some((o) => o.toLowerCase() === rawTax.toLowerCase())) {
+      errors.push(`Tax "${rawTax}" is not valid. Use ${BILLING_TAX_OPTIONS.join(", ")}.`);
     }
-    const entityId = matchedEntity ? matchedEntity.id : DEFAULT_ENTITY_ID;
-    const entityName = matchedEntity ? matchedEntity.displayName : "Default Entity";
 
-    // Customer
-    const customerName = String(row[colIndex.customer] ?? "").trim();
-    if (!customerName) {
-      errors.push("Customer Name is required.");
-    }
-    const matchedCustomer = customerMapByName.get(customerName.toLowerCase());
-    const customerId = matchedCustomer ? matchedCustomer.id : null;
+    const invoiceRef = cell(row, "Invoice Number") || null;
+    const remarks = cell(row, "Notes") || null;
 
-    // Date
-    const rawDocDate = row[colIndex.docDate];
-    const docDate = parseExcelDate(rawDocDate) ?? todayISO();
-    const rawDueDate = row[colIndex.dueDate];
-    const dueDate = parseExcelDate(rawDueDate);
-
-    // Customer details
-    const customerContact = String(row[colIndex.contact] ?? "").trim() || (matchedCustomer?.contactName ?? null);
-    const customerEmail = String(row[colIndex.email] ?? "").trim() || (matchedCustomer?.email ?? null);
-    const customerWhatsapp = String(row[colIndex.whatsapp] ?? "").trim() || (matchedCustomer?.phone ?? null);
-    const customerGstin = String(row[colIndex.gstin] ?? "").trim().toUpperCase() || (matchedCustomer?.gstin ?? null);
-    const rawPos = String(row[colIndex.placeOfSupply] ?? "").trim();
-    // Support "27" or "27 - Maharashtra"
-    const stateCodeMatch = rawPos.match(/^(\d{2})/);
-    const placeOfSupply = stateCodeMatch ? stateCodeMatch[1] : (rawPos || (matchedCustomer?.stateCode ?? null));
-
-    // Item details
-    const itemName = String(row[colIndex.item] ?? "").trim();
-    if (!itemName) {
-      errors.push("Item / Service name is required.");
-    }
-    const sacCode = String(row[colIndex.sac] ?? "").trim() || null;
-    const qtyVal = Number(row[colIndex.qty]);
-    const quantity = Number.isFinite(qtyVal) && qtyVal > 0 ? qtyVal : 1;
-    const unit = String(row[colIndex.unit] ?? "").trim() || "nos";
-    const rateVal = Number(row[colIndex.rate]);
-    const rate = Number.isFinite(rateVal) && rateVal >= 0 ? rateVal : 0;
-    if (rateVal < 0) errors.push("Rate cannot be negative.");
-
-    const discountVal = Number(row[colIndex.discount]);
-    const discountPct = Number.isFinite(discountVal) && discountVal >= 0 ? discountVal : 0;
-
-    const gstVal = Number(row[colIndex.gstRate]);
-    const gstRate = Number.isFinite(gstVal) && gstVal >= 0 ? gstVal : 18;
-
-    const remarks = String(row[colIndex.remarks] ?? "").trim() || null;
-
-    // Calculate line amounts
+    // Preview figures, worked out the way the form works them out.
+    const entityId = entity?.id ?? "";
+    const seller = entity ? sellers[entity.id] : undefined;
+    const flags = taxFlags(tax);
+    const gstAllowed = entity ? entityChargesGst(entity.id, entity.displayName) : false;
     const mode = resolveGstMode({
-      sellerGstin: "27ACPPV1393L1ZQ",
-      sellerStateCode: "27",
-      customerStateCode: placeOfSupply || "27",
-      gstApplicable: true,
+      sellerGstin: seller?.gstin ?? null,
+      sellerStateCode: seller?.stateCode ?? null,
+      customerStateCode: placeOfSupply,
+      gstApplicable: gstAllowed && flags.gstApplicable,
+      exempt: gstAllowed && flags.isExempt,
     });
-    const computed = computeLine(
-      { quantity, rate, discountPct: discountPct || null, gstRate },
-      mode,
-    );
-
-    const lineTotal = computed.lineTotal;
-    const taxOnLine = computed.cgstAmount + computed.sgstAmount + computed.igstAmount;
+    const computed = computeLine({ quantity, rate, discountPct: discountPct || null, gstRate }, mode);
     totalAmount += computed.amount;
-    totalTax += taxOnLine;
+    totalTax += computed.cgstAmount + computed.sgstAmount + computed.igstAmount;
 
-    const groupKey = `${docType}|${entityId}|${customerName.toLowerCase()}|${docDate}`;
-    docGroupKeys.add(groupKey);
-
-    rows.push({
-      rowNumber,
+    const preview: BillingImportRowPreview = {
+      rowNumber: r + 1,
       docType,
       entityId,
-      entityName,
+      entityName: entity?.displayName ?? rawEntity,
       customerName,
-      customerId,
+      customerId: customer?.id ?? null,
+      invoiceRef,
       docDate,
       dueDate,
       customerContact,
+      customerPhone,
+      customerPan,
       customerEmail,
       customerWhatsapp,
       customerGstin,
-      placeOfSupply: placeOfSupply ?? null,
-      itemName,
+      placeOfSupply,
+      productId: product?.id ?? null,
+      productCode: product?.code ?? null,
+      billingCode: billingCodeFor(product?.billingCode),
+      itemName: product ? productFullName(product) : rawProduct,
+      description,
       sacCode,
       quantity,
       unit,
       rate,
       discountPct,
       gstRate,
+      tdsRate,
+      tax,
       remarks,
-      lineTotal,
+      lineTotal: computed.lineTotal,
       errors,
       ok: errors.length === 0,
-    });
+    };
+    rows.push(preview);
+    docGroupKeys.add(groupKeyOf(preview));
   }
 
-  const validCount = rows.filter((r) => r.ok).length;
-  const errorCount = rows.length - validCount;
-
+  const validCount = rows.filter((x) => x.ok).length;
   return {
     rows,
     groupedDocumentsCount: docGroupKeys.size,
     totalAmount,
     totalTax,
     validCount,
-    errorCount,
+    errorCount: rows.length - validCount,
   };
 }
 
@@ -287,162 +349,97 @@ export async function commitBillingDocumentsImport(
   rows: BillingImportRowPreview[],
   actor: BillingActor,
 ): Promise<CommitBillingImportResult> {
-  const valid = rows.filter((r) => r.ok);
+  const valid = rows.filter((r) => r.ok && r.customerId && r.entityId);
   if (valid.length === 0) {
     return { ok: false, documentsCreated: 0, linesCreated: 0, allocatedDocNumbers: [], error: "No valid rows to import." };
   }
 
-  // Pre-fetch or create customers if needed
-  const uniqueCustomerNames = Array.from(new Set(valid.map((r) => r.customerName.trim())));
-  const existingCustomers = await db
-    .select()
-    .from(billingCustomers)
-    .where(and(eq(billingCustomers.isActive, true), isNull(billingCustomers.deletedAt)));
-  const custMap = new Map<string, string>();
-  for (const c of existingCustomers) {
-    custMap.set(c.name.trim().toLowerCase(), c.id);
-  }
-
-  for (const name of uniqueCustomerNames) {
-    const key = name.toLowerCase();
-    if (!custMap.has(key)) {
-      const sampleRow = valid.find((r) => r.customerName.trim().toLowerCase() === key);
-      const [newCust] = await db
-        .insert(billingCustomers)
-        .values({
-          name,
-          contactName: sampleRow?.customerContact ?? null,
-          email: sampleRow?.customerEmail ?? null,
-          phone: sampleRow?.customerWhatsapp ?? null,
-          whatsapp: sampleRow?.customerWhatsapp ?? null,
-          gstin: sampleRow?.customerGstin ?? null,
-          stateCode: sampleRow?.placeOfSupply ?? null,
-          isActive: true,
-        })
-        .returning({ id: billingCustomers.id });
-      if (newCust) {
-        custMap.set(key, newCust.id);
-      }
-    }
-  }
-
-  type DocGroup = {
-    docType: BillingDocType;
-    entityId: string;
-    customerName: string;
-    customerId: string;
-    docDate: string;
-    dueDate: string | null;
-    customerContact: string | null;
-    customerEmail: string | null;
-    customerWhatsapp: string | null;
-    customerGstin: string | null;
-    placeOfSupply: string | null;
-    remarks: string | null;
-    lines: BillingImportRowPreview[];
-  };
-
-  const groups = new Map<string, DocGroup>();
+  // Rows sharing an Invoice Number (or, without one, the same type, entity,
+  // customer and date) become one document. Header fields come from the
+  // group's first row.
+  const groups = new Map<string, BillingImportRowPreview[]>();
   for (const row of valid) {
-    const key = `${row.docType}|${row.entityId}|${row.customerName.trim().toLowerCase()}|${row.docDate}`;
-    let g = groups.get(key);
-    if (!g) {
-      const customerId = custMap.get(row.customerName.trim().toLowerCase())!;
-      g = {
-        docType: row.docType,
-        entityId: row.entityId,
-        customerName: row.customerName.trim(),
-        customerId,
-        docDate: row.docDate,
-        dueDate: row.dueDate,
-        customerContact: row.customerContact,
-        customerEmail: row.customerEmail,
-        customerWhatsapp: row.customerWhatsapp,
-        customerGstin: row.customerGstin,
-        placeOfSupply: row.placeOfSupply,
-        remarks: row.remarks,
-        lines: [],
-      };
-      groups.set(key, g);
-    }
-    g.lines.push(row);
+    const key = groupKeyOf(row);
+    const g = groups.get(key);
+    if (g) g.push(row);
+    else groups.set(key, [row]);
   }
 
   const allocatedDocNumbers: string[] = [];
   let totalLinesCreated = 0;
+  let documentsCreated = 0;
 
   try {
-    for (const group of groups.values()) {
-      const lineInputs = group.lines.map((l) => ({
-        id: null,
-        productId: null,
-        code: null,
-        name: l.itemName,
-        description: null,
-        sacCode: l.sacCode,
-        hsnCode: null,
-        quantity: String(l.quantity),
-        unit: l.unit,
-        rate: String(l.rate),
-        discountPct: l.discountPct ? String(l.discountPct) : null,
-        discountAmount: "0",
-        gstRate: String(l.gstRate),
-      }));
-
+    for (const lines of groups.values()) {
+      const head = lines[0]!;
+      const flags = taxFlags(head.tax);
       const input: BillingDocumentParsed = {
         id: null,
         sourceDocumentId: null,
-        docType: group.docType,
-        entityId: group.entityId,
-        docDate: group.docDate,
-        dueDate: group.dueDate,
-        customerId: group.customerId,
-        customerName: group.customerName,
-        customerContactName: group.customerContact,
-        customerEmail: group.customerEmail,
-        customerWhatsapp: group.customerWhatsapp,
-        customerGstin: group.customerGstin,
-        placeOfSupplyCode: group.placeOfSupply,
+        docType: head.docType,
+        entityId: head.entityId,
+        docDate: head.docDate,
+        dueDate: head.dueDate,
+        customerId: head.customerId,
+        customerName: head.customerName,
+        customerContactName: head.customerContact,
+        customerEmail: head.customerEmail,
+        customerWhatsapp: head.customerWhatsapp,
+        customerPhone: head.customerPhone,
+        customerPan: head.customerPan,
+        customerGstin: head.customerGstin,
+        placeOfSupplyCode: head.placeOfSupply,
         placeOfSupplyState: null,
-        serviceDescription: group.lines[0]?.itemName ?? null,
-        sacCode: group.lines[0]?.sacCode ?? null,
+        serviceDescription: null,
+        sacCode: head.sacCode,
         paymentTermsId: null,
         paymentTermsLabel: null,
-        remarks: group.remarks,
-        gstApplicable: true,
-        isReverseCharge: false,
-        isExempt: false,
-        lines: lineInputs,
+        remarks: lines.map((l) => l.remarks).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join("\n") || null,
+        gstApplicable: flags.gstApplicable,
+        isReverseCharge: flags.isReverseCharge,
+        isExempt: flags.isExempt,
+        tdsRate: head.tdsRate,
+        lines: lines.map((l) => ({
+          id: null,
+          productId: l.productId,
+          code: l.productCode,
+          name: l.itemName,
+          description: l.description,
+          sacCode: l.sacCode,
+          hsnCode: null,
+          quantity: String(l.quantity),
+          unit: l.unit,
+          rate: String(l.rate),
+          discountPct: l.discountPct ? String(l.discountPct) : null,
+          discountAmount: "0",
+          gstRate: String(l.gstRate),
+        })),
       };
 
       const saveRes = await saveBillingDocument(input, actor);
-      if (!saveRes.ok) {
-        throw new Error(saveRes.error);
-      }
+      if (!saveRes.ok) throw new Error(`Row ${head.rowNumber}: ${saveRes.error}`);
+      documentsCreated++;
+      totalLinesCreated += lines.length;
 
-      totalLinesCreated += lineInputs.length;
-
-      // Immediately generate (allocate document number)
       const genRes = await generateBillingDocument(saveRes.id, actor);
-      if (!genRes.ok) {
-        throw new Error(genRes.error);
-      }
+      if (!genRes.ok) throw new Error(`Row ${head.rowNumber}: ${genRes.error}`);
       allocatedDocNumbers.push(genRes.docNo);
     }
 
-    return {
-      ok: true,
-      documentsCreated: groups.size,
-      linesCreated: totalLinesCreated,
-      allocatedDocNumbers,
-    };
+    return { ok: true, documentsCreated, linesCreated: totalLinesCreated, allocatedDocNumbers };
   } catch (err) {
+    // Documents created before the failure are kept (each is its own
+    // transaction); report them so nobody re-uploads and duplicates them.
+    const msg = err instanceof Error ? err.message : "Failed to import billing documents.";
     return {
       ok: false,
-      documentsCreated: 0,
-      linesCreated: 0,
-      allocatedDocNumbers: [],
-      error: err instanceof Error ? err.message : "Failed to import billing documents.",
+      documentsCreated,
+      linesCreated: totalLinesCreated,
+      allocatedDocNumbers,
+      error:
+        documentsCreated > 0
+          ? `${msg} — ${documentsCreated} document(s) were already created (${allocatedDocNumbers.join(", ") || "drafts"}). Remove those rows before uploading again.`
+          : msg,
     };
   }
 }
