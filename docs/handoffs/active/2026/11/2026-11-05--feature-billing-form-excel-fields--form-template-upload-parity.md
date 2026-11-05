@@ -35,6 +35,7 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 - `app/(admin)/admin/products/actions.ts`, `components/admin/product-master-list.tsx`, `lib/queries/products.ts` — Billing Code column and picker.
 - `lib/queries/billing-documents.ts`, `lib/billing/master/types.ts` — billing code on billable products.
 - `lib/billing/bulk-import-types.ts`, `lib/billing/template-builder.ts` — 28-column template mirroring the form; master-fed dropdowns; Address/Code/Amount columns are locked formulas; sheet protected without a password.
+- Template follow-up: CGST Rate %, SGST Rate % and IGST Rate % columns restored (as in the owner's sheet). They are locked formulas derived like `resolveGstMode`: half/half when the place of supply is the issuing company's GST state, IGST otherwise, 0 for No GST / Exempt / non-GST company. GST Rate % stays the input.
 - `lib/billing/bulk-import.ts` — exact header matching; unknown entity, customer or product is now a row error (previously: entity silently defaulted to Altus Corp and unknown customers were auto-created, bypassing KYC); reads Contact No, PAN, TDS %, Tax, Invoice Number grouping.
 - `tests/unit/billing-codes-and-tds.test.ts` (new).
 
@@ -51,6 +52,7 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 
 ## Testing done
 
+- Preview (manual, non-production): `https://altus-98ukwi7cs-altus-corp1.vercel.app` (first push); redeployed after the GST-split follow-up. Migration 0273 NOT applied, so billing new/edit, template download and Admin › Products error on preview until it is.
 - `tsc --noEmit` (with `NODE_OPTIONS=--max-old-space-size=8192`) — passes.
 - `eslint` on all changed files — clean.
 - `vitest` billing suites (12 files, 246 tests) — pass; new suite 10 tests — pass.

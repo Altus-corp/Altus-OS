@@ -31,12 +31,15 @@ export const BILLING_DOCUMENT_TEMPLATE_HEADERS = [
   "Discount %", //               T
   "Amount (Without GST)", //     U  AUTO
   "GST Rate %", //               V  dropdown
-  "Amount (With GST)", //        W  AUTO
-  "TDS %", //                    X  dropdown
-  "Notes", //                    Y
-  "Customer Email", //           Z
-  "Customer WhatsApp", //        AA
-  "Tax", //                      AB dropdown
+  "CGST Rate %", //              W  AUTO (half the rate, same state)
+  "SGST Rate %", //              X  AUTO (half the rate, same state)
+  "IGST Rate %", //              Y  AUTO (full rate, other/unknown state)
+  "Amount (With GST)", //        Z  AUTO
+  "TDS %", //                    AA dropdown
+  "Notes", //                    AB
+  "Customer Email", //           AC
+  "Customer WhatsApp", //        AD
+  "Tax", //                      AE dropdown
 ] as const;
 
 export type BillingTemplateHeader = (typeof BILLING_DOCUMENT_TEMPLATE_HEADERS)[number];
@@ -46,6 +49,9 @@ export const BILLING_TEMPLATE_AUTO_HEADERS: readonly BillingTemplateHeader[] = [
   "Address",
   "Code",
   "Amount (Without GST)",
+  "CGST Rate %",
+  "SGST Rate %",
+  "IGST Rate %",
   "Amount (With GST)",
 ];
 

@@ -1,7 +1,12 @@
 import "server-only";
 import ExcelJS from "exceljs";
 import { listBillingEntities } from "@/lib/billing/entities";
-import { listBillableProducts, listBillingCustomers } from "@/lib/queries/billing-documents";
+import {
+  listBillableProducts,
+  listBillingCustomers,
+  resolveAllSellerSnapshots,
+} from "@/lib/queries/billing-documents";
+import { entityChargesGst } from "@/lib/billing/gst-entities";
 import { GST_STATES } from "@/lib/billing/states";
 import { TDS_RATES } from "@/lib/billing/tax";
 import { billingCodeFor, DEFAULT_BILLING_CODE } from "@/lib/billing/billing-codes";
@@ -95,6 +100,14 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     listBillingCustomers(),
     listBillableProducts(),
   ]);
+  const sellers = await resolveAllSellerSnapshots(entities.map((e) => e.id));
+  // Each issuing company's GST state code, or "" when it cannot charge GST
+  // (not a GST issuer, or no GSTIN on its billing profile) — the same two
+  // checks the form and the server apply. Drives the CGST/SGST/IGST columns.
+  const entityGstStates = entities.map((e) => {
+    const seller = sellers[e.id];
+    return entityChargesGst(e.id, e.displayName) && seller?.gstin?.trim() ? (seller.stateCode ?? "").trim() || "00" : "";
+  });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Altus Corp";
@@ -130,6 +143,9 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     "Discount %": 11,
     "Amount (Without GST)": 16,
     "GST Rate %": 11,
+    "CGST Rate %": 11,
+    "SGST Rate %": 11,
+    "IGST Rate %": 11,
     "Amount (With GST)": 16,
     "TDS %": 9,
     Notes: 28,
@@ -171,6 +187,8 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     },
     { col: "J", name: "BillingTdsRates", title: "TDS %", values: TDS_RATES.map(String) },
     { col: "K", name: "BillingTaxOptions", title: "Tax", values: [...BILLING_TAX_OPTIONS] },
+    // Aligned row-for-row with column B (BillingEntities).
+    { col: "L", name: "BillingEntityGstStates", title: "Entity GST State", values: entityGstStates },
   ];
   for (const l of lookups) {
     lists.getColumn(l.col).values = [l.title, ...l.values];
@@ -197,11 +215,14 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     discount: col("Discount %"),
     amount: col("Amount (Without GST)"),
     gstRate: col("GST Rate %"),
+    cgst: col("CGST Rate %"),
+    sgst: col("SGST Rate %"),
+    igst: col("IGST Rate %"),
     amountGst: col("Amount (With GST)"),
     tds: col("TDS %"),
     tax: col("Tax"),
   };
-  const autoCols = new Set([C.address, C.code, C.amount, C.amountGst]);
+  const autoCols = new Set([C.address, C.code, C.amount, C.cgst, C.sgst, C.igst, C.amountGst]);
   const lastCol = BILLING_DOCUMENT_TEMPLATE_HEADERS.length;
 
   for (let r = DATA_START; r <= DATA_END; r++) {
@@ -271,7 +292,7 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       error: "Rate cannot be negative.",
     };
 
-    at(C.discount).numFmt = '0.##"%"';
+    at(C.discount).numFmt = 'General"%"';
     at(C.discount).alignment = { horizontal: "right", vertical: "middle" };
     at(C.discount).dataValidation = {
       type: "decimal",
@@ -311,11 +332,21 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       `IF(OR(${C.qty}${r}="",${C.rate}${r}=""),"",ROUND(${C.qty}${r}*${C.rate}${r}*(1-N(${C.discount}${r})/100),2))`,
       '"Rs. "#,##0.00',
     );
-    // An ESTIMATE for the person filling the sheet: GST is only added for a
-    // GST-issuing entity, and the server recomputes everything on upload.
+    // GST SPLIT — derived exactly as the app derives it (resolveGstMode):
+    // no GST for a non-GST company, "No GST" or "Exempt"; CGST + SGST (half
+    // each) when the place of supply is the company's own state; otherwise
+    // IGST at the full rate. Unknown place of supply → IGST, the safe default.
+    const seller = `IFERROR(INDEX(BillingEntityGstStates,MATCH(${C.entity}${r},BillingEntities,0)),"")`;
+    const noGst = `OR(${seller}="",${C.tax}${r}="No GST",${C.tax}${r}="Exempt / zero-rated")`;
+    const blank = `OR(${C.product}${r}="",${C.gstRate}${r}="")`;
+    const sameState = `LEFT(${C.pos}${r},2)=${seller}`;
+    auto(C.cgst, `IF(${blank},"",IF(${noGst},0,IF(${sameState},${C.gstRate}${r}/2,0)))`, 'General"%"');
+    auto(C.sgst, `IF(${blank},"",IF(${noGst},0,IF(${sameState},${C.gstRate}${r}/2,0)))`, 'General"%"');
+    auto(C.igst, `IF(${blank},"",IF(${noGst},0,IF(${sameState},0,${C.gstRate}${r})))`, 'General"%"');
+    // Recalculated by the server on upload; shown here so the sheet adds up.
     auto(
       C.amountGst,
-      `IF(${C.amount}${r}="","",IF(OR(${C.tax}${r}="No GST",${C.tax}${r}="Exempt / zero-rated"),${C.amount}${r},ROUND(${C.amount}${r}*(1+N(${C.gstRate}${r})/100),2)))`,
+      `IF(${C.amount}${r}="","",ROUND(${C.amount}${r}*(1+(N(${C.cgst}${r})+N(${C.sgst}${r})+N(${C.igst}${r}))/100),2))`,
       '"Rs. "#,##0.00',
     );
   }
@@ -327,7 +358,10 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
   note("Address", "Filled automatically from the customer. Locked.");
   note("Code", "Filled automatically from the product's Billing code (Admin › Products). Locked.");
   note("Amount (Without GST)", "Quantity × Rate − Discount. Locked; recalculated on upload.");
-  note("Amount (With GST)", "Estimate only. Locked; the app recalculates GST on upload.");
+  note("CGST Rate %", "Half the GST rate when the place of supply is the issuing company's own state. Locked.");
+  note("SGST Rate %", "Half the GST rate when the place of supply is the issuing company's own state. Locked.");
+  note("IGST Rate %", "Full GST rate when the place of supply is another state. Locked.");
+  note("Amount (With GST)", "Amount (Without GST) plus CGST + SGST + IGST. Locked; recalculated on upload.");
   note(
     "Invoice Number",
     "Use the same value on several rows to put them on ONE invoice (e.g. 1, 1, 2). The real invoice number is assigned automatically.",

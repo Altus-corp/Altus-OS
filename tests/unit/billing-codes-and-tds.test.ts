@@ -61,7 +61,18 @@ describe("bulk-upload Tax column (0273)", () => {
 
 describe("bulk-upload template columns (0273)", () => {
   it("carries the form's new fields", () => {
-    for (const h of ["Contact No", "Customer PAN", "Code", "TDS %", "Tax", "Notes", "Invoice Number"]) {
+    for (const h of [
+      "Contact No",
+      "Customer PAN",
+      "Code",
+      "TDS %",
+      "Tax",
+      "Notes",
+      "Invoice Number",
+      "CGST Rate %",
+      "SGST Rate %",
+      "IGST Rate %",
+    ]) {
       expect(BILLING_DOCUMENT_TEMPLATE_HEADERS).toContain(h);
     }
   });
