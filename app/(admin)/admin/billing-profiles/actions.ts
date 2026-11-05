@@ -25,6 +25,9 @@ import {
   isKnownBillingEntity,
   listCustomBillingEntities,
 } from "@/lib/billing/entities";
+import { putObject } from "@/lib/storage/objects";
+import { DOCUMENTS_BUCKET, storageErrorMessage } from "@/lib/supabase/admin";
+import { STORED_LOGO_FOLDER, STORED_LOGO_PREFIX } from "@/lib/billing/logo-ref";
 
 /**
  * ADMIN › BILLING PROFILES — the answer to every "…: Admin Panel" in the notes.
@@ -392,4 +395,55 @@ export async function deleteBillingCompany(
   } catch {
     return { ok: false, error: `${custom.displayName} could not be deleted.` };
   }
+}
+
+/* ════════════════════════════════════════════════════════════════════════════
+   LOGO UPLOAD (Admin › Billing Profiles)
+   ════════════════════════════════════════════════════════════════════════════ */
+
+const LOGO_MAX_BYTES = 1024 * 1024; // 1 MB — a letterhead logo, not a photo
+const LOGO_TYPES: Record<string, "png" | "jpg"> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+};
+
+export type BillingLogoUploadResult =
+  | { ok: true; ref: string; preview: string }
+  | { ok: false; error: string };
+
+/**
+ * Upload an entity's logo to the private documents bucket and return its
+ * "storage:" reference plus a data: preview. The reference is NOT saved here:
+ * it goes into the Logo field and is stored with the rest of the profile when
+ * the admin presses Save — the same as every other field on the card.
+ *
+ * PNG or JPEG only, because the invoice PDF (pdfkit) can draw only those.
+ */
+export async function uploadBillingProfileLogo(form: FormData): Promise<BillingLogoUploadResult> {
+  const me = await requireAdmin();
+  await requireModuleEdit(NODE);
+  const limited = rateLimitOrError(me.id, "write");
+  if (limited) return { ok: false, error: limited.error };
+
+  const entityId = String(form.get("entityId") ?? "").trim();
+  if (!entityId || !(await isKnownBillingEntity(entityId))) {
+    return { ok: false, error: "That entity could not be found." };
+  }
+  const file = form.get("file");
+  if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose an image to upload." };
+  const ext = LOGO_TYPES[file.type];
+  if (!ext) return { ok: false, error: "The logo must be a PNG or JPG image." };
+  if (file.size > LOGO_MAX_BYTES) return { ok: false, error: "The logo must be 1 MB or smaller." };
+
+  const bytes = Buffer.from(await file.arrayBuffer());
+  const path = `${STORED_LOGO_FOLDER}${entitySlug(entityId) || "entity"}/logo/${crypto.randomUUID()}.${ext}`;
+  const put = await putObject(DOCUMENTS_BUCKET, path, bytes, ext === "png" ? "image/png" : "image/jpeg");
+  if (!put.ok) return { ok: false, error: storageErrorMessage(put.error) };
+
+  return {
+    ok: true,
+    ref: `${STORED_LOGO_PREFIX}${path}`,
+    preview: `data:${ext === "png" ? "image/png" : "image/jpeg"};base64,${bytes.toString("base64")}`,
+  };
 }

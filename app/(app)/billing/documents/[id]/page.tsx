@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { withInlineLogo } from "@/lib/billing/logo-inline";
 import type { Route } from "next";
 import { notFound } from "next/navigation";
 import { ArrowLeft, FileText, History } from "lucide-react";
@@ -49,7 +50,7 @@ export default async function BillingDocumentPage({
   if (!found) notFound();
 
   const { document, lines, events, emails, source, child, createdByName } = found;
-  const vm = buildInvoiceViewModel(document, lines);
+  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines));
   const isOverdue =
     (document.status === "generated" || document.status === "sent") &&
     !!document.dueDate &&

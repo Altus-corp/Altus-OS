@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/lib/db", () => ({ db: {} }));
 import { computeTds, computeTotals, TDS_RATES } from "@/lib/billing/tax";
 import { billingCodeFor, BILLING_CODES, DEFAULT_BILLING_CODE } from "@/lib/billing/billing-codes";
 import {
@@ -117,5 +120,24 @@ describe("checkGstSplit (bulk upload)", () => {
     expect(checkGstSplit("igst", 0, 0, 17).error).toMatch(/not a GST rate/);
     expect(checkGstSplit("none", 9, 9, 0).error).toMatch(/must all be 0/);
     expect(checkGstSplit("exempt", 0, 0, 18).error).toMatch(/Exempt/);
+  });
+});
+
+describe("billing profile legal name and logo reference", () => {
+  it("titles a built-in entity by the legal name entered on its profile", async () => {
+    const { billingEntitiesFrom } = await import("@/lib/billing/entities");
+    const list = billingEntitiesFrom([{ entityId: "gainmakers", legalName: "Test Legal Name HUF" }]);
+    expect(list.find((e) => e.id === "gainmakers")?.displayName).toBe("Test Legal Name HUF");
+    // No legal name → the registry name stays.
+    expect(list.find((e) => e.id === "unleashed")?.displayName).toBe("Unleashed");
+  });
+
+  it("only accepts uploaded logos from the billing-profiles folder", async () => {
+    const { storedLogoPath, isStoredLogoRef } = await import("@/lib/billing/logo-ref");
+    expect(storedLogoPath("storage:billing-profiles/ijv/logo/abc.png")).toBe("billing-profiles/ijv/logo/abc.png");
+    expect(storedLogoPath("storage:hr/secret.pdf")).toBeNull();
+    expect(storedLogoPath("storage:billing-profiles/../hr/secret.pdf")).toBeNull();
+    expect(isStoredLogoRef("/logos/altus-corp.png")).toBe(false);
+    expect(isStoredLogoRef(null)).toBe(false);
   });
 });

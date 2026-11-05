@@ -6,12 +6,14 @@ import Image from "next/image";
 import { Loader2, ChevronDown, CheckCircle2, AlertTriangle, Building2, Plus, Trash2 } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import { BILLING_DOC_TYPES, BILLING_DOC_TYPE_LABELS } from "@/db/enums";
-import { GST_STATES, panFromGstin, stateByCode } from "@/lib/billing/states";
+import { GST_STATES, panFromGstin, stateByCode, stateFromGstin } from "@/lib/billing/states";
+import { isStoredLogoRef } from "@/lib/billing/logo-ref";
 import {
   createBillingCompany,
   deleteBillingCompany,
   saveBillingEntityProfile,
   saveBillingSeriesDefault,
+  uploadBillingProfileLogo,
 } from "@/app/(admin)/admin/billing-profiles/actions";
 
 /**
@@ -71,6 +73,8 @@ export interface EntityCard {
   /** Added on this screen rather than one of the five in code. */
   isCustom: boolean;
   fallbackLogo: string | null;
+  /** The saved logo, ready to draw (an uploaded one inlined as data:). */
+  logoPreview: string | null;
   values: ProfileValues;
   series: SeriesValues[];
 }
@@ -276,7 +280,35 @@ function ProfileCard({
   }
 
   const ready = Boolean(values.gstin.trim());
-  const logo = values.logoUrl.trim() || card.fallbackLogo;
+  // What the card draws: a freshly uploaded image's preview, a /public path,
+  // or the saved logo's server-inlined preview.
+  const [logoPreview, setLogoPreview] = React.useState<string | null>(card.logoPreview);
+  const typedLogo = values.logoUrl.trim();
+  const logo = isStoredLogoRef(typedLogo)
+    ? logoPreview
+    : typedLogo || (isStoredLogoRef(card.fallbackLogo) ? card.logoPreview : card.fallbackLogo);
+  // The card is titled by the LEGAL NAME once one is entered.
+  const title = values.legalName.trim() || card.displayName;
+  const [uploading, setUploading] = React.useState(false);
+
+  async function uploadLogo(file: File) {
+    setUploading(true);
+    try {
+      const form = new FormData();
+      form.set("entityId", card.entityId);
+      form.set("file", file);
+      const res = await uploadBillingProfileLogo(form);
+      if (!res.ok) {
+        fireToast({ message: res.error, type: "error" });
+        return;
+      }
+      set("logoUrl", res.ref);
+      setLogoPreview(res.preview);
+      fireToast({ message: "Logo uploaded. Press Save to keep it.", type: "success" });
+    } finally {
+      setUploading(false);
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -336,7 +368,7 @@ function ProfileCard({
           <Image src={logo} alt="" width={64} height={32} className="h-8 w-auto object-contain" unoptimized />
         ) : null}
         <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-black text-ink-strong">{card.displayName}</span>
+          <span className="block text-[15px] font-black text-ink-strong">{title}</span>
           <span className="block text-[12px] text-ink-muted">
             {values.gstin || "No GSTIN"} · {values.pan || "No PAN"}
           </span>
@@ -373,10 +405,12 @@ function ProfileCard({
                 const gstin = v.toUpperCase();
                 // The PAN is characters 3–12 of the GSTIN — fill it in.
                 const pan = panFromGstin(gstin);
-                setValues((x) => ({ ...x, gstin, ...(pan ? { pan } : {}) }));
+                // …and its first two digits are the state code.
+                const st = pan ? stateFromGstin(gstin) : null;
+                setValues((x) => ({ ...x, gstin, ...(pan ? { pan } : {}), ...(st ? { stateCode: st.code } : {}) }));
               }}
               placeholder="27ABCDE1234F1Z5"
-              hint="PAN fills in automatically from a complete GSTIN."
+              hint="PAN and State fill in automatically from a complete GSTIN."
             />
             <SelectField
               label="State"
@@ -390,13 +424,51 @@ function ProfileCard({
             <Text label="Phone" value={values.phone} onChange={(v) => set("phone", v)} />
             <Text label="WhatsApp" value={values.whatsapp} onChange={(v) => set("whatsapp", v)} placeholder="+91…" />
             <Text label="Website" value={values.website} onChange={(v) => set("website", v)} />
-            <Text
-              label="Logo path"
-              value={values.logoUrl}
-              onChange={(v) => set("logoUrl", v)}
-              placeholder="/logos/altus-corp.jpg"
-              hint="A path under /public. Leave blank to use the entity's own logo."
-            />
+            <div className="block">
+              <span className="mb-1 block text-[11px] font-bold uppercase tracking-[0.12em] text-ink-muted">
+                Logo
+              </span>
+              <div className="flex items-center gap-3">
+                {logo ? (
+                  <Image src={logo} alt="" width={96} height={40} className="h-10 w-auto rounded object-contain" unoptimized />
+                ) : (
+                  <span className="text-[12.5px] text-ink-muted">No logo</span>
+                )}
+                <label
+                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-chip px-3 text-[13px] font-bold text-ink-strong ${uploading ? "opacity-60" : ""}`}
+                  style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}
+                >
+                  {uploading ? <Loader2 size={14} className="animate-spin" /> : null}
+                  {logo ? "Replace image" : "Upload image"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    className="sr-only"
+                    disabled={uploading}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = "";
+                      if (f) void uploadLogo(f);
+                    }}
+                  />
+                </label>
+                {typedLogo ? (
+                  <button
+                    type="button"
+                    className="text-[12.5px] font-bold text-ink-muted underline"
+                    onClick={() => {
+                      set("logoUrl", "");
+                      setLogoPreview(null);
+                    }}
+                  >
+                    Remove
+                  </button>
+                ) : null}
+              </div>
+              <span className="mt-1 block text-[11.5px] text-ink-muted">
+                PNG or JPG, up to 1 MB. Printed on this entity&apos;s invoices. Press Save after uploading.
+              </span>
+            </div>
           </Group>
 
           <Group title="Bank">

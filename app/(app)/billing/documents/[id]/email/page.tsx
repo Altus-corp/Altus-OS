@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { withInlineLogo } from "@/lib/billing/logo-inline";
 import type { Route } from "next";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
@@ -35,7 +36,7 @@ export default async function BillingEmailPage({
   const found = await getBillingDocument(id);
   if (!found) notFound();
   const { document, lines } = found;
-  const vm = buildInvoiceViewModel(document, lines);
+  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines));
 
   const blocked =
     document.status === "cancelled"

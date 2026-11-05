@@ -1,4 +1,5 @@
 import { Building2 } from "lucide-react";
+import { inlineStoredLogo } from "@/lib/billing/logo-inline";
 import { requireAdmin } from "@/lib/auth/current";
 import { canEditModule, requireModuleView } from "@/lib/permissions/resolve";
 import { AdminSection } from "@/components/admin/ui/section-shell";
@@ -72,6 +73,7 @@ export default async function BillingProfilesPage() {
       displayName: entity.displayName,
       hasProfile: Boolean(p),
       fallbackLogo: entity.logo ?? null,
+      logoPreview: null as string | null,
       isCustom: entity.isCustom,
       values: {
         entityId: entity.id,
@@ -117,6 +119,13 @@ export default async function BillingProfilesPage() {
       }),
     };
   });
+
+  // Uploaded logos live in the private bucket — inline each one for the card.
+  await Promise.all(
+    cards.map(async (c) => {
+      c.logoPreview = await inlineStoredLogo(c.values.logoUrl || c.fallbackLogo);
+    }),
+  );
 
   const ready = cards.filter((c) => c.values.gstin.trim()).length;
 

@@ -3,6 +3,7 @@ import { documentNotes } from "@/lib/billing/notes";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { COLORS, newDoc, entityLogoPath } from "@/lib/salary/pdf-house-style";
+import { withInlineLogo } from "@/lib/billing/logo-inline";
 import type { BillingDocument, BillingDocumentLine } from "@/db/schema";
 import { buildInvoiceViewModel, fmtMoney, type InvoiceViewModel } from "@/lib/billing/view-model";
 
@@ -95,10 +96,14 @@ function drawMasthead(doc: PDFKit.PDFDocument, vm: InvoiceViewModel): void {
 
   const LOGO_H = 46;
   let logoW = 0;
-  const logoPath = publicAsset(vm.seller.logoUrl) ?? entityLogoPath(vm.seller.entityId);
-  if (logoPath && existsSync(logoPath)) {
+  // An uploaded logo arrives already inlined as a data: URL (withInlineLogo).
+  const inlined = vm.seller.logoUrl?.match(/^data:image\/(?:png|jpe?g);base64,(.+)$/i)?.[1];
+  const logoPath: string | Buffer | null = inlined
+    ? Buffer.from(inlined, "base64")
+    : (publicAsset(vm.seller.logoUrl) ?? entityLogoPath(vm.seller.entityId));
+  if (logoPath && (Buffer.isBuffer(logoPath) || existsSync(logoPath))) {
     try {
-      const img = (doc as unknown as { openImage: (p: string) => { width: number; height: number } }).openImage(logoPath);
+      const img = (doc as unknown as { openImage: (p: string | Buffer) => { width: number; height: number } }).openImage(logoPath);
       logoW = img?.width && img?.height ? Math.round((img.width / img.height) * LOGO_H) : LOGO_H;
       doc.image(logoPath, left, top, { height: LOGO_H });
     } catch {
@@ -473,7 +478,7 @@ export async function renderInvoicePdf(
   document: BillingDocument,
   lines: BillingDocumentLine[],
 ): Promise<Buffer> {
-  const vm = buildInvoiceViewModel(document, lines);
+  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines));
   const { doc, done } = newDoc({
     title: `${vm.title} ${document.docNo ?? "draft"}`,
     subject: `${vm.title} for ${document.customerName}`,

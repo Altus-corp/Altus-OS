@@ -1,4 +1,5 @@
 import "server-only";
+import { withInlineLogo } from "@/lib/billing/logo-inline";
 
 import type { BillingDocument, BillingDocumentLine } from "@/db/schema";
 import { buildInvoiceViewModel } from "@/lib/billing/view-model";
@@ -23,7 +24,7 @@ export async function renderInvoiceFiles(
   want: { pdf?: boolean; png?: boolean } = { pdf: true, png: true },
 ): Promise<{ pdf?: Buffer; png?: Buffer; engine: "sheet" | "pdfkit" }> {
   try {
-    const out = await renderInvoiceSheet(buildInvoiceViewModel(document, lines), want);
+    const out = await renderInvoiceSheet(await withInlineLogo(buildInvoiceViewModel(document, lines)), want);
     return { ...out, engine: "sheet" };
   } catch (err) {
     console.warn("[billing] template renderer unavailable, using pdfkit:", err instanceof Error ? err.message : err);

@@ -96,7 +96,11 @@ export function billingEntitiesFrom(rows: EntityProfileRow[]): BillingEntityOpti
   return [
     ...ENTITY_LIST.map((e) => ({
       id: e.id as string,
-      displayName: e.displayName,
+      // The LEGAL NAME entered on Admin › Billing Profiles wins over the
+      // registry's display name, so a rename there shows everywhere billing
+      // names the company: the profile card, the Issuing company dropdown and
+      // the upload template (whose upload matches on this same name or the id).
+      displayName: rows.find((r) => r.entityId === e.id)?.legalName?.trim() || e.displayName,
       logo: e.logo,
       isCustom: false,
     })),
