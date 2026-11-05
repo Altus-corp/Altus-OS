@@ -69,3 +69,15 @@ export function stateFromGstin(gstin: string | null | undefined): GstState | nul
   const code = gstin?.trim().slice(0, 2);
   return stateByCode(code);
 }
+
+/**
+ * The PAN inside a GSTIN. A GSTIN is the 2-digit state code, then the holder's
+ * 10-character PAN, then 3 more characters — so characters 3 to 12 ARE the PAN.
+ * Returns null until the GSTIN is complete and that slice is a valid PAN.
+ */
+export function panFromGstin(gstin: string | null | undefined): string | null {
+  const g = gstin?.trim().toUpperCase() ?? "";
+  if (g.length !== 15) return null;
+  const pan = g.slice(2, 12);
+  return /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) ? pan : null;
+}

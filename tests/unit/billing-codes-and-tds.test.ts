@@ -81,3 +81,19 @@ describe("bulk-upload template columns (0273)", () => {
     expect(new Set(BILLING_DOCUMENT_TEMPLATE_HEADERS).size).toBe(BILLING_DOCUMENT_TEMPLATE_HEADERS.length);
   });
 });
+
+describe("panFromGstin", () => {
+  it("reads the PAN out of a complete GSTIN", async () => {
+    const { panFromGstin } = await import("@/lib/billing/states");
+    expect(panFromGstin("27ABCDE1234F1Z5")).toBe("ABCDE1234F");
+    expect(panFromGstin(" 27abcde1234f1z5 ")).toBe("ABCDE1234F");
+  });
+
+  it("returns null while the GSTIN is incomplete or malformed", async () => {
+    const { panFromGstin } = await import("@/lib/billing/states");
+    expect(panFromGstin("27ABCDE12")).toBeNull();
+    expect(panFromGstin("")).toBeNull();
+    expect(panFromGstin(null)).toBeNull();
+    expect(panFromGstin("2712345ABCDE1Z5")).toBeNull();
+  });
+});

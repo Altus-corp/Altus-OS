@@ -6,7 +6,7 @@ import Image from "next/image";
 import { Loader2, ChevronDown, CheckCircle2, AlertTriangle, Building2, Plus, Trash2 } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 import { BILLING_DOC_TYPES, BILLING_DOC_TYPE_LABELS } from "@/db/enums";
-import { GST_STATES, stateByCode } from "@/lib/billing/states";
+import { GST_STATES, panFromGstin, stateByCode } from "@/lib/billing/states";
 import {
   createBillingCompany,
   deleteBillingCompany,
@@ -366,7 +366,18 @@ function ProfileCard({
           <Group title="Identity">
             <Text label="Legal name" value={values.legalName} onChange={(v) => set("legalName", v)} hint="Printed on the document. Defaults to the entity registry." />
             <Text label="PAN" value={values.pan} onChange={(v) => set("pan", v.toUpperCase())} placeholder="ABCDE1234F" />
-            <Text label="GSTIN" value={values.gstin} onChange={(v) => set("gstin", v.toUpperCase())} placeholder="27ABCDE1234F1Z5" />
+            <Text
+              label="GSTIN"
+              value={values.gstin}
+              onChange={(v) => {
+                const gstin = v.toUpperCase();
+                // The PAN is characters 3–12 of the GSTIN — fill it in.
+                const pan = panFromGstin(gstin);
+                setValues((x) => ({ ...x, gstin, ...(pan ? { pan } : {}) }));
+              }}
+              placeholder="27ABCDE1234F1Z5"
+              hint="PAN fills in automatically from a complete GSTIN."
+            />
             <SelectField
               label="State"
               value={values.stateCode}

@@ -17,7 +17,7 @@ import { computeLine, computeTds, computeTotals, gstModeLabel, money, resolveGst
 import { billingCodeFor } from "@/lib/billing/billing-codes";
 import { dueDateFor } from "@/lib/billing/numbering";
 import { emptyLine, type DocumentFormState, type LineState } from "@/lib/billing/form-state";
-import { GST_STATES, stateByCode, stateFromGstin } from "@/lib/billing/states";
+import { GST_STATES, panFromGstin, stateByCode, stateFromGstin } from "@/lib/billing/states";
 import { fmtMoney } from "@/lib/billing/view-model";
 import { BILLING_PURPLE, BILLING_PURPLE_DEEP, CARD_STYLE, rupees } from "@/lib/billing/ui";
 import { entityChargesGst } from "@/lib/billing/gst-entities";
@@ -573,10 +573,13 @@ export function BillingDocumentForm({
                 onChange={(e) => {
                   const gstin = e.target.value.toUpperCase();
                   const st = stateFromGstin(gstin);
+                  // The PAN is characters 3–12 of the GSTIN — fill it in.
+                  const pan = panFromGstin(gstin);
                   setForm((f) => ({
                     ...f,
                     customerGstin: gstin,
                     placeOfSupplyCode: st?.code ?? f.placeOfSupplyCode,
+                    ...(pan ? { customerPan: pan } : {}),
                   }));
                 }}
                 placeholder="27ABCDE1234F1Z5"
