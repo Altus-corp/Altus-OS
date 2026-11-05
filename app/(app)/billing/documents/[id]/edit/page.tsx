@@ -10,7 +10,6 @@ import { BILLING_DOC_TYPE_LABELS } from "@/db/enums";
 import {
   getBillingDocument,
   getBillingFormData,
-  listServiceDescriptions,
 } from "@/lib/queries/billing-documents";
 import { isEditable } from "@/lib/billing/documents";
 import { toLineState, type DocumentFormState } from "@/lib/billing/form-state";
@@ -41,7 +40,6 @@ export default async function EditBillingDocumentPage({
   const entityIds = entities.map((e) => e.id);
   // One after another — see getBillingFormData on why not in parallel.
   const { customers, products, terms, sacCodes, sellers } = await getBillingFormData(entityIds);
-  const serviceDescriptions = await listServiceDescriptions();
 
   if (!isEditable(d)) {
     return (
@@ -130,7 +128,6 @@ export default async function EditBillingDocumentPage({
           description: s.description,
           defaultGstRate: s.defaultGstRate,
         }))}
-        serviceDescriptions={serviceDescriptions}
         locked={Boolean(d.docNo)}
       />
     </PageShell>

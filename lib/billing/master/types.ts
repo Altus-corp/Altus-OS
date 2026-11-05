@@ -22,6 +22,8 @@ export interface BillableProduct {
   code: string | null;
   /** Billing group code (0273); null → MISC. Optional so dummy rows need not set it. */
   billingCode?: string | null;
+  /** "product" or "service" (0273). Optional so dummy rows default to product. */
+  itemType?: "product" | "service";
   displayName?: string | null;
   description: string | null;
   sacCode: string | null;

@@ -6,7 +6,7 @@ import { eq, and, isNull } from "drizzle-orm";
 import type { BillingDocType } from "@/db/enums";
 import { listBillingEntities } from "@/lib/billing/entities";
 import { entityChargesGst } from "@/lib/billing/gst-entities";
-import { computeLine, resolveGstMode, TDS_RATES } from "@/lib/billing/tax";
+import { checkGstSplit, computeLine, resolveGstMode, TDS_RATES } from "@/lib/billing/tax";
 import { todayISO } from "@/lib/billing/numbering";
 import { billingCodeFor } from "@/lib/billing/billing-codes";
 import { productFullName } from "@/lib/billing/product-names";
@@ -254,9 +254,12 @@ export async function parseBillingDocumentsWorkbook(
     const discountPct = disc ?? 0;
     if (disc !== null && !(disc >= 0 && disc <= 100)) errors.push("Discount % must be between 0 and 100.");
 
-    const gst = num(cell(row, "GST Rate %"));
-    const gstRate = gst ?? Number(product?.defaultGstRate ?? 18);
-    if (gst !== null && ![0, 5, 12, 18, 28].includes(gst)) errors.push("GST Rate % must be 0, 5, 12, 18 or 28.");
+    // GST split, typed by hand. Blank = 0. Checked against the mode below.
+    const split = (["CGST Rate %", "SGST Rate %", "IGST Rate %"] as const).map((h) => {
+      const v = num(cell(row, h));
+      if (v !== null && !(v >= 0 && v <= 28)) errors.push(`${h} must be a number between 0 and 28.`);
+      return v !== null && v >= 0 ? v : 0;
+    });
 
     const tdsN = num(cell(row, "TDS %"));
     const tdsRate = tdsN ?? 0;
@@ -283,6 +286,9 @@ export async function parseBillingDocumentsWorkbook(
       gstApplicable: gstAllowed && flags.gstApplicable,
       exempt: gstAllowed && flags.isExempt,
     });
+    const gstCheck = checkGstSplit(mode, split[0]!, split[1]!, split[2]!);
+    if (gstCheck.error) errors.push(gstCheck.error);
+    const gstRate = gstCheck.gstRate;
     const computed = computeLine({ quantity, rate, discountPct: discountPct || null, gstRate }, mode);
     totalAmount += computed.amount;
     totalTax += computed.cgstAmount + computed.sgstAmount + computed.igstAmount;

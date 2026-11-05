@@ -388,6 +388,7 @@ export async function listBillableProducts(): Promise<BillableProduct[]> {
       name: outstandingProducts.name,
       code: outstandingProducts.code,
       billingCode: outstandingProducts.billingCode,
+      itemType: outstandingProducts.itemType,
       description: outstandingProducts.description,
       sacCode: outstandingProducts.sacCode,
       defaultRate: outstandingProducts.defaultRate,

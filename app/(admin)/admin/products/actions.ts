@@ -66,11 +66,14 @@ const BillingCodeSchema = z
   .toUpperCase()
   .refine((v) => v === "" || (BILLING_CODES as readonly string[]).includes(v), "Choose a billing code from the list");
 
+const ItemTypeSchema = z.enum(["product", "service"]);
+
 const CreateSchema = z
   .object({
     name: NameSchema,
     code: CodeSchema.optional(),
     billingCode: BillingCodeSchema.optional(),
+    itemType: ItemTypeSchema.optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
   })
   .strict();
@@ -80,6 +83,7 @@ const UpdateSchema = z
     name: NameSchema.optional(),
     code: CodeSchema.optional(),
     billingCode: BillingCodeSchema.optional(),
+    itemType: ItemTypeSchema.optional(),
     isActive: z.boolean().optional(),
     sortOrder: z.number().int().min(0).max(9999).optional(),
   })
@@ -144,6 +148,7 @@ export async function createProduct(
         name,
         code,
         billingCode: parsed.data.billingCode?.trim() || null,
+        itemType: parsed.data.itemType ?? "product",
         sortOrder: parsed.data.sortOrder ?? 100,
       })
       .returning({ id: outstandingProducts.id });
@@ -198,6 +203,7 @@ export async function updateProduct(
   if (parsed.data.name !== undefined) patch.name = parsed.data.name;
   if (nextCode !== undefined) patch.code = nextCode;
   if (parsed.data.billingCode !== undefined) patch.billingCode = parsed.data.billingCode || null;
+  if (parsed.data.itemType !== undefined) patch.itemType = parsed.data.itemType;
   if (parsed.data.isActive !== undefined) patch.isActive = parsed.data.isActive;
   if (parsed.data.sortOrder !== undefined) patch.sortOrder = parsed.data.sortOrder;
 

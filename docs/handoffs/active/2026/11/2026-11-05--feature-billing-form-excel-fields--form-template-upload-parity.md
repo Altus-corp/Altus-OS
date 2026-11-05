@@ -19,7 +19,9 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 | Invoice Number | Stays automatic. The Excel column only groups rows into one document. |
 | TDS | TDS % of 0/1/2/5/10 on the **taxable value** (before GST). Invoice shows Total, Less TDS, Net Receivable. |
 | Tax | Excel "Tax" column maps to the form's switches: GST applicable / Reverse charge / Exempt / No GST. IGST vs CGST+SGST is still derived from place of supply. |
-| Missing products | Admin adds them on Admin › Products and picks their billing code there; nothing inserted by migration. |
+| Products & services | Owner asked (2026-11-05, later) for the catalogue to be added: 0273 inserts any missing item and sets `item_type` + `billing_code` on existing ones by name. Products (WKS): 2 Days / 1 Day / Half Day Workshop, PSO, PS, BSSO, BSS, Inhouse PS, Key Note, Altus Conclave, Deposit. Services: OS (OS), Rent (RENT), Commission (COM), Retainer (RET), Billing (BLL), Training Fee and Printing & Stationery (MISC). |
+| Service tab | Reads Admin › Products items of Type = Service only (no free-text descriptions). Product tab reads Type = Product. |
+| Excel GST | No GST Rate % column. CGST / SGST / IGST Rate % are typed by hand; upload rejects a split that does not match the place of supply (`checkGstSplit`). Address, Code and Amounts stay automatic. |
 
 ## Files changed
 
@@ -35,7 +37,7 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 - `app/(admin)/admin/products/actions.ts`, `components/admin/product-master-list.tsx`, `lib/queries/products.ts` — Billing Code column and picker.
 - `lib/queries/billing-documents.ts`, `lib/billing/master/types.ts` — billing code on billable products.
 - `lib/billing/bulk-import-types.ts`, `lib/billing/template-builder.ts` — 28-column template mirroring the form; master-fed dropdowns; Address/Code/Amount columns are locked formulas; sheet protected without a password.
-- Template follow-up: CGST Rate %, SGST Rate % and IGST Rate % columns restored (as in the owner's sheet). They are locked formulas derived like `resolveGstMode`: half/half when the place of supply is the issuing company's GST state, IGST otherwise, 0 for No GST / Exempt / non-GST company. GST Rate % stays the input.
+- Template follow-ups: CGST / SGST / IGST Rate % columns (typed); GST Rate % column removed; `outstanding_products.item_type` (product | service) added to 0273 with an Admin › Products Type picker; the form's Service tab now lists Type = Service items.
 - `lib/billing/bulk-import.ts` — exact header matching; unknown entity, customer or product is now a row error (previously: entity silently defaulted to Altus Corp and unknown customers were auto-created, bypassing KYC); reads Contact No, PAN, TDS %, Tax, Invoice Number grouping.
 - `tests/unit/billing-codes-and-tds.test.ts` (new).
 
@@ -47,6 +49,7 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 
 ## Database / migration
 
+- 0273 verified on an in-memory Postgres (PGlite, test-only), applied twice: idempotent.
 - Apply `0273` with the normal process (`pnpm db:migrate:dry`, then `pnpm db:migrate`) on preview first. Additive and forward-only.
 - Rollback: drop the four new columns; nothing else depends on them.
 

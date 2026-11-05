@@ -40,6 +40,8 @@ export interface ProductOption {
 export interface ProductRow extends ProductOption {
   /** Billing group code (WKS, OS, RENT…); null → MISC on billing (0273). */
   billingCode: string | null;
+  /** "product" or "service" — the billing form's two tabs (0273). */
+  itemType: "product" | "service";
   isActive: boolean;
   sortOrder: number;
   /** Outstanding contracts referencing this product. Shown on the admin screen
@@ -132,6 +134,7 @@ export async function listProductsWithCounts(): Promise<ProductRow[]> {
       id: outstandingProducts.id,
       code: outstandingProducts.code,
       billingCode: outstandingProducts.billingCode,
+      itemType: outstandingProducts.itemType,
       name: outstandingProducts.name,
       isActive: outstandingProducts.isActive,
       sortOrder: outstandingProducts.sortOrder,
@@ -160,6 +163,7 @@ export async function productById(id: string): Promise<ProductRow | null> {
       id: outstandingProducts.id,
       code: outstandingProducts.code,
       billingCode: outstandingProducts.billingCode,
+      itemType: outstandingProducts.itemType,
       name: outstandingProducts.name,
       isActive: outstandingProducts.isActive,
       sortOrder: outstandingProducts.sortOrder,

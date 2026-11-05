@@ -4307,6 +4307,8 @@ export const outstandingProducts = pgTable(
     /** Billing group code (WKS, OS, RENT, COM, RET, BLL) — 0273. Shared by many
      *  products, so separate from `code`. NULL is treated as MISC. */
     billingCode: text("billing_code"),
+    /** "product" or "service" — the billing form's two tabs (0273). */
+    itemType: text("item_type").$type<"product" | "service">().notNull().default("product"),
     /** Billing (0229) — additive and nullable, so Outstanding is untouched.
      *  These pre-fill a billing line the moment a product is picked. */
     sacCode: text("sac_code"),

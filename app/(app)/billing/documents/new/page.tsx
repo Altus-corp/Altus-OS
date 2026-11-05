@@ -10,7 +10,6 @@ import { BILLING_DOC_TYPES, BILLING_DOC_TYPE_LABELS, type BillingDocType } from 
 import {
   getBillingDocument,
   getBillingFormData,
-  listServiceDescriptions,
 } from "@/lib/queries/billing-documents";
 import { dueDateFor, todayISO } from "@/lib/billing/numbering";
 import { BILLING_PURPLE } from "@/lib/billing/ui";
@@ -51,7 +50,6 @@ export default async function NewBillingDocumentPage({ searchParams }: PageProps
   const entityIds = entities.map((e) => e.id);
   // One after another — see getBillingFormData on why not in parallel.
   const { customers, products, terms, sacCodes, sellers } = await getBillingFormData(entityIds);
-  const serviceDescriptions = await listServiceDescriptions();
 
   // (The "sample master data in use" notice was removed from this page —
   // Manan, 2026-09-19. The Billing room's Admin Master reader went with it on
@@ -153,7 +151,6 @@ export default async function NewBillingDocumentPage({ searchParams }: PageProps
           description: s.description,
           defaultGstRate: s.defaultGstRate,
         }))}
-        serviceDescriptions={serviceDescriptions}
       />
     </PageShell>
     </DocTypeTitleProvider>

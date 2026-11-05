@@ -1,12 +1,7 @@
 import "server-only";
 import ExcelJS from "exceljs";
 import { listBillingEntities } from "@/lib/billing/entities";
-import {
-  listBillableProducts,
-  listBillingCustomers,
-  resolveAllSellerSnapshots,
-} from "@/lib/queries/billing-documents";
-import { entityChargesGst } from "@/lib/billing/gst-entities";
+import { listBillableProducts, listBillingCustomers } from "@/lib/queries/billing-documents";
 import { GST_STATES } from "@/lib/billing/states";
 import { TDS_RATES } from "@/lib/billing/tax";
 import { billingCodeFor, DEFAULT_BILLING_CODE } from "@/lib/billing/billing-codes";
@@ -27,7 +22,7 @@ import {
  *   Product/Service  ← Products master (active, billable)
  *   Code             ← each product's Billing code (blank → MISC)
  *
- * Document type, place of supply, GST rate, TDS rate and Tax are fixed lists
+ * Document type, place of supply, TDS rate and Tax are fixed lists
  * (statutory or system values), the same ones the form offers.
  *
  * The sheet is PROTECTED without a password: the header row and the AUTO
@@ -42,7 +37,6 @@ const fill = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid
 const border = { bottom: { style: "hair" as const, color: { argb: "FFE2E8F0" } } };
 
 const UNITS = ["nos", "hrs", "days", "months", "units", "sets"];
-const GST_RATES = ["0", "5", "12", "18", "28"];
 const DOC_TYPES = ["Tax Invoice", "Proforma Invoice", "Quotation"];
 
 /** Column letter for a template header (A, B, … AB). */
@@ -100,14 +94,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     listBillingCustomers(),
     listBillableProducts(),
   ]);
-  const sellers = await resolveAllSellerSnapshots(entities.map((e) => e.id));
-  // Each issuing company's GST state code, or "" when it cannot charge GST
-  // (not a GST issuer, or no GSTIN on its billing profile) — the same two
-  // checks the form and the server apply. Drives the CGST/SGST/IGST columns.
-  const entityGstStates = entities.map((e) => {
-    const seller = sellers[e.id];
-    return entityChargesGst(e.id, e.displayName) && seller?.gstin?.trim() ? (seller.stateCode ?? "").trim() || "00" : "";
-  });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Altus Corp";
@@ -142,7 +128,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     Unit: 10,
     "Discount %": 11,
     "Amount (Without GST)": 16,
-    "GST Rate %": 11,
     "CGST Rate %": 11,
     "SGST Rate %": 11,
     "IGST Rate %": 11,
@@ -177,7 +162,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     { col: "D", name: "BillingCustomerAddresses", title: "Address", values: customers.map(addressOf) },
     { col: "E", name: "BillingStates", title: "State", values: GST_STATES.map((s) => `${s.code} - ${s.name}`) },
     { col: "F", name: "BillingUnits", title: "Unit", values: UNITS },
-    { col: "G", name: "BillingGstRates", title: "GST Rate", values: GST_RATES },
     { col: "H", name: "BillingProducts", title: "Product/Service", values: products.map((p) => p.name) },
     {
       col: "I",
@@ -187,8 +171,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     },
     { col: "J", name: "BillingTdsRates", title: "TDS %", values: TDS_RATES.map(String) },
     { col: "K", name: "BillingTaxOptions", title: "Tax", values: [...BILLING_TAX_OPTIONS] },
-    // Aligned row-for-row with column B (BillingEntities).
-    { col: "L", name: "BillingEntityGstStates", title: "Entity GST State", values: entityGstStates },
   ];
   for (const l of lookups) {
     lists.getColumn(l.col).values = [l.title, ...l.values];
@@ -214,7 +196,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     unit: col("Unit"),
     discount: col("Discount %"),
     amount: col("Amount (Without GST)"),
-    gstRate: col("GST Rate %"),
     cgst: col("CGST Rate %"),
     sgst: col("SGST Rate %"),
     igst: col("IGST Rate %"),
@@ -222,7 +203,7 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     tds: col("TDS %"),
     tax: col("Tax"),
   };
-  const autoCols = new Set([C.address, C.code, C.amount, C.cgst, C.sgst, C.igst, C.amountGst]);
+  const autoCols = new Set([C.address, C.code, C.amount, C.amountGst]);
   const lastCol = BILLING_DOCUMENT_TEMPLATE_HEADERS.length;
 
   for (let r = DATA_START; r <= DATA_END; r++) {
@@ -244,7 +225,30 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     at(C.pos).dataValidation = listRule("BillingStates", "Invalid Place of Supply", "Please select a state from the dropdown.");
     at(C.product).dataValidation = listRule("BillingProducts", "Invalid Product/Service", "Please select a product or service from the dropdown.");
     at(C.unit).dataValidation = listRule("BillingUnits", "Invalid Unit", "Please select a unit from the dropdown.");
-    at(C.gstRate).dataValidation = listRule("BillingGstRates", "Invalid GST Rate", "Please select a GST rate (0, 5, 12, 18, 28).");
+    // GST split — TYPED by hand (0273). The upload checks it against the
+    // place of supply and rejects a row whose split is wrong.
+    for (const [letter, label] of [
+      [C.cgst, "CGST"],
+      [C.sgst, "SGST"],
+      [C.igst, "IGST"],
+    ] as const) {
+      const cell = at(letter);
+      cell.numFmt = 'General"%"';
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.dataValidation = {
+        type: "decimal",
+        operator: "between",
+        formulae: [0, 28],
+        allowBlank: true,
+        showErrorMessage: true,
+        errorStyle: "stop",
+        errorTitle: `Invalid ${label} Rate`,
+        error: `${label} rate must be a number between 0 and 28.`,
+        showInputMessage: true,
+        promptTitle: `${label} Rate %`,
+        prompt: "Same state: CGST + SGST (half each). Other state: IGST only.",
+      };
+    }
     at(C.tds).dataValidation = listRule("BillingTdsRates", "Invalid TDS %", "Please select a TDS rate (0, 1, 2, 5, 10).");
     at(C.tax).dataValidation = listRule("BillingTaxOptions", "Invalid Tax", "Please select the tax treatment from the dropdown.");
 
@@ -306,7 +310,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     };
 
     at(C.unit).alignment = { horizontal: "center", vertical: "middle" };
-    at(C.gstRate).alignment = { horizontal: "center", vertical: "middle" };
     at(C.tds).alignment = { horizontal: "center", vertical: "middle" };
 
     // AUTO cells — formulas, locked, shaded so they read as "not for typing".
@@ -332,17 +335,6 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       `IF(OR(${C.qty}${r}="",${C.rate}${r}=""),"",ROUND(${C.qty}${r}*${C.rate}${r}*(1-N(${C.discount}${r})/100),2))`,
       '"Rs. "#,##0.00',
     );
-    // GST SPLIT — derived exactly as the app derives it (resolveGstMode):
-    // no GST for a non-GST company, "No GST" or "Exempt"; CGST + SGST (half
-    // each) when the place of supply is the company's own state; otherwise
-    // IGST at the full rate. Unknown place of supply → IGST, the safe default.
-    const seller = `IFERROR(INDEX(BillingEntityGstStates,MATCH(${C.entity}${r},BillingEntities,0)),"")`;
-    const noGst = `OR(${seller}="",${C.tax}${r}="No GST",${C.tax}${r}="Exempt / zero-rated")`;
-    const blank = `OR(${C.product}${r}="",${C.gstRate}${r}="")`;
-    const sameState = `LEFT(${C.pos}${r},2)=${seller}`;
-    auto(C.cgst, `IF(${blank},"",IF(${noGst},0,IF(${sameState},${C.gstRate}${r}/2,0)))`, 'General"%"');
-    auto(C.sgst, `IF(${blank},"",IF(${noGst},0,IF(${sameState},${C.gstRate}${r}/2,0)))`, 'General"%"');
-    auto(C.igst, `IF(${blank},"",IF(${noGst},0,IF(${sameState},0,${C.gstRate}${r})))`, 'General"%"');
     // Recalculated by the server on upload; shown here so the sheet adds up.
     auto(
       C.amountGst,
@@ -358,9 +350,9 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
   note("Address", "Filled automatically from the customer. Locked.");
   note("Code", "Filled automatically from the product's Billing code (Admin › Products). Locked.");
   note("Amount (Without GST)", "Quantity × Rate − Discount. Locked; recalculated on upload.");
-  note("CGST Rate %", "Half the GST rate when the place of supply is the issuing company's own state. Locked.");
-  note("SGST Rate %", "Half the GST rate when the place of supply is the issuing company's own state. Locked.");
-  note("IGST Rate %", "Full GST rate when the place of supply is another state. Locked.");
+  note("CGST Rate %", "Type it. Same state as the issuing company: CGST + SGST, half the GST rate each (e.g. 9 + 9).");
+  note("SGST Rate %", "Type it. Same state as the issuing company: CGST + SGST, half the GST rate each (e.g. 9 + 9).");
+  note("IGST Rate %", "Type it. Another state: IGST only, the full GST rate (e.g. 18).");
   note("Amount (With GST)", "Amount (Without GST) plus CGST + SGST + IGST. Locked; recalculated on upload.");
   note(
     "Invoice Number",

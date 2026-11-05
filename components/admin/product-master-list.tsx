@@ -43,6 +43,8 @@ export interface ProductItem {
   code: string | null;
   /** Billing group code (0273); null shows as MISC. */
   billingCode: string | null;
+  /** "product" or "service" (0273). */
+  itemType: "product" | "service";
   name: string;
   isActive: boolean;
   sortOrder: number;
@@ -118,6 +120,17 @@ export function ProductMasterList({ items, createAction, updateAction, canEdit }
                   —
                 </span>
               ),
+          },
+          {
+            key: "itemType",
+            label: "Type",
+            className: "w-28",
+            sortValue: (r) => r.itemType,
+            render: (r) => (
+              <span className="text-[13px] font-semibold text-ink-strong">
+                {r.itemType === "service" ? "Service" : "Product"}
+              </span>
+            ),
           },
           {
             key: "billingCode",
@@ -317,6 +330,7 @@ function CreateProductDialog({
   const [open, setOpen] = useState(false);
   const [code, setCode] = useState("");
   const [billingCode, setBillingCode] = useState("");
+  const [itemType, setItemType] = useState<"product" | "service">("product");
   const [name, setName] = useState("");
   const [sortOrder, setSortOrder] = useState(100);
   const [error, setError] = useState<string | null>(null);
@@ -325,6 +339,7 @@ function CreateProductDialog({
   function reset() {
     setCode("");
     setBillingCode("");
+    setItemType("product");
     setName("");
     setSortOrder(100);
     setError(null);
@@ -338,6 +353,7 @@ function CreateProductDialog({
         name: name.trim(),
         code: code.trim(),
         billingCode,
+        itemType,
         sortOrder,
       });
       if (!res.ok) {
@@ -398,6 +414,7 @@ function CreateProductDialog({
                 className={`${FIELD_INPUT} font-mono uppercase`}
               />
             </Field>
+            <ItemTypeField value={itemType} onChange={setItemType} />
             <BillingCodeField value={billingCode} onChange={setBillingCode} />
             <Field label="Product Name">
               <input
@@ -447,6 +464,7 @@ function EditProductDialog({
 }) {
   const [code, setCode] = useState(item.code ?? "");
   const [billingCode, setBillingCode] = useState(item.billingCode ?? "");
+  const [itemType, setItemType] = useState<"product" | "service">(item.itemType);
   const [name, setName] = useState(item.name);
   const [sortOrder, setSortOrder] = useState(item.sortOrder);
   const [error, setError] = useState<string | null>(null);
@@ -464,6 +482,7 @@ function EditProductDialog({
     // empty — an empty code is a deliberate clear, and the action stores NULL.
     if (nextCode !== (item.code ?? "")) patch.code = nextCode;
     if (billingCode !== (item.billingCode ?? "")) patch.billingCode = billingCode;
+    if (itemType !== item.itemType) patch.itemType = itemType;
     if (sortOrder !== item.sortOrder) patch.sortOrder = sortOrder;
 
     if (Object.keys(patch).length === 0) {
@@ -510,6 +529,7 @@ function EditProductDialog({
                 className={`${FIELD_INPUT} font-mono uppercase`}
               />
             </Field>
+            <ItemTypeField value={itemType} onChange={setItemType} />
             <BillingCodeField value={billingCode} onChange={setBillingCode} />
             <Field label="Product Name">
               <input
@@ -615,6 +635,28 @@ function BillingCodeField({ value, onChange }: { value: string; onChange: (v: st
             {c}
           </option>
         ))}
+      </select>
+    </Field>
+  );
+}
+
+/** Product or Service (0273) — decides which tab of the billing form lists it. */
+function ItemTypeField({
+  value,
+  onChange,
+}: {
+  value: "product" | "service";
+  onChange: (v: "product" | "service") => void;
+}) {
+  return (
+    <Field label="Type" hint="Products show under the billing form's Product tab, services under its Service tab.">
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value === "service" ? "service" : "product")}
+        className={FIELD_INPUT}
+      >
+        <option value="product">Product</option>
+        <option value="service">Service</option>
       </select>
     </Field>
   );

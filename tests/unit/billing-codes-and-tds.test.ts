@@ -97,3 +97,25 @@ describe("panFromGstin", () => {
     expect(panFromGstin("2712345ABCDE1Z5")).toBeNull();
   });
 });
+
+describe("checkGstSplit (bulk upload)", () => {
+  it("accepts a correct split and returns the GST rate", async () => {
+    const { checkGstSplit } = await import("@/lib/billing/tax");
+    expect(checkGstSplit("cgst_sgst", 9, 9, 0)).toEqual({ gstRate: 18, error: null });
+    expect(checkGstSplit("cgst_sgst", 2.5, 2.5, 0)).toEqual({ gstRate: 5, error: null });
+    expect(checkGstSplit("igst", 0, 0, 18)).toEqual({ gstRate: 18, error: null });
+    expect(checkGstSplit("none", 0, 0, 0)).toEqual({ gstRate: 0, error: null });
+    expect(checkGstSplit("igst", 0, 0, 0)).toEqual({ gstRate: 0, error: null });
+  });
+
+  it("rejects a split that does not match the place of supply", async () => {
+    const { checkGstSplit } = await import("@/lib/billing/tax");
+    expect(checkGstSplit("cgst_sgst", 0, 0, 18).error).toMatch(/CGST \+ SGST/);
+    expect(checkGstSplit("igst", 9, 9, 0).error).toMatch(/IGST only/);
+    expect(checkGstSplit("cgst_sgst", 9, 6, 0).error).toMatch(/must be equal/);
+    expect(checkGstSplit("cgst_sgst", 7, 7, 0).error).toMatch(/not a GST rate/);
+    expect(checkGstSplit("igst", 0, 0, 17).error).toMatch(/not a GST rate/);
+    expect(checkGstSplit("none", 9, 9, 0).error).toMatch(/must all be 0/);
+    expect(checkGstSplit("exempt", 0, 0, 18).error).toMatch(/Exempt/);
+  });
+});

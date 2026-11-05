@@ -252,3 +252,49 @@ export function computeTds(
   const tdsAmount = round2((totals.taxableValue * rate) / 100);
   return { tdsRate: rate, tdsAmount, netReceivable: round2(totals.total - tdsAmount) };
 }
+
+/** GST rates a line may carry. */
+export const GST_RATES = [0, 5, 12, 18, 28] as const;
+
+/**
+ * CHECK A TYPED CGST / SGST / IGST SPLIT (bulk upload, 0273).
+ *
+ * The sheet asks for the three rates by hand; the app still decides the mode
+ * from the seller's state and the place of supply. This checks the typed split
+ * against that mode and returns the single GST rate the line is saved with —
+ * or an error, so a row with the wrong split is rejected rather than issued.
+ * Blank cells count as 0.
+ */
+export function checkGstSplit(
+  mode: BillingGstMode,
+  cgst: number,
+  sgst: number,
+  igst: number,
+): { gstRate: number; error: string | null } {
+  const rates = GST_RATES as readonly number[];
+  if (mode === "none" || mode === "exempt") {
+    if (cgst || sgst || igst) {
+      return {
+        gstRate: 0,
+        error:
+          mode === "exempt"
+            ? "This row is Exempt / zero-rated, so CGST, SGST and IGST must all be 0."
+            : "No GST applies to this row (No GST, or the issuing company does not charge GST), so CGST, SGST and IGST must all be 0.",
+      };
+    }
+    return { gstRate: 0, error: null };
+  }
+  if (mode === "cgst_sgst") {
+    if (igst) return { gstRate: 0, error: "Place of supply is the issuing company's own state: use CGST + SGST, and leave IGST 0." };
+    if (cgst !== sgst) return { gstRate: 0, error: `CGST (${cgst}%) and SGST (${sgst}%) must be equal.` };
+    const total = round2(cgst + sgst);
+    if (!rates.includes(total)) {
+      return { gstRate: 0, error: `CGST + SGST = ${total}%, which is not a GST rate (0, 5, 12, 18 or 28).` };
+    }
+    return { gstRate: total, error: null };
+  }
+  // igst
+  if (cgst || sgst) return { gstRate: 0, error: "Place of supply is another state (or not given): use IGST only, and leave CGST and SGST 0." };
+  if (!rates.includes(igst)) return { gstRate: 0, error: `IGST ${igst}% is not a GST rate (0, 5, 12, 18 or 28).` };
+  return { gstRate: igst, error: null };
+}

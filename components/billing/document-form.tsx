@@ -71,6 +71,8 @@ export interface FormProduct {
   code: string | null;
   /** Billing group code (WKS, OS, RENT…); null → MISC (0273). */
   billingCode?: string | null;
+  /** "product" or "service" — which tab lists it (0273). Missing → product. */
+  itemType?: "product" | "service";
   description: string | null;
   sacCode: string | null;
   defaultRate: string | null;
@@ -106,7 +108,6 @@ interface Props {
   products: FormProduct[];
   terms: FormTerm[];
   sacCodes: FormSac[];
-  serviceDescriptions: string[];
   /** True when the row is already numbered — the type can no longer change. */
   locked?: boolean;
 }
@@ -119,7 +120,6 @@ export function BillingDocumentForm({
   products,
   terms,
   sacCodes,
-  serviceDescriptions,
   locked = false,
 }: Props) {
   const router = useRouter();
@@ -215,21 +215,22 @@ export function BillingDocumentForm({
   // ── Product or service ───────────────────────────────────────────────────
   // Held per line in the browser only; the saved line is the same either way.
   const [kinds, setKinds] = React.useState<Record<string, "product" | "service">>({});
-  const lineKind = (l: LineState): "product" | "service" =>
-    kinds[l.key] ?? (l.productId ? "product" : "service");
+  // BOTH TABS READ ADMIN › PRODUCTS (0273): items typed "service" are the
+  // Service tab, everything else the Product tab. Nothing typed by hand.
+  const productItems = React.useMemo(() => products.filter((p) => p.itemType !== "service"), [products]);
+  const serviceItems = React.useMemo(() => products.filter((p) => p.itemType === "service"), [products]);
+  const lineKind = (l: LineState): "product" | "service" => {
+    const chosen = kinds[l.key];
+    if (chosen) return chosen;
+    if (!l.productId) return "service";
+    return products.find((p) => p.id === l.productId)?.itemType === "service" ? "service" : "product";
+  };
   function setLineKind(index: number, kind: "product" | "service") {
     const l = form.lines[index];
     if (!l || lineKind(l) === kind) return;
     setKinds((k) => ({ ...k, [l.key]: kind }));
     // Switching clears what the other list put on the line.
     setLine(index, { productId: null, code: "", name: "", description: "" });
-  }
-  const serviceOptions = React.useMemo(
-    () => [...new Set(serviceDescriptions.map((d) => d.trim()).filter(Boolean))],
-    [serviceDescriptions],
-  );
-  function pickService(index: number, value: string) {
-    setLine(index, { productId: null, code: "", name: value, description: value });
   }
 
   // ── Product selection fills the line ─────────────────────────────────────
@@ -729,20 +730,34 @@ export function BillingDocumentForm({
                     /* SERVICE — the service, then the same SAC · Quantity ·
                        Unit · Rate · Discount % · GST % row a product line has. */
                     <>
-                      <Field label="Service">
-                        <Select
-                          options={serviceOptions.map((d) => ({ value: d, label: d }))}
-                          value={serviceOptions.includes(line.description) ? line.description : ""}
-                          onValueChange={(v) => pickService(i, v)}
-                          placeholder={
-                            serviceOptions.length === 0
-                              ? "No service descriptions yet — type one on the line"
-                              : "Search services…"
-                          }
-                          searchable
-                          ariaLabel={`Service for line ${i + 1}`}
-                        />
-                      </Field>
+                      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,140px)] gap-3 max-md:grid-cols-1">
+                        <Field label="Service">
+                          <Select
+                            options={serviceItems.map((p) => ({
+                              value: p.id,
+                              label: p.code ? `${p.code} · ${productFullName(p)}` : productFullName(p),
+                            }))}
+                            value={line.productId ?? ""}
+                            onValueChange={(v) => pickProduct(i, v || null)}
+                            placeholder={
+                              serviceItems.length === 0
+                                ? "No services yet — add them in Admin › Products (Type: Service)"
+                                : "Search services…"
+                            }
+                            searchable
+                            ariaLabel={`Service for line ${i + 1}`}
+                          />
+                        </Field>
+                        <Field label="Billing code">
+                          <input
+                            className={`${INPUT} bg-surface-soft font-bold`}
+                            value={billingCodeFor(products.find((p) => p.id === line.productId)?.billingCode)}
+                            readOnly
+                            tabIndex={-1}
+                            aria-readonly="true"
+                          />
+                        </Field>
+                      </div>
 
                       <div
                         className={`mt-3 grid gap-3 max-lg:grid-cols-3 max-md:grid-cols-2 ${
@@ -816,13 +831,13 @@ export function BillingDocumentForm({
                           editable for this one document. */}
                       <Field label="Product">
                         <Select
-                          options={products.map((p) => ({
+                          options={productItems.map((p) => ({
                             value: p.id,
                             label: p.code ? `${p.code} · ${productFullName(p)}` : productFullName(p),
                           }))}
                           value={line.productId ?? ""}
                           onValueChange={(v) => pickProduct(i, v || null)}
-                          placeholder={products.length === 0 ? "No products in the product master" : "Search products…"}
+                          placeholder={productItems.length === 0 ? "No products in the product master" : "Search products…"}
                           searchable
                           ariaLabel={`Product for line ${i + 1}`}
                         />
