@@ -290,8 +290,31 @@ function ProfileCard({
   // The card is titled by the LEGAL NAME once one is entered.
   const title = values.legalName.trim() || card.displayName;
   const [uploading, setUploading] = React.useState(false);
+  const logoInput = React.useRef<HTMLInputElement>(null);
 
   async function uploadLogo(file: File) {
+    // A LOGO, not a photo: PNG/JPG, small file, small pixel size. Checked here
+    // for a friendly message; the server re-checks type and size.
+    if (!LOGO_TYPES.includes(file.type)) {
+      fireToast({ message: "Choose a PNG or JPG image.", type: "error" });
+      return;
+    }
+    if (file.size > LOGO_MAX_BYTES) {
+      fireToast({ message: `That image is ${Math.ceil(file.size / 1024)} KB. A logo must be 500 KB or smaller.`, type: "error" });
+      return;
+    }
+    const dims = await imageSize(file);
+    if (!dims) {
+      fireToast({ message: "That file could not be read as an image.", type: "error" });
+      return;
+    }
+    if (dims.width > LOGO_MAX_PX || dims.height > LOGO_MAX_PX) {
+      fireToast({
+        message: `That image is ${dims.width} × ${dims.height} px. A logo must be at most ${LOGO_MAX_PX} × ${LOGO_MAX_PX} px.`,
+        type: "error",
+      });
+      return;
+    }
     setUploading(true);
     try {
       const form = new FormData();
@@ -434,24 +457,31 @@ function ProfileCard({
                 ) : (
                   <span className="text-[12.5px] text-ink-muted">No logo</span>
                 )}
-                <label
-                  className={`inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-chip px-3 text-[13px] font-bold text-ink-strong ${uploading ? "opacity-60" : ""}`}
+                {/* The picker opens from a button, not a <label>: the card's
+                    fields sit in a <fieldset disabled> until Edit is pressed,
+                    and the button shows that state instead of failing silently. */}
+                <button
+                  type="button"
+                  disabled={!editing || uploading}
+                  onClick={() => logoInput.current?.click()}
+                  title={editing ? "Choose a PNG or JPG logo (max 500 KB, 1000 × 1000 px)" : "Press Edit first"}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-chip px-3 text-[13px] font-bold text-ink-strong disabled:cursor-not-allowed disabled:opacity-50"
                   style={{ boxShadow: "inset 0 0 0 1px var(--color-hairline)" }}
                 >
                   {uploading ? <Loader2 size={14} className="animate-spin" /> : null}
                   {logo ? "Replace image" : "Upload image"}
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg"
-                    className="sr-only"
-                    disabled={uploading}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) void uploadLogo(f);
-                    }}
-                  />
-                </label>
+                </button>
+                <input
+                  ref={logoInput}
+                  type="file"
+                  accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) void uploadLogo(f);
+                  }}
+                />
                 {typedLogo ? (
                   <button
                     type="button"
@@ -466,7 +496,9 @@ function ProfileCard({
                 ) : null}
               </div>
               <span className="mt-1 block text-[11.5px] text-ink-muted">
-                PNG or JPG, up to 1 MB. Printed on this entity&apos;s invoices. Press Save after uploading.
+                {editing
+                  ? "PNG or JPG logo, up to 500 KB and 1000 × 1000 px. Printed on this entity's invoices. Press Save after uploading."
+                  : "Press Edit to upload or change the logo."}
               </span>
             </div>
           </Group>
@@ -735,4 +767,26 @@ function SmallField({
       <input className={INPUT} value={value} onChange={(e) => onChange(e.target.value)} />
     </label>
   );
+}
+
+/** Logo limits (client side; the server re-checks type and size). */
+const LOGO_TYPES = ["image/png", "image/jpeg"];
+const LOGO_MAX_BYTES = 500 * 1024;
+const LOGO_MAX_PX = 1000;
+
+/** An image file's pixel size, or null if it cannot be decoded. */
+function imageSize(file: File): Promise<{ width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new window.Image();
+    img.onload = () => {
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      resolve(null);
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
 }

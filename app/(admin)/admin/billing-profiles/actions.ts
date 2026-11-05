@@ -401,7 +401,7 @@ export async function deleteBillingCompany(
    LOGO UPLOAD (Admin › Billing Profiles)
    ════════════════════════════════════════════════════════════════════════════ */
 
-const LOGO_MAX_BYTES = 1024 * 1024; // 1 MB — a letterhead logo, not a photo
+const LOGO_MAX_BYTES = 500 * 1024; // 500 KB — a letterhead logo, not a photo
 const LOGO_TYPES: Record<string, "png" | "jpg"> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -434,7 +434,7 @@ export async function uploadBillingProfileLogo(form: FormData): Promise<BillingL
   if (!(file instanceof File) || file.size === 0) return { ok: false, error: "Choose an image to upload." };
   const ext = LOGO_TYPES[file.type];
   if (!ext) return { ok: false, error: "The logo must be a PNG or JPG image." };
-  if (file.size > LOGO_MAX_BYTES) return { ok: false, error: "The logo must be 1 MB or smaller." };
+  if (file.size > LOGO_MAX_BYTES) return { ok: false, error: "The logo must be 500 KB or smaller." };
 
   const bytes = Buffer.from(await file.arrayBuffer());
   const path = `${STORED_LOGO_FOLDER}${entitySlug(entityId) || "entity"}/logo/${crypto.randomUUID()}.${ext}`;

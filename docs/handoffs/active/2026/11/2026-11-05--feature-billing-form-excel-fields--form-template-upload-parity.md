@@ -66,7 +66,7 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 
 - Card title shows the profile's **Legal Name**; for the five built-in entities the legal name also replaces the registry display name in `billingEntitiesFrom` (Issuing company dropdown, upload template, upload matching). Payroll/HR names (`lib/hr/entities.ts`) are unchanged.
 - Complete GSTIN now fills **PAN and State** on Billing Profiles; PAN on the billing form's customer block.
-- **Logo upload**: `uploadBillingProfileLogo` (Admin › Billing Profiles, same permission as saving a profile) puts a PNG/JPG ≤ 1 MB in the private `documents` bucket under `billing-profiles/<entity>/logo/` and sets `logo_url` to `storage:<path>`; saved with the profile on Save. Never served publicly: `lib/billing/logo-inline.ts` reads it server-side and inlines it as a data: URL for the profile card, document page, email page, PDF and sheet renderer. `lib/billing/logo-ref.ts` only accepts paths inside that folder.
+- **Logo upload**: `uploadBillingProfileLogo` (Admin › Billing Profiles, same permission as saving a profile; button enabled only in Edit mode; client checks PNG/JPG, ≤ 500 KB, ≤ 1000 × 1000 px) puts a PNG/JPG ≤ 500 KB in the private `documents` bucket under `billing-profiles/<entity>/logo/` and sets `logo_url` to `storage:<path>`; saved with the profile on Save. Never served publicly: `lib/billing/logo-inline.ts` reads it server-side and inlines it as a data: URL for the profile card, document page, email page, PDF and sheet renderer. `lib/billing/logo-ref.ts` only accepts paths inside that folder.
 - No database change for these.
 
 ## Remaining work / next steps
