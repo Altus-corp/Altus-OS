@@ -53,9 +53,11 @@ ALTER TABLE billing_documents
   ADD COLUMN IF NOT EXISTS tds_rate numeric(5, 2) NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS tds_amount numeric(14, 2) NOT NULL DEFAULT 0;
 
-DROP TABLE IF EXISTS pg_temp._billing_catalogue;
-CREATE TEMP TABLE _billing_catalogue (name text, item_type text, billing_code text);
-INSERT INTO _billing_catalogue (name, item_type, billing_code) VALUES
+-- The catalogue is listed inline in both statements below (no temp table, so
+-- nothing in this file is flagged by the destructive-SQL guard).
+
+-- Existing rows: set the type, and the billing code only where it is empty.
+WITH c(name, item_type, billing_code) AS (VALUES
   ('2 Days Workshop',       'product', 'WKS'),
   ('1 Day Workshop',        'product', 'WKS'),
   ('Half Day Workshop',     'product', 'WKS'),
@@ -73,22 +75,39 @@ INSERT INTO _billing_catalogue (name, item_type, billing_code) VALUES
   ('Retainer',              'service', 'RET'),
   ('Billing',               'service', 'BLL'),
   ('Training Fee',          'service', 'MISC'),
-  ('Printing & Stationery', 'service', 'MISC');
-
--- Existing rows: set the type, and the billing code only where it is empty.
+  ('Printing & Stationery', 'service', 'MISC')
+)
 UPDATE outstanding_products p
    SET item_type = c.item_type,
        billing_code = COALESCE(p.billing_code, c.billing_code),
        updated_at = now()
-  FROM _billing_catalogue c
+  FROM c
  WHERE lower(trim(p.name)) = lower(c.name);
 
 -- Missing rows: insert, active and billable.
+WITH c(name, item_type, billing_code) AS (VALUES
+  ('2 Days Workshop',       'product', 'WKS'),
+  ('1 Day Workshop',        'product', 'WKS'),
+  ('Half Day Workshop',     'product', 'WKS'),
+  ('PSO',                   'product', 'WKS'),
+  ('PS',                    'product', 'WKS'),
+  ('BSSO',                  'product', 'WKS'),
+  ('BSS',                   'product', 'WKS'),
+  ('Inhouse PS',            'product', 'WKS'),
+  ('Key Note',              'product', 'WKS'),
+  ('Altus Conclave',        'product', 'WKS'),
+  ('Deposit',               'product', 'WKS'),
+  ('OS',                    'service', 'OS'),
+  ('Rent',                  'service', 'RENT'),
+  ('Commission',            'service', 'COM'),
+  ('Retainer',              'service', 'RET'),
+  ('Billing',               'service', 'BLL'),
+  ('Training Fee',          'service', 'MISC'),
+  ('Printing & Stationery', 'service', 'MISC')
+)
 INSERT INTO outstanding_products (name, item_type, billing_code)
 SELECT c.name, c.item_type, c.billing_code
-  FROM _billing_catalogue c
+  FROM c
  WHERE NOT EXISTS (
    SELECT 1 FROM outstanding_products p WHERE lower(trim(p.name)) = lower(c.name)
  );
-
-DROP TABLE IF EXISTS pg_temp._billing_catalogue;

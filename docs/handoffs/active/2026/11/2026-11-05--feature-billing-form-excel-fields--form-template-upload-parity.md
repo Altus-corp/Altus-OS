@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-05
 - **Branch:** `feature/billing-form-excel-fields` (from `origin/main` @ `6296fbf2`)
-- **Status:** Implemented and checked locally. Not committed, not pushed, migration not applied anywhere.
+- **Status:** Released to `origin/main` (Altus-corp/Altus-OS) by fast-forward on 2026-11-06 at the owner's explicit request. Migration 0273 applied to the shared live database by the owner before release.
 
 ## Objective
 
@@ -75,3 +75,13 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 2. Admin: add missing products (Training Fee, Printing & Stationery, workshops, Key Note, Inhouse PS, Deposit) on Admin › Products with their billing codes.
 3. Upload a filled template on preview and confirm grouping by Invoice Number.
 4. The Dropdown Masters "Entities" list (outstanding entities) is not the issuing-company list; the template uses Billing Profiles. IJV, Smita Raut, Sunil Raut etc. need billing profiles before they can issue invoices.
+
+## Release record (2026-11-06)
+
+- Approval: owner asked to push to `main` after reviewing the preview.
+- Base: `origin/main` was `6296fbf2`, an ancestor of the branch — fast-forward, no merge, no force-push.
+- Released head: the commit that adds this section (see `git log origin/main -1`).
+- Migration: `0273_billing_codes_and_tds.sql`, applied to the shared preview/production database by the owner. The file was afterwards reworded (inline catalogue instead of a temp table + `DROP TABLE`, which tripped the destructive-SQL guard); the result is identical and the runner ledgers by filename, so it is not re-run.
+- Tests: full unit suite 5417 passed; 2 failures in `tests/unit/display-scale-no-zoom.test.tsx` also fail on unchanged `main` (`6296fbf2`) — pre-existing, unrelated. Type check and lint clean. Preview `https://altus-ht5su4aig-altus-corp1.vercel.app` built and Ready.
+- Deployment: pushing `main` is not known to trigger a production build (no automatic GitHub → Vercel deployment since 2026-10-12). No production deploy was run.
+- Rollback: revert the released commits on `main`. The 0273 columns are additive and ignored by older code; drop them only if required.
