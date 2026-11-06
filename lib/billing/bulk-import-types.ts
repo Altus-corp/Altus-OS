@@ -114,6 +114,9 @@ export interface BillingImportRowPreview {
   tax: BillingTaxOption;
   remarks: string | null;
   lineTotal: number;
+  /** Taxable amount and tax of the line — for the valid-rows totals. */
+  amount: number;
+  taxAmount: number;
   errors: string[];
   ok: boolean;
 }

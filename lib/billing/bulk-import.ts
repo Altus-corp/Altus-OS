@@ -179,9 +179,6 @@ export async function parseBillingDocumentsWorkbook(
   };
 
   const rows: BillingImportRowPreview[] = [];
-  let totalAmount = 0;
-  let totalTax = 0;
-  const docGroupKeys = new Set<string>();
 
   for (let r = headerRowIndex + 1; r < matrix.length; r++) {
     const row = matrix[r];
@@ -290,8 +287,6 @@ export async function parseBillingDocumentsWorkbook(
     if (gstCheck.error) errors.push(gstCheck.error);
     const gstRate = gstCheck.gstRate;
     const computed = computeLine({ quantity, rate, discountPct: discountPct || null, gstRate }, mode);
-    totalAmount += computed.amount;
-    totalTax += computed.cgstAmount + computed.sgstAmount + computed.igstAmount;
 
     const preview: BillingImportRowPreview = {
       rowNumber: r + 1,
@@ -325,29 +320,65 @@ export async function parseBillingDocumentsWorkbook(
       tax,
       remarks,
       lineTotal: computed.lineTotal,
+      amount: computed.amount,
+      taxAmount: computed.cgstAmount + computed.sgstAmount + computed.igstAmount,
       errors,
       ok: errors.length === 0,
     };
     rows.push(preview);
-    docGroupKeys.add(groupKeyOf(preview));
   }
 
-  const validCount = rows.filter((x) => x.ok).length;
+  // ── Invoice-level checks ─────────────────────────────────────────────
+  // Rows sharing a group key become ONE document, so two rules apply to the
+  // group, not the row:
+  //   1. A document must total more than zero (generate refuses it otherwise —
+  //      e.g. a "(cancelled)" row at Rs. 0 from an exported register).
+  //   2. If any row of an invoice has an error, the whole invoice is held back,
+  //      rather than issuing it with lines missing.
+  const groups = new Map<string, BillingImportRowPreview[]>();
+  for (const r of rows) {
+    const k = groupKeyOf(r);
+    const g = groups.get(k);
+    if (g) g.push(r);
+    else groups.set(k, [r]);
+  }
+  for (const g of groups.values()) {
+    const total = g.reduce((sum, r) => sum + r.lineTotal, 0);
+    if (g.every((r) => r.ok) && total <= 0) {
+      for (const r of g) {
+        r.errors.push("This invoice totals Rs. 0. A document must be more than zero — remove the row or fix the rate.");
+      }
+    }
+    const bad = g.filter((r) => r.errors.length > 0);
+    if (bad.length > 0) {
+      for (const r of g) {
+        if (r.errors.length === 0) {
+          r.errors.push(`Held back: row ${bad.map((b) => b.rowNumber).join(", ")} of the same invoice has an error.`);
+        }
+      }
+    }
+    for (const r of g) r.ok = r.errors.length === 0;
+  }
+
+  const valid = rows.filter((x) => x.ok);
   return {
     rows,
-    groupedDocumentsCount: docGroupKeys.size,
-    totalAmount,
-    totalTax,
-    validCount,
-    errorCount: rows.length - validCount,
+    groupedDocumentsCount: new Set(valid.map(groupKeyOf)).size,
+    totalAmount: valid.reduce((sum, r) => sum + r.amount, 0),
+    totalTax: valid.reduce((sum, r) => sum + r.taxAmount, 0),
+    validCount: valid.length,
+    errorCount: rows.length - valid.length,
   };
 }
 
 export interface CommitBillingImportResult {
+  /** True only when EVERY invoice in the file was created. */
   ok: boolean;
   documentsCreated: number;
   linesCreated: number;
   allocatedDocNumbers: string[];
+  /** Invoices that could not be created, by their sheet rows. */
+  failed?: { rows: number[]; error: string }[];
   error?: string;
 }
 
@@ -372,12 +403,18 @@ export async function commitBillingDocumentsImport(
   }
 
   const allocatedDocNumbers: string[] = [];
+  const failed: { rows: number[]; error: string }[] = [];
   let totalLinesCreated = 0;
   let documentsCreated = 0;
 
-  try {
-    for (const lines of groups.values()) {
-      const head = lines[0]!;
+  // ONE INVOICE AT A TIME, and one failure does not stop the rest. Each
+  // invoice is saved and generated on its own, so anything created before a
+  // failure is real and numbered — it is reported, never hidden behind a
+  // "0 created" message that invites a second upload and duplicates.
+  for (const lines of groups.values()) {
+    const head = lines[0]!;
+    const rowNumbers = lines.map((l) => l.rowNumber);
+    try {
       const flags = taxFlags(head.tax);
       const input: BillingDocumentParsed = {
         id: null,
@@ -423,29 +460,38 @@ export async function commitBillingDocumentsImport(
       };
 
       const saveRes = await saveBillingDocument(input, actor);
-      if (!saveRes.ok) throw new Error(`Row ${head.rowNumber}: ${saveRes.error}`);
+      if (!saveRes.ok) {
+        failed.push({ rows: rowNumbers, error: saveRes.error });
+        continue;
+      }
+      const genRes = await generateBillingDocument(saveRes.id, actor);
+      if (!genRes.ok) {
+        // Saved but not numbered: it stays as a DRAFT the user can open.
+        failed.push({ rows: rowNumbers, error: `${genRes.error} (kept as a draft)` });
+        continue;
+      }
       documentsCreated++;
       totalLinesCreated += lines.length;
-
-      const genRes = await generateBillingDocument(saveRes.id, actor);
-      if (!genRes.ok) throw new Error(`Row ${head.rowNumber}: ${genRes.error}`);
       allocatedDocNumbers.push(genRes.docNo);
+    } catch (err) {
+      failed.push({ rows: rowNumbers, error: err instanceof Error ? err.message : "Could not create this invoice." });
     }
-
-    return { ok: true, documentsCreated, linesCreated: totalLinesCreated, allocatedDocNumbers };
-  } catch (err) {
-    // Documents created before the failure are kept (each is its own
-    // transaction); report them so nobody re-uploads and duplicates them.
-    const msg = err instanceof Error ? err.message : "Failed to import billing documents.";
-    return {
-      ok: false,
-      documentsCreated,
-      linesCreated: totalLinesCreated,
-      allocatedDocNumbers,
-      error:
-        documentsCreated > 0
-          ? `${msg} — ${documentsCreated} document(s) were already created (${allocatedDocNumbers.join(", ") || "drafts"}). Remove those rows before uploading again.`
-          : msg,
-    };
   }
+
+  const summary = failed
+    .map((f) => `Row${f.rows.length > 1 ? "s" : ""} ${f.rows.join(", ")}: ${f.error}`)
+    .join("; ");
+  return {
+    ok: failed.length === 0,
+    documentsCreated,
+    linesCreated: totalLinesCreated,
+    allocatedDocNumbers,
+    failed,
+    error:
+      failed.length === 0
+        ? undefined
+        : documentsCreated > 0
+          ? `${documentsCreated} created (${allocatedDocNumbers.join(", ")}). ${failed.length} not created — ${summary}. Upload only those rows again.`
+          : `Nothing was created — ${summary}`,
+  };
 }

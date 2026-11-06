@@ -85,3 +85,9 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 - Tests: full unit suite 5417 passed; 2 failures in `tests/unit/display-scale-no-zoom.test.tsx` also fail on unchanged `main` (`6296fbf2`) — pre-existing, unrelated. Type check and lint clean. Preview `https://altus-ht5su4aig-altus-corp1.vercel.app` built and Ready.
 - Deployment: pushing `main` is not known to trigger a production build (no automatic GitHub → Vercel deployment since 2026-10-12). No production deploy was run.
 - Rollback: revert the released commits on `main`. The 0273 columns are additive and ignored by older code; drop them only if required.
+
+## Follow-up after release (2026-11-06): zero-total invoices in bulk upload
+
+- Reported on production (old importer): an exported register row "(cancelled)" at Rs. 0 passed preview, then generate failed with "The document total must be greater than zero". The old commit stops at the first failure but reports 0 created, so earlier invoices in that file may already exist on production — check Billing › Documents before re-uploading.
+- Fix (branch only, not yet on `main`): preview rejects an invoice whose total is Rs. 0 and holds back every row of an invoice when any of its rows has an error; totals/counts in the preview come from valid rows only. Commit continues past a failed invoice, returns `failed` (rows + reason) and the created numbers; the dialog closes after a partial run so the same file is not uploaded twice.
+- Tests: `tests/unit/billing-bulk-import-zero-total.test.ts` (3); billing suites 265 passed.

@@ -71,6 +71,13 @@ export function BillingDocumentsImportModal({
           router.refresh();
           onClose();
           onSuccess?.();
+        } else if (res.documentsCreated > 0) {
+          // PARTLY DONE. The created invoices are real and numbered, so close
+          // the dialog: uploading the same file again would duplicate them.
+          fireToast({ message: res.error || `${res.documentsCreated} created; some rows failed.`, type: "error" });
+          router.refresh();
+          onClose();
+          onSuccess?.();
         } else {
           fireToast({ message: res.error || "Failed to commit import", type: "error" });
         }
