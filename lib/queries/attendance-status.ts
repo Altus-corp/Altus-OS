@@ -421,6 +421,48 @@ interface DayContextInputs {
    * clock (0228). Omitted = grade Saturday against `sched`, as before.
    */
   saturdaySched?: AttendanceSchedule;
+  /**
+   * Last day (YYYY-MM-DD) of the FOLLOWING month to grade as recovery
+   * lookahead — see `recoveryLookaheadThrough`. The context above must cover
+   * these dates too. Omitted = no lookahead, exactly as before.
+   */
+  lookaheadThrough?: string | null;
+}
+
+/**
+ * Calendar days past month end searched for the 3-working-day recovery window.
+ * 14 always holds three working days, even across a weekly off and a festival
+ * week of holidays.
+ */
+const RECOVERY_LOOKAHEAD_DAYS = 14;
+
+/**
+ * How far into the next month a month's grading must look so a short day near
+ * month end can be repaid inside its 3-working-day window (October 2026
+ * policy — see `octoberBalanceRecovery`).
+ *
+ * Null while the month is still running (no next-month day exists yet) and for
+ * months before the policy. Otherwise bounded to YESTERDAY: only a finalized day
+ * can repay, so nothing later is ever read.
+ */
+function recoveryLookaheadThrough(last: string, refTodayISO: string): string | null {
+  if (!isOctoberAttendancePolicyDate(last)) return null;
+  const end = shiftCalendarDay(last, RECOVERY_LOOKAHEAD_DAYS);
+  const yesterday = shiftCalendarDay(refTodayISO, -1);
+  const through = end < yesterday ? end : yesterday;
+  return through > last ? through : null;
+}
+
+/** Holidays for the month plus its lookahead, which may run into next year. */
+async function holidaySetForGrading(
+  year: number,
+  lookaheadThrough: string | null,
+): Promise<Set<string>> {
+  const own = await listHolidayDateSet(year);
+  const nextYear = lookaheadThrough ? Number(lookaheadThrough.slice(0, 4)) : year;
+  if (nextYear === year) return own;
+  const next = await listHolidayDateSet(nextYear);
+  return new Set([...own, ...next]);
 }
 
 /** What an approved leave says about one date: the kind, and whether it covers
@@ -512,17 +554,25 @@ function gradeMonth(
   const joinDay = dateInTz(joinSource, tz);
 
   const days: DayRow[] = [];
+  // The following month's first days, graded by the SAME rules but kept out of
+  // this month's rows and summary: they exist only so a short day near month
+  // end can be repaid inside its 3-working-day window.
+  const lookahead: DayRow[] = [];
   const summary = emptySummary();
   // Live clock "HH:mm" in this employee's tz — used only for the refToday row.
   const nowHHmm = timeInTz(new Date(), tz);
+  const through = dayCtx.lookaheadThrough && dayCtx.lookaheadThrough > last
+    ? dayCtx.lookaheadThrough
+    : last;
 
-  for (const ymd of eachDay(first, last)) {
+  for (const ymd of eachDay(first, through)) {
+    const rowsFor = ymd > last ? lookahead : days;
     const wd = weekdayOfDate(ymd);
     const folded = byDay.get(ymd) ?? { inAt: null, outAt: null, workedMinutes: 0, openInAt: null, autoClosed: false, punches: [] };
 
     // Before the employee joined — not a gradeable day.
     if (ymd < joinDay) {
-      days.push({
+      rowsFor.push({
         logDate: ymd,
         weekday: wd,
         inAt: null,
@@ -606,8 +656,8 @@ function gradeMonth(
         refNow,
       );
     }
-    tally(summary, graded);
-    days.push({
+    if (rowsFor === days) tally(summary, graded);
+    rowsFor.push({
       logDate: ymd,
       weekday: wd,
       inAt: folded.inAt,
@@ -639,18 +689,24 @@ function gradeMonth(
   // than the 3 it would score against a full-timer's 9h. `resolveEffectiveConfig`
   // needs no org settings for this — the daily target comes from the employee's
   // own scheduled span or their worker-type default.
+  const toPolicyDay = (d: DayRow) => ({
+    date: d.logDate,
+    code: d.code,
+    dayValue: d.dayValue,
+    workedMinutes: d.workedMinutes,
+    late: d.late,
+    // The continuous-absence rule concerns Sundays/weekly offs and public
+    // holidays only. Approved leave and comp-off never extend an absence spell.
+    offDay: d.isWeeklyOff || d.code === "H",
+    finalized: !d.future && d.logDate < refTodayISO,
+  });
   const octoberPolicy = emp.workerType === "full_time" && isOctoberAttendancePolicyDate(last)
-    ? octoberPolicyForDays(days.filter((d) => isOctoberAttendancePolicyDate(d.logDate)).map((d) => ({
-        date: d.logDate,
-        code: d.code,
-        dayValue: d.dayValue,
-        workedMinutes: d.workedMinutes,
-        late: d.late,
-        // The continuous-absence rule concerns Sundays/weekly offs and public
-        // holidays only. Approved leave and comp-off never extend an absence spell.
-        offDay: d.isWeeklyOff || d.code === "H",
-        finalized: !d.future && d.logDate < refTodayISO,
-      })))
+    ? octoberPolicyForDays(
+        days.filter((d) => isOctoberAttendancePolicyDate(d.logDate)).map(toPolicyDay),
+        // Next month's first days: a short day at month end is repaid from
+        // them inside the same 3-working-day window as any other day.
+        lookahead.map(toPolicyDay),
+      )
     : null;
   if (octoberPolicy) {
     for (const day of days) {
@@ -749,6 +805,10 @@ export async function getEmployeeMonthStatus(
 
   const tz = emp.timezone || "Asia/Kolkata";
   const { first, last } = monthBounds(year, month);
+  // A closed month also reads the next month's first days, so a short day at
+  // month end can be repaid inside its recovery window.
+  const lookaheadThrough = recoveryLookaheadThrough(last, refTodayISO);
+  const rangeEnd = lookaheadThrough ?? last;
   const rows = await db
     .select({
       logDate: attendanceLogs.logDate,
@@ -764,16 +824,16 @@ export async function getEmployeeMonthStatus(
         eq(attendanceLogs.employeeId, employeeId),
         // Include one day either side so a session that starts before/ends after
         // this month can still allocate its midnight-split minutes correctly.
-        between(attendanceLogs.logDate, shiftCalendarDay(first, -1), shiftCalendarDay(last, 1)),
+        between(attendanceLogs.logDate, shiftCalendarDay(first, -1), shiftCalendarDay(rangeEnd, 1)),
       ),
     );
 
   // Phase-B calendar/leave/comp-off context. `listHolidayDateSet` is per
-  // calendar year; a month is always within one year so `year` is correct.
+  // calendar year; the lookahead may cross into the next one (December).
   const [holidaySet, leaves, compOff, remoteByEmp] = await Promise.all([
-    listHolidayDateSet(year),
-    listEmployeeLeaveForRange([employeeId], first, last),
-    getCompOffMapForRange([employeeId], first, last),
+    holidaySetForGrading(year, lookaheadThrough),
+    listEmployeeLeaveForRange([employeeId], first, rangeEnd),
+    getCompOffMapForRange([employeeId], first, rangeEnd),
     // Display only, and fail-soft: a remote-work read that hiccups costs the
     // calendar a badge, never the month's grading or anybody's pay.
     approvedRemoteWorkMapForRange([employeeId], first, last).catch(
@@ -791,6 +851,7 @@ export async function getEmployeeMonthStatus(
     converted: compOff.convertedByEmp.get(employeeId) ?? new Set<string>(),
     redeemed: compOff.redeemedByEmp.get(employeeId) ?? new Set<string>(),
     remote: remoteByEmp.get(employeeId) ?? new Map<string, RemoteWorkMode>(),
+    lookaheadThrough,
   });
 }
 
@@ -849,6 +910,9 @@ export async function getMonthDashboard(
   filters?: MonthDashboardFilters,
 ): Promise<DashboardRow[]> {
   const { first, last } = monthBounds(year, month);
+  // See getEmployeeMonthStatus: a closed month reads its recovery lookahead.
+  const lookaheadThrough = recoveryLookaheadThrough(last, refTodayISO);
+  const rangeEnd = lookaheadThrough ?? last;
 
   // First batch: things that DON'T need the employee-id list — org settings,
   // the roster, the month's punches, and the (employee-independent) holiday set.
@@ -896,8 +960,8 @@ export async function getMonthDashboard(
         recordedById: attendanceLogs.recordedById,
       })
       .from(attendanceLogs)
-      .where(between(attendanceLogs.logDate, shiftCalendarDay(first, -1), shiftCalendarDay(last, 1))),
-    listHolidayDateSet(year),
+      .where(between(attendanceLogs.logDate, shiftCalendarDay(first, -1), shiftCalendarDay(rangeEnd, 1))),
+    holidaySetForGrading(year, lookaheadThrough),
   ]);
 
   // Second batch: leave + comp-off need the resolved employee-id list. ONE
@@ -909,8 +973,8 @@ export async function getMonthDashboard(
     CompOffRangeMaps,
     Map<string, Map<string, RemoteWorkMode>>,
   ] = await Promise.all([
-    listEmployeeLeaveForRange(allEmpIds, first, last),
-    getCompOffMapForRange(allEmpIds, first, last),
+    listEmployeeLeaveForRange(allEmpIds, first, rangeEnd),
+    getCompOffMapForRange(allEmpIds, first, rangeEnd),
     approvedRemoteWorkMapForRange(allEmpIds, first, last).catch(
       () => new Map<string, Map<string, RemoteWorkMode>>(),
     ),
@@ -962,6 +1026,7 @@ export async function getMonthDashboard(
       converted: compOff.convertedByEmp.get(p.id) ?? new Set<string>(),
       redeemed: compOff.redeemedByEmp.get(p.id) ?? new Set<string>(),
       remote: remoteByEmp.get(p.id) ?? new Map<string, RemoteWorkMode>(),
+      lookaheadThrough,
     });
 
     // ── PAYROLL VIEW (spec §13) ──────────────────────────────────────────
