@@ -39,6 +39,7 @@ export const BILLING_DOCUMENT_TEMPLATE_HEADERS = [
   "Customer Email", //           AB
   "Customer WhatsApp", //        AC
   "Tax", //                      AD dropdown
+  "Row Check", //                AE AUTO — ✓ OK, or ✗ and the fields whose value is not allowed
 ] as const;
 
 export type BillingTemplateHeader = (typeof BILLING_DOCUMENT_TEMPLATE_HEADERS)[number];
@@ -49,6 +50,7 @@ export const BILLING_TEMPLATE_AUTO_HEADERS: readonly BillingTemplateHeader[] = [
   "Code",
   "Amount (Without GST)",
   "Amount (With GST)",
+  "Row Check",
 ];
 
 /**

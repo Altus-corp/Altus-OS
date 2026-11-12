@@ -100,3 +100,9 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 - Migration: 0273 already applied by the owner (2026-11-05). No other database change.
 - **Rollback**: promote the previous production deployment `https://altus-4lsze0yai-altus-corp1.vercel.app` (dpl_7Utitok6qCzf6dKHGSkNnintTTu4, 2026-11-07) with `vercel promote altus-4lsze0yai-altus-corp1.vercel.app`, then revert the billing commits on `main` if needed. 0273 columns stay (additive, ignored by older code).
 - Open item: invoices possibly created on production by the failed old-importer upload of 2026-11-06 — check Billing › Documents for duplicates.
+
+## Paste guard in the upload template (2026-11-12)
+
+- Excel cannot refuse a paste (a paste replaces the cell's data validation). Owner chose highlight + reject over a macro file.
+- `template-builder.ts`: one rule list (`PASTE_RULES`) drives conditional formatting (cell turns red when its value is not in its dropdown list or outside its number/date range; PAN not 10 characters) and a new locked AUTO column **Row Check** (`✓ OK` or `✗` + the bad fields). The upload ignores Row Check and still rejects those rows itself.
+- Verified in desktop Excel with values written directly (equivalent to a paste). Billing suites 265 passed. Not yet on `main`/production.

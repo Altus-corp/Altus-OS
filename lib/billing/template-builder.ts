@@ -137,6 +137,7 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     "Customer Email": 24,
     "Customer WhatsApp": 16,
     Tax: 20,
+    "Row Check": 34,
   };
   BILLING_DOCUMENT_TEMPLATE_HEADERS.forEach((h, i) => {
     sheet.getColumn(i + 1).width = widths[h];
@@ -202,8 +203,55 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     amountGst: col("Amount (With GST)"),
     tds: col("TDS %"),
     tax: col("Tax"),
+    rowCheck: col("Row Check"),
   };
-  const autoCols = new Set([C.address, C.code, C.amount, C.amountGst]);
+  const autoCols = new Set([C.address, C.code, C.amount, C.amountGst, C.rowCheck]);
+
+  /**
+   * PASTE GUARD. Excel cannot refuse a paste: a paste REPLACES the cell's
+   * dropdown along with its value. So every rule the dropdowns and number
+   * checks enforce is ALSO written as a formula, which a paste cannot remove
+   * (the formulas live in conditional formatting and in the locked Row Check
+   * column). A cell whose value breaks its rule turns red, and Row Check names
+   * it. The upload rejects the same rows server-side.
+   *
+   * Each rule is `bad(r)` → an Excel condition that is TRUE when row r's cell
+   * holds a value that is not allowed. Blank is always allowed here; required
+   * fields are checked by the upload.
+   */
+  const inList = (letter: string, list: string, label: string) => ({
+    letter,
+    label,
+    bad: (r: number) => `AND(${letter}${r}<>"",COUNTIF(${list},${letter}${r})=0)`,
+  });
+  const numberRule = (letter: string, label: string, outOfRange: (ref: string) => string) => ({
+    letter,
+    label,
+    bad: (r: number) => `AND(${letter}${r}<>"",OR(NOT(ISNUMBER(${letter}${r})),${outOfRange(`${letter}${r}`)}))`,
+  });
+  const PASTE_RULES = [
+    inList(C.docType, "BillingDocTypes", "Document Type"),
+    inList(C.entity, "BillingEntities", "Issuing Entity"),
+    inList(C.customer, "BillingCustomers", "Customer"),
+    inList(C.pos, "BillingStates", "Place of Supply"),
+    inList(C.product, "BillingProducts", "Product/Service"),
+    inList(C.unit, "BillingUnits", "Unit"),
+    inList(C.tds, "BillingTdsRates", "TDS %"),
+    inList(C.tax, "BillingTaxOptions", "Tax"),
+    numberRule(C.docDate, "Document Date", () => "FALSE"),
+    numberRule(C.dueDate, "Due Date", () => "FALSE"),
+    numberRule(C.qty, "Quantity", (x) => `${x}<=0`),
+    numberRule(C.rate, "Rate", (x) => `${x}<0`),
+    numberRule(C.discount, "Discount %", (x) => `OR(${x}<0,${x}>100)`),
+    numberRule(C.cgst, "CGST %", (x) => `OR(${x}<0,${x}>28)`),
+    numberRule(C.sgst, "SGST %", (x) => `OR(${x}<0,${x}>28)`),
+    numberRule(C.igst, "IGST %", (x) => `OR(${x}<0,${x}>28)`),
+    {
+      letter: C.pan,
+      label: "Customer PAN",
+      bad: (r: number) => `AND(${C.pan}${r}<>"",LEN(${C.pan}${r})<>10)`,
+    },
+  ];
   const lastCol = BILLING_DOCUMENT_TEMPLATE_HEADERS.length;
 
   for (let r = DATA_START; r <= DATA_END; r++) {
@@ -335,6 +383,13 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
       `IF(OR(${C.qty}${r}="",${C.rate}${r}=""),"",ROUND(${C.qty}${r}*${C.rate}${r}*(1-N(${C.discount}${r})/100),2))`,
       '"Rs. "#,##0.00',
     );
+    // ROW CHECK — names every field in this row that breaks its rule.
+    {
+      const parts = PASTE_RULES.map((rule) => `IF(${rule.bad(r)},"${rule.label}; ","")`).join("&");
+      const blankRow = `AND(${C.docType}${r}="",${C.entity}${r}="",${C.customer}${r}="",${C.product}${r}="")`;
+      auto(C.rowCheck, `IF(${blankRow},"",IF((${parts})="","✓ OK","✗ "&${parts}))`);
+      at(C.rowCheck).alignment = { horizontal: "left", vertical: "middle", wrapText: true };
+    }
     // Recalculated by the server on upload; shown here so the sheet adds up.
     auto(
       C.amountGst,
@@ -358,6 +413,31 @@ export async function buildBillingDocumentTemplate(): Promise<ArrayBuffer> {
     "Invoice Number",
     "Use the same value on several rows to put them on ONE invoice (e.g. 1, 1, 2). The real invoice number is assigned automatically.",
   );
+
+  // Red cells: one conditional-format rule per checked column, written for
+  // the first data row with relative references (Excel shifts them per row).
+  const RED: Partial<ExcelJS.Style> = {
+    fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFECACA" } },
+    font: { color: { argb: "FF991B1B" }, bold: true },
+  };
+  PASTE_RULES.forEach((rule, i) => {
+    sheet.addConditionalFormatting({
+      ref: `${rule.letter}${DATA_START}:${rule.letter}${DATA_END}`,
+      rules: [{ type: "expression", priority: i + 1, formulae: [rule.bad(DATA_START)], style: RED }],
+    });
+  });
+  sheet.addConditionalFormatting({
+    ref: `${C.rowCheck}${DATA_START}:${C.rowCheck}${DATA_END}`,
+    rules: [
+      {
+        type: "expression",
+        priority: PASTE_RULES.length + 1,
+        formulae: [`LEFT(${C.rowCheck}${DATA_START},1)="✗"`],
+        style: RED,
+      },
+    ],
+  });
+  note("Row Check", "✓ OK, or ✗ and the fields holding a value that is not allowed (e.g. pasted text that is not in the dropdown). Rows with ✗ are rejected on upload.");
 
   await sheet.protect("", {
     selectLockedCells: true,
