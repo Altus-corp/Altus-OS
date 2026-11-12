@@ -27,7 +27,7 @@ import {
   sanitizePctTyping,
   splitTotalMessage,
 } from "@/lib/incentive/split";
-import { defaultIncentiveAmount, incentiveLabel } from "@/lib/incentive-amount";
+import { defaultIncentiveAmount, incentiveApprovalAmount, incentiveLabel } from "@/lib/incentive-amount";
 
 /**
  * New Incentive Request — the form rules the dialog shows and the server
@@ -640,5 +640,22 @@ describe("migration 0229", () => {
     expect(sql).toMatch(/jsonb_array_length\(split\) BETWEEN 2 AND 5/);
     expect(sql).not.toMatch(/\bNOT NULL\b/);
     expect(sql).not.toMatch(/DROP (TABLE|COLUMN)|DELETE FROM|TRUNCATE/i);
+  });
+});
+
+describe("Admin → Approvals shows the same incentive amount as Incentive → Requests", () => {
+  it("falls back to the scheme default when no amount has been recorded", () => {
+    expect(incentiveApprovalAmount(0, "sales_pitch", {})).toBe(250);
+    expect(incentiveApprovalAmount(0, "bss_conversion", { conversion: "1st Attempt" })).toBe(1000);
+    expect(incentiveApprovalAmount(0, "client_happiness", { happiness_type: "Interview" })).toBe(100);
+  });
+
+  it("uses the amount a Super Admin recorded when there is one", () => {
+    expect(incentiveApprovalAmount(400, "sales_pitch", {})).toBe(400);
+  });
+
+  it("keeps per-batch schemes at 0 until an admin records an amount", () => {
+    expect(incentiveApprovalAmount(0, "leads_referrals", {})).toBe(0);
+    expect(incentiveApprovalAmount(1500, "leads_referrals", {})).toBe(1500);
   });
 });

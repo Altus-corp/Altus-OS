@@ -23,6 +23,7 @@ import { sendDocumentTemplate, uploadMedia } from "@/lib/whatsapp/media";
 import { DUMMY_MODE } from "@/lib/db/dummy-dir";
 import { legacyBillKind } from "@/lib/reimbursements/attachment-rules";
 import { hasDatabaseSuperAdminGrant } from "@/lib/security/super-admin-grants";
+import { incentiveApprovalAmount } from "@/lib/incentive-amount";
 
 export const APPROVAL_KINDS = ["attendance", "incentive", "reimbursement", "salary"] as const;
 export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
@@ -144,12 +145,14 @@ export async function listCompensationApprovals(kind?: ApprovalKind): Promise<Ap
     }
   }
   if (wanted.includes("incentive")) {
-    const rows = await db.select({ id: incentiveRequests.id, employeeId: incentiveRequests.employeeId, employeeName: employees.name, createdAt: incentiveRequests.createdAt, type: incentiveRequests.type, status: incentiveRequests.status })
+    const rows = await db.select({ id: incentiveRequests.id, employeeId: incentiveRequests.employeeId, employeeName: employees.name, createdAt: incentiveRequests.createdAt, type: incentiveRequests.type, status: incentiveRequests.status, details: incentiveRequests.details })
       .from(incentiveRequests).innerJoin(employees, eq(incentiveRequests.employeeId, employees.id)).orderBy(desc(incentiveRequests.createdAt));
     for (const row of rows) {
       const approval = byKey.get(`incentive:${row.id}`);
       const sourceStatus = row.status === "approved" || row.status === "rejected" ? row.status : undefined;
-      out.push({ kind: "incentive", subjectId: row.id, employeeId: row.employeeId, employeeName: row.employeeName, periodMonth: row.createdAt.toISOString().slice(0, 7), label: `Incentive request · ${row.type}`, amount: amountOf(approval?.payableAmount), status: approvalStatus(approval ?? (sourceStatus ? { status: sourceStatus } : undefined)), note: approval?.decisionNote ?? null, daily: [] });
+      // Same amount the Incentive → Requests list shows until an admin records one.
+      const amount = incentiveApprovalAmount(amountOf(approval?.payableAmount), row.type, row.details ?? {});
+      out.push({ kind: "incentive", subjectId: row.id, employeeId: row.employeeId, employeeName: row.employeeName, periodMonth: row.createdAt.toISOString().slice(0, 7), label: `Incentive request · ${row.type}`, amount, status: approvalStatus(approval ?? (sourceStatus ? { status: sourceStatus } : undefined)), note: approval?.decisionNote ?? null, daily: [] });
     }
   }
   if (wanted.includes("reimbursement")) {
@@ -276,6 +279,9 @@ export async function markCompensationPaid(input: { kind: ApprovalKind; subjectI
   const row = rows.find((candidate) => candidate.subjectId === input.subjectId);
   if (!row) return { ok: false, error: "Approval item was not found." };
   if (row.status !== "approved") return { ok: false, error: "Only an approved item can be paid." };
+  // An incentive approved on the Incentive page for a per-batch scheme has no
+  // amount yet; never record a ₹0 payment (and receipt) for it.
+  if (row.kind !== "attendance" && row.amount <= 0) return { ok: false, error: "This item has no approved amount yet, so it cannot be paid." };
   const now = new Date();
   // Older approved incentive requests may not have a compensation handoff row
   // yet. Upsert the paid handoff so the audit is never silently skipped.
