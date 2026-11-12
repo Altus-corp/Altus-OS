@@ -2,7 +2,7 @@
 
 - Date: 2026-11-12
 - Work item / branch: `bugfix/admin-approvals-incentive-amount` (from `origin/main` at `7461e3f4`)
-- Status: Implemented locally; not pushed, not deployed.
+- Status: Released to production 2026-11-12 (PR #47, `319ab13a`).
 
 ## Objective
 
@@ -67,3 +67,12 @@ None. No permission or route-guard changes.
 
 Code-only. Rollback = revert the commit. Requires preview verification on
 Admin → Approvals → Incentive before release.
+
+## Production release (2026-11-12)
+
+- PR #47 squash-merged to `main` → `319ab13a` (parent `7461e3f4`; no force-push). CI `test` passed.
+- Preview (manual, non-production): `https://altus-bh7e26836-altus-corp1.vercel.app`.
+- Previous production was `f9b02f89` (ancestor of `main`); `f9b02f89..319ab13a` = one release doc + this fix only.
+- Deployed with `vercel deploy --prod` from a tree identical to `319ab13a` → `https://altus-bpg1bfqj9-altus-corp1.vercel.app` (dpl_9FzTUGLzbaXU9dzSsEbeTF4WANAK), Ready, aliased to `os.altuscorp.in` (HTTP 200).
+- Migrations: none.
+- **Rollback**: `vercel promote altus-4v94oao92-altus-corp1.vercel.app` (previous production, `f9b02f89`), then revert `319ab13a` on `main`.
