@@ -91,3 +91,12 @@ Make the New Billing form (`/billing/documents/new`), the downloadable Excel tem
 - Reported on production (old importer): an exported register row "(cancelled)" at Rs. 0 passed preview, then generate failed with "The document total must be greater than zero". The old commit stops at the first failure but reports 0 created, so earlier invoices in that file may already exist on production — check Billing › Documents before re-uploading.
 - Fix (branch only, not yet on `main`): preview rejects an invoice whose total is Rs. 0 and holds back every row of an invoice when any of its rows has an error; totals/counts in the preview come from valid rows only. Commit continues past a failed invoice, returns `failed` (rows + reason) and the created numbers; the dialog closes after a partial run so the same file is not uploaded twice.
 - Tests: `tests/unit/billing-bulk-import-zero-total.test.ts` (3); billing suites 265 passed.
+
+## Production release (2026-11-12)
+
+- Approval: owner asked to "push this to live" after reviewing preview `https://altus-crd8kljvb-altus-corp1.vercel.app`.
+- `origin/main` had moved to `3a68990a` (attendance #46, no overlapping files). Merged into the branch (`f9b02f89`, no conflicts), re-checked (tsc clean; billing + attendance suites 524 passed), then fast-forwarded `main` `3a68990a..f9b02f89`. No force-push.
+- Deployed `f9b02f89` with `vercel deploy --prod` → `https://altus-4v94oao92-altus-corp1.vercel.app`, now serving `os.altuscorp.in` (Ready). Live site returned HTTP 200; the only log errors were logged-out "invalid session → /login" redirects from the health check.
+- Migration: 0273 already applied by the owner (2026-11-05). No other database change.
+- **Rollback**: promote the previous production deployment `https://altus-4lsze0yai-altus-corp1.vercel.app` (dpl_7Utitok6qCzf6dKHGSkNnintTTu4, 2026-11-07) with `vercel promote altus-4lsze0yai-altus-corp1.vercel.app`, then revert the billing commits on `main` if needed. 0273 columns stay (additive, ignored by older code).
+- Open item: invoices possibly created on production by the failed old-importer upload of 2026-11-06 — check Billing › Documents for duplicates.
