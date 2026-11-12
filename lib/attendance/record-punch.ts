@@ -36,7 +36,10 @@ async function validateNextPunch(employeeId: string, logDate: string, kind: "in"
       .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate, loggedAt: attendanceLogs.loggedAt })
       .from(attendanceLogs)
       .where(eq(attendanceLogs.employeeId, employeeId))
-      .orderBy(desc(attendanceLogs.loggedAt))
+      // Tie-break: on identical timestamps the check-out is last ('out' > 'in'),
+      // so an auto-closed day (out stamped at the in's time) reads as closed.
+      // Matches lib/attendance/punch-order.ts, which the punch screen uses.
+      .orderBy(desc(attendanceLogs.loggedAt), desc(attendanceLogs.kind))
       .limit(1),
   ]);
   const last = lastRows[0] ?? null;
@@ -224,28 +227,41 @@ export async function resolvePunchLogDate(
     return calendarToday;
   }
 
-  if (isEarlyMorningHours(now, tz)) {
-    const yesterday = shiftDateString(calendarToday, -1);
-    // Check if there is an open check-in from yesterday
-    const [lastYesterday] = await db
-      .select({ kind: attendanceLogs.kind })
-      .from(attendanceLogs)
-      .where(and(eq(attendanceLogs.employeeId, employeeId), eq(attendanceLogs.logDate, yesterday)))
-      .orderBy(desc(attendanceLogs.loggedAt))
-      .limit(1);
+  if (!isEarlyMorningHours(now, tz)) return calendarToday;
 
-    if (lastYesterday?.kind === "in") {
-      // Open session from yesterday, attribute checkout (or continuation) to yesterday
-      return yesterday;
-    }
+  // The employee's latest punch overall (same order + tie-break as validateNextPunch).
+  const [last] = await db
+    .select({ kind: attendanceLogs.kind, logDate: attendanceLogs.logDate })
+    .from(attendanceLogs)
+    .where(eq(attendanceLogs.employeeId, employeeId))
+    .orderBy(desc(attendanceLogs.loggedAt), desc(attendanceLogs.kind))
+    .limit(1);
 
-    if (kind === "out") {
-      // An out-punch in the early morning for an overnight worker attributes to yesterday
-      return yesterday;
-    }
+  return pickEarlyMorningLogDate(calendarToday, kind, last ?? null);
+}
+
+/**
+ * Pure date choice for an overnight-permitted punch made before the cutoff.
+ *
+ * A check-out belongs to the SAME date as the check-in it closes. Before this,
+ * every early-morning check-out was filed under yesterday — so a session that
+ * STARTED after midnight (in 00:24, filed today) had its check-out (02:36) filed
+ * under yesterday, and the punch screen kept showing today's session as open.
+ */
+export function pickEarlyMorningLogDate(
+  calendarToday: string,
+  kind: "in" | "out",
+  last: { kind: "in" | "out"; logDate: string } | null,
+): string {
+  const yesterday = shiftDateString(calendarToday, -1);
+  if (last?.kind === "in" && (last.logDate === yesterday || last.logDate === calendarToday)) {
+    // Open session: a check-out closes it on its own date; a check-in made while
+    // yesterday's session is open stays with that shift (validation refuses it anyway).
+    return last.logDate;
   }
-
-  return calendarToday;
+  // No open session. A new check-in after midnight starts today's day. An
+  // unmatched check-out is refused by validateNextPunch regardless of date.
+  return kind === "out" ? yesterday : calendarToday;
 }
 
 /**

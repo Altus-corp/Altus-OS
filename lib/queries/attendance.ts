@@ -2,6 +2,7 @@ import "server-only";
 import { and, desc, eq, gte } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { attendanceLogs, employees } from "@/db/schema";
+import { comparePunches } from "@/lib/attendance/punch-order";
 
 export interface PunchDetail {
   at: Date;
@@ -49,7 +50,7 @@ function foldByDay(rows: RawPunch[]): DayPunches[] {
     if (r.kind === "out" && (!day.out || detail.at > day.out.at)) day.out = detail;
   }
   return [...byDay.values()]
-    .map((day) => ({ ...day, punches: day.punches.sort((left, right) => left.at.getTime() - right.at.getTime()) }))
+    .map((day) => ({ ...day, punches: day.punches.sort(comparePunches) }))
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 

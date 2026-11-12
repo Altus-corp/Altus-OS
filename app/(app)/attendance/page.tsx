@@ -48,6 +48,7 @@ import { getOrgSettings } from "@/lib/queries/org-settings";
 import { getSelfAttendanceSummary } from "@/lib/queries/attendance-summary";
 import { getEmployeeMonthStatus } from "@/lib/queries/attendance-status";
 import { getWeekReportState } from "@/lib/attendance/week-report";
+import { latestPunch } from "@/lib/attendance/punch-order";
 import { WeekLossDialog } from "@/components/attendance/week-loss-dialog";
 import { weekLossAckGateOn } from "@/lib/goals/flag";
 import { listUpcomingHolidays } from "@/lib/queries/upcoming-holidays";
@@ -232,27 +233,31 @@ export default async function AttendancePage({ searchParams }: PageProps) {
 
   const todayRow = myDays.find((d) => d.date === today);
   const todayPunches = todayRow?.punches ?? [];
-  const lastTodayPunch = todayPunches.at(-1) ?? null;
   const lastTodayIn = [...todayPunches].reverse().find((punch) => punch.kind === "in") ?? null;
   const lastTodayOut = [...todayPunches].reverse().find((punch) => punch.kind === "out") ?? null;
   const todayStarts = todayPunches.filter((punch) => punch.kind === "in").length;
   const todayEnds = todayPunches.filter((punch) => punch.kind === "out").length;
   const completedPairs = Math.min(todayStarts, todayEnds);
-  const latestKnownPunch = myDays.flatMap((day) => day.punches).sort((left, right) => right.at.getTime() - left.at.getTime())[0] ?? null;
-  const nextPunchKind: "in" | "out" = (lastTodayPunch ?? latestKnownPunch)?.kind === "in" ? "out" : "in";
+  // The TRUE latest punch by time across the loaded window — the same punch the
+  // server's validateNextPunch reads, with the same tie-break (an auto-closed
+  // day's check-out shares its check-in's timestamp and must count as last).
+  // Deliberately NOT "today's punches first": an overnight check-out is filed
+  // under the shift's start date, so today's rows alone can show an open
+  // session the server already considers closed.
+  const latestKnownPunch = latestPunch(
+    myDays.flatMap((day) => day.punches.map((punch) => ({ ...punch, date: day.date }))),
+  );
+  const nextPunchKind: "in" | "out" = latestKnownPunch?.kind === "in" ? "out" : "in";
+  // The open session's check-in — today's, or one carried over from before midnight.
+  const openInPunch = nextPunchKind === "out" ? latestKnownPunch : null;
   const firstName = me.name.split(" ")[0] ?? me.name;
 
   // Most recent punch across the loaded window → "Last punch" line in the hero.
-  let lastPunchLabel: string | null = null;
-  for (const d of myDays) {
-    const punch = d.punches.at(-1) ?? null;
-    const latest = punch ? { p: punch, kind: punch.kind } : null;
-    if (latest) {
-      const when = d.date === today ? "today" : labelForDate(d.date);
-      lastPunchLabel = `${latest.kind === "in" ? "Check-in" : "Check-out"} · ${when} at ${formatTimeInTz(latest.p.at, tz)}`;
-      break;
-    }
-  }
+  const lastPunchLabel: string | null = latestKnownPunch
+    ? `${latestKnownPunch.kind === "in" ? "Check-in" : "Check-out"} · ${
+        latestKnownPunch.date === today ? "today" : labelForDate(latestKnownPunch.date)
+      } at ${formatTimeInTz(latestKnownPunch.at, tz)}`
+    : null;
 
   // Location-only geofence: the punch control stays disabled until the browser
   // reports a GPS fix; when office coords are set the server rejects any fix
@@ -300,7 +305,13 @@ export default async function AttendancePage({ searchParams }: PageProps) {
   const punchCard = (
     <PunchCard
       todayLabel={labelForDate(today)}
-      inLabel={lastTodayIn ? formatTimeInTz(lastTodayIn.at, tz) : null}
+      inLabel={
+        openInPunch
+          ? formatTimeInTz(openInPunch.at, tz)
+          : lastTodayIn
+            ? formatTimeInTz(lastTodayIn.at, tz)
+            : null
+      }
       outLabel={lastTodayOut ? formatTimeInTz(lastTodayOut.at, tz) : null}
       nextKind={nextPunchKind}
       completedPairs={completedPairs}
