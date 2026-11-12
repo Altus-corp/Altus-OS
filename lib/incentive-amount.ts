@@ -45,6 +45,22 @@ export function defaultIncentiveAmount(
   }
 }
 
+/**
+ * The one amount both incentive screens show for a request: the amount a
+ * Super Admin recorded on Admin → Approvals when there is one, otherwise the
+ * scheme default the Incentive → Requests list shows. A recorded ₹0 is treated
+ * as "not recorded" so it never hides the scheme default. Per-batch schemes
+ * (Leads / Referrals, Breakthrough Idea, Employment Referral) stay at 0 until
+ * an admin records an amount.
+ */
+export function incentiveApprovalAmount(
+  recordedAmount: number,
+  type: IncentiveType,
+  d: Record<string, string>,
+): number {
+  return recordedAmount > 0 ? recordedAmount : defaultIncentiveAmount(type, d);
+}
+
 /** Short display label for a request (the scheme it maps to). */
 export function incentiveLabel(type: IncentiveType, d: Record<string, string>): string {
   switch (type) {
