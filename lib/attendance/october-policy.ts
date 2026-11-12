@@ -60,14 +60,50 @@ function isOrdinary(day: OctoberPolicyDay): boolean {
   return !day.offDay && ["P", "H/D", "A"].includes(day.code);
 }
 
+/** Codes that are never a scheduled working day: weekly off, holiday (worked
+ *  or not) and the before-joining sentinel. */
+const NON_WORKING_CODES = new Set(["W/O", "H", "HP", "H-H/D", "–"]);
+
 /**
- * Allocate surplus only once, oldest shortage first.  An opportunity is a
- * finalized attended ordinary working day; absences and days off neither spend
- * nor consume an opportunity.  The next three attended opportunities are used
- * so an absence cannot erase the employee's three chances to attend.
+ * A scheduled working day on the company calendar — the unit the recovery
+ * window is counted in. Unlike `isOrdinary` this is TRUE for an absence and for
+ * a day on leave: the window is the next three working days, strictly, whether
+ * or not the employee turned up for them.
  */
-export function octoberBalanceRecovery(days: readonly OctoberPolicyDay[]): Set<string> {
-  const rows = [...days].filter((d) => d.finalized).sort((a, b) => a.date.localeCompare(b.date));
+function isWorkingDay(day: OctoberPolicyDay): boolean {
+  return !day.offDay && !NON_WORKING_CODES.has(day.code);
+}
+
+/** How many working days after a short day may repay it. */
+export const OCTOBER_RECOVERY_WINDOW_DAYS = 3;
+
+/**
+ * Allocate surplus only once, oldest shortage first.
+ *
+ * THE WINDOW IS STRICT: a short day may be repaid only from the next three
+ * scheduled WORKING days (weekly offs and holidays are skipped). An absence or
+ * a leave day inside the window still uses up one of the three — it simply has
+ * no surplus to give.
+ *
+ * THE WINDOW CROSSES MONTH END. `lookahead` carries the first working days of
+ * the FOLLOWING month, so a short 31 October is repaid from 2–4 November exactly
+ * as a short 10 October is repaid from 11–13 October. Lookahead days are only
+ * ever surplus SOURCES: they are never themselves recovered here (that is the
+ * next month's own grading), and lending surplus to this month leaves their own
+ * month's hours untouched.
+ *
+ * A window that has not fully elapsed yet only sees its finalized days, so a
+ * shortage stays unrecovered until enough surplus has actually been worked —
+ * and once the three days are past, the outcome no longer changes.
+ */
+export function octoberBalanceRecovery(
+  days: readonly OctoberPolicyDay[],
+  lookahead: readonly OctoberPolicyDay[] = [],
+): Set<string> {
+  const own = new Set(days.map((d) => d.date));
+  const rows = [...days, ...lookahead.filter((d) => !own.has(d.date))]
+    .filter((d) => d.finalized)
+    .sort((a, b) => a.date.localeCompare(b.date));
   const recovered = new Set<string>();
   const surplus = new Map<string, number>();
 
@@ -90,6 +126,8 @@ export function octoberBalanceRecovery(days: readonly OctoberPolicyDay[]): Set<s
 
   for (let i = 0; i < rows.length; i += 1) {
     const short = rows[i]!;
+    // Lookahead days belong to next month: they lend surplus, never borrow it.
+    if (!own.has(short.date)) continue;
     // Any ordinary day with at least 7.5h (OCTOBER_RECOVERABLE_MINUTES) and under 9h (540m) is eligible for 3-day recovery
     const isRecoverableShortage = isOrdinary(short) &&
       short.workedMinutes >= OCTOBER_RECOVERABLE_MINUTES &&
@@ -98,9 +136,13 @@ export function octoberBalanceRecovery(days: readonly OctoberPolicyDay[]): Set<s
     let remaining = OCTOBER_FULL_DAY_MINUTES - short.workedMinutes;
     let opportunities = 0;
     const allocations: Array<{ date: string; minutes: number }> = [];
-    for (let j = i + 1; j < rows.length && opportunities < 3 && remaining > 0; j += 1) {
+    for (
+      let j = i + 1;
+      j < rows.length && opportunities < OCTOBER_RECOVERY_WINDOW_DAYS && remaining > 0;
+      j += 1
+    ) {
       const candidate = rows[j]!;
-      if (!isOrdinary(candidate) || candidate.workedMinutes <= 0) continue;
+      if (!isWorkingDay(candidate)) continue;
       opportunities += 1;
       const available = surplus.get(candidate.date) ?? 0;
       const used = Math.min(remaining, available);
@@ -138,9 +180,17 @@ export function octoberLongAbsenceUnpaidDates(days: readonly OctoberPolicyDay[])
   return unpaid;
 }
 
-export function octoberPolicyForDays(days: readonly OctoberPolicyDay[]): OctoberPolicyResult {
+/**
+ * `lookahead` = the following month's first days (see `octoberBalanceRecovery`).
+ * They only help repay this month's short days; no outcome, late mark or
+ * absence spell is ever produced for them here.
+ */
+export function octoberPolicyForDays(
+  days: readonly OctoberPolicyDay[],
+  lookahead: readonly OctoberPolicyDay[] = [],
+): OctoberPolicyResult {
   const ordered = [...days].sort((a, b) => a.date.localeCompare(b.date));
-  const recovered = octoberBalanceRecovery(ordered);
+  const recovered = octoberBalanceRecovery(ordered, lookahead);
   const longAbsence = octoberLongAbsenceUnpaidDates(ordered);
   const outcomes = new Map<string, OctoberDayOutcome>();
   const latePenaltyDates: string[] = [];
