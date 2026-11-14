@@ -24,6 +24,7 @@ import { getSupabaseAdmin, DOCUMENTS_BUCKET } from "@/lib/supabase/admin";
 import { getEntity } from "@/lib/hr/entities";
 import { getLetter } from "./registry";
 import { sendLetterPdfEmail } from "@/lib/email/hr-letter-email";
+import { markInstanceEmailed, markInstanceNotSent, recordLetterEvent } from "@/lib/hr/letters/send-tracking";
 import type { DocKind } from "@/lib/documents/signing";
 import type { LetterSignature } from "./types";
 
@@ -183,6 +184,12 @@ export async function issueRichLetter(
     emailed = sent.ok;
     if (sent.ok) emailedTo = recipientEmail;
   }
+
+  // Sent only when the email actually went; otherwise the letter stays on file
+  // as a draft (see lib/hr/letters/send-tracking.ts).
+  if (emailed) await markInstanceEmailed(instanceId);
+  else await markInstanceNotSent(instanceId);
+  await recordLetterEvent({ kind: emailed ? "sent" : "failed", letterKey: key, recipientEmployeeId: employeeId, actorId: me.id, instanceId });
 
   return { ok: true, instanceId, pdfPath, signatureId, emailed, emailedTo };
 }

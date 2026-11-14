@@ -5,6 +5,8 @@ import { rateLimitOrError } from "@/lib/rate-limit";
 import { getLetter } from "@/lib/hr/letters/registry";
 import type { ContentKind } from "@/lib/hr/letters/rich";
 import { normalizeGender, type Gender } from "@/lib/hr/pronouns";
+import { afterResponse } from "@/lib/after";
+import { recordLetterEvent } from "@/lib/hr/letters/send-tracking";
 
 export const dynamic = "force-dynamic";
 
@@ -32,11 +34,15 @@ interface LetterPdfBody {
   signatory?: "director" | "hr";
   /** Shrink the letter step by step until it fits one A4 page. */
   fitOnePage?: boolean;
+  /** The employee the letter is for, when one is attached in the editor —
+   *  recorded as a DOWNLOAD on their HR Record letter tracker. */
+  employeeId?: string;
 }
 
 /**
  * POST /api/hr/letters/pdf — render a filled HR letter to a downloadable PDF on
- * the selected paying-entity letterhead. Auth-gated; no DB writes (pure export).
+ * the selected paying-entity letterhead. Auth-gated. Its only write is a
+ * DOWNLOAD event for the attached employee's letter tracker (after the response).
  * The heavy pdfkit renderer is imported LAZILY so it stays server-runtime only.
  */
 export async function POST(req: Request): Promise<Response> {
@@ -71,6 +77,15 @@ export async function POST(req: Request): Promise<Response> {
     return new Response("Invalid JSON body", { status: 400 });
   }
 
+  // Record a successful download for the attached employee, after the PDF is
+  // on its way (never slows or fails the download). Only real letter keys.
+  const actorId = me.id;
+  const noteDownload = (key: string | undefined) => {
+    if (!key || !getLetter(key) || typeof body.employeeId !== "string") return;
+    const recipientEmployeeId = body.employeeId;
+    afterResponse(() => recordLetterEvent({ kind: "downloaded", letterKey: key, recipientEmployeeId, actorId }));
+  };
+
   /* ---- Rich ("Edit freely") letters → headless-Chromium renderer ---- */
   if (body.contentKind === "rich" && body.bodyHtml) {
     try {
@@ -81,6 +96,7 @@ export async function POST(req: Request): Promise<Response> {
         fitOnePage: body.fitOnePage === true,
       });
       const filename = safePdfName(body.key);
+      noteDownload(body.key);
       return new Response(new Uint8Array(pdf), {
         headers: {
           "content-type": "application/pdf",
@@ -109,6 +125,7 @@ export async function POST(req: Request): Promise<Response> {
       fitOnePage: body.fitOnePage === true,
     });
     const filename = safePdfName(template.key);
+    noteDownload(template.key);
     return new Response(new Uint8Array(pdf), {
       headers: {
         "content-type": "application/pdf",
