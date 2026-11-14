@@ -2,7 +2,7 @@
 
 - Date: 2026-11-14
 - Work item / branch: `feature/hr-letter-send-tracking` (from `origin/main` at `6c7c46ed`)
-- Status: Implemented and tested locally; preview pending; not in production.
+- Status: Released to production 2026-11-14 (PR #50, `e6231b52`).
 
 ## Objective
 
@@ -85,3 +85,12 @@ routes that already enforce their existing guards.
 
 Code-only. Rollback = revert the commit; events already written stay in
 `activity_logs` and are harmless.
+
+## Production release (2026-11-14)
+
+- PR #50 squash-merged to `main` → `e6231b52` (parent `6c7c46ed`; no force-push). CI `test` passed (6m5s).
+- Preview (manual, non-production): `https://altus-dkihvyy0w-altus-corp1.vercel.app`.
+- Previous production: `https://altus-5ho6fovsc-altus-corp1.vercel.app`, created 2026-11-12 14:36 IST, one minute after #48 merged as `6c7c46ed`; `6c7c46ed..e6231b52` = this PR only.
+- Deployed with `vercel deploy --prod` from a tree identical to `e6231b52` → `https://altus-5b9ty02wb-altus-corp1.vercel.app` (dpl_y2WVQXrGJQxJ72PxVemQqyatT8Cp), Ready, aliased to `os.altuscorp.in` (HTTP 200).
+- Migrations: none.
+- **Rollback**: `vercel promote altus-5ho6fovsc-altus-corp1.vercel.app`, then revert `e6231b52` on `main`. Events already written to `activity_logs` are harmless.
