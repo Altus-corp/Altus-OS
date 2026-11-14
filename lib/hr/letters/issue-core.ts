@@ -20,6 +20,7 @@ import { normalizeGender } from "@/lib/hr/pronouns";
 import { getLetter } from "./registry";
 import { letterDate } from "./roster";
 import { sendLetterPdfEmail } from "@/lib/email/hr-letter-email";
+import { markInstanceEmailed, markInstanceNotSent, recordLetterEvent } from "@/lib/hr/letters/send-tracking";
 import type { DocKind } from "@/lib/documents/signing";
 
 type Result<T = unknown> = ({ ok: true } & T) | { ok: false; error: string };
@@ -261,6 +262,12 @@ export async function issueLetter(
     emailed = sent.ok;
     if (sent.ok) emailedTo = recipientEmail;
   }
+
+  // Sent only when the email actually went; otherwise the letter stays on file
+  // as a draft (see lib/hr/letters/send-tracking.ts).
+  if (emailed) await markInstanceEmailed(instanceId);
+  else await markInstanceNotSent(instanceId);
+  await recordLetterEvent({ kind: emailed ? "sent" : "failed", letterKey: key, recipientEmployeeId: employeeId, actorId: me.id, instanceId });
 
   return { ok: true, instanceId, pdfPath, signatureId, emailed, emailedTo };
 }

@@ -12,6 +12,7 @@ import { getLetter } from "@/lib/hr/letters/registry";
 import { normalizeGender } from "@/lib/hr/pronouns";
 import { letterDate } from "@/lib/hr/letters/roster";
 import { sendLetterPdfEmail } from "@/lib/email/hr-letter-email";
+import { recordLetterEvent } from "@/lib/hr/letters/send-tracking";
 
 export const dynamic = "force-dynamic";
 
@@ -134,6 +135,7 @@ export async function POST(req: Request): Promise<Response> {
     filename: `${template.key}.pdf`,
   });
   if (!res.ok) {
+    await recordLetterEvent({ kind: "failed", letterKey: b.key, recipientEmployeeId: b.employeeId, actorId: me.id });
     return NextResponse.json({
       ok: false,
       error: res.skipped
@@ -141,6 +143,9 @@ export async function POST(req: Request): Promise<Response> {
         : "The email could not be sent. Please try again.",
     });
   }
+
+  // No instance is archived here, so the event is the only record of the send.
+  await recordLetterEvent({ kind: "sent", letterKey: b.key, recipientEmployeeId: b.employeeId, actorId: me.id });
 
   return NextResponse.json({ ok: true, to });
 }

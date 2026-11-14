@@ -771,7 +771,9 @@ export function LetterEditor({
       const r = await fetch("/api/hr/letters/pdf", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
+        // The attached employee lets the server record this download on their
+        // HR Record letter tracker (lib/hr/letters/send-tracking.ts).
+        body: JSON.stringify({ ...payload, employeeId: employeeId || undefined }),
       });
       if (!r.ok) {
         // The route answers 401/429/403/404 as JSON; anything else is a render

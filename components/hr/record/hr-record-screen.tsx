@@ -66,6 +66,8 @@ import {
   type RecordSection,
 } from "@/app/(app)/hr/record/person-records";
 import { getPersonFiles } from "@/app/(app)/hr/record/person-files";
+import { getPersonLetterTracker } from "@/app/(app)/hr/record/letter-tracker";
+import type { LetterTrackerRow } from "@/lib/hr/letters/send-tracking-types";
 import {
   EMPTY_PERSON_FILES,
   type FiledFormRow,
@@ -173,6 +175,8 @@ export function HrRecordScreen({
   const [recordsLoading, setRecordsLoading] = React.useState(false);
   const [files, setFiles] = React.useState<PersonFiles>(EMPTY_PERSON_FILES);
   const [filesLoading, setFilesLoading] = React.useState(false);
+  const [letterTracker, setLetterTracker] = React.useState<LetterTrackerRow[]>([]);
+  const [letterTrackerLoading, setLetterTrackerLoading] = React.useState(false);
   const [query, setQuery] = React.useState("");
 
   const maRef = React.useRef<ManagementAssessmentState | null>(null);
@@ -217,6 +221,7 @@ export function HrRecordScreen({
     setWorkflow(null); setWorkflowLoading(false);
     setRecords(null); setRecordsLoading(false);
     setFiles(EMPTY_PERSON_FILES); setFilesLoading(false);
+    setLetterTracker([]); setLetterTrackerLoading(false);
     if (!id) return;
     setLoading(true);
     // Workflow status (onboarding gate + email/asset provisioning) loads in
@@ -252,6 +257,12 @@ export function HrRecordScreen({
       .then((res) => { if (cidRef.current === id) setFiles(res); })
       .catch(() => { if (cidRef.current === id) setFiles(EMPTY_PERSON_FILES); })
       .finally(() => { if (cidRef.current === id) setFilesLoading(false); });
+    // Which letters this person has been sent / only downloaded / not sent.
+    setLetterTrackerLoading(true);
+    void getPersonLetterTracker(id)
+      .then((res) => { if (cidRef.current === id) setLetterTracker(res.rows); })
+      .catch(() => { if (cidRef.current === id) setLetterTracker([]); })
+      .finally(() => { if (cidRef.current === id) setLetterTrackerLoading(false); });
     try {
       const state = await getManagementAssessment(id);
       maRef.current = state;
@@ -517,6 +528,7 @@ export function HrRecordScreen({
                 title="Letters"
                 sub="Open a letter already issued to this person, or compose a new one - their name & gender are pre-filled."
               >
+                <LetterTracker rows={letterTracker} loading={letterTrackerLoading} candidateId={candidateId} />
                 <IssuedLetters letters={files.letters} loading={filesLoading} />
                 <div className="grid gap-2.5 sm:grid-cols-2">
                   {RECORD_LETTERS.map((l) => (
@@ -1428,6 +1440,115 @@ function SavedFormsList({ forms, loading }: { forms: FiledFormRow[]; loading: bo
  * their signed storage URL. Renders nothing when there are none, so the Letters
  * card looks exactly as it does today for anyone with no letters yet.
  */
+const TRACKER_TONE: Record<LetterTrackerRow["status"], { bg: string; fg: string; label: string }> = {
+  sent: { bg: "color-mix(in srgb, #16a34a 12%, white)", fg: "#15803d", label: "Sent" },
+  downloaded: { bg: "color-mix(in srgb, #2563eb 12%, white)", fg: "#1d4ed8", label: "Downloaded" },
+  not_sent: { bg: "var(--color-surface-soft)", fg: "var(--color-ink-subtle)", label: "Not sent" },
+};
+type TrackerFilter = "all" | LetterTrackerRow["status"];
+
+/**
+ * Every ready letter for this person: Sent / Downloaded / Not sent, with how
+ * many times it was sent or downloaded and the latest date and person.
+ * Source: lib/hr/letters/send-tracking.ts.
+ */
+function LetterTracker({ rows, loading, candidateId }: { rows: LetterTrackerRow[]; loading: boolean; candidateId: string }) {
+  const [filter, setFilter] = React.useState<TrackerFilter>("all");
+  if (loading) {
+    return <p className="mb-3 text-[12.5px] font-semibold text-ink-subtle">Loading letter history…</p>;
+  }
+  if (rows.length === 0) return null;
+
+  const count = (s: LetterTrackerRow["status"]) => rows.filter((r) => r.status === s).length;
+  const shown = filter === "all" ? rows : rows.filter((r) => r.status === filter);
+  const sections = [...new Set(shown.map((r) => r.section))];
+  const chips: { key: TrackerFilter; label: string; n: number }[] = [
+    { key: "all", label: "All", n: rows.length },
+    { key: "sent", label: "Sent", n: count("sent") },
+    { key: "downloaded", label: "Downloaded", n: count("downloaded") },
+    { key: "not_sent", label: "Not sent", n: count("not_sent") },
+  ];
+
+  return (
+    <div className="mb-3 rounded-xl border border-hairline bg-surface-soft p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[10.5px] font-bold uppercase tracking-[0.1em] text-ink-soft">
+          Letter tracker · {count("sent")} of {rows.length} sent
+        </p>
+        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter letters by status">
+          {chips.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              role="tab"
+              aria-selected={filter === c.key}
+              onClick={() => setFilter(c.key)}
+              className={`rounded-pill border px-2.5 py-1 text-[11.5px] font-bold transition-colors ${
+                filter === c.key ? "border-ink-strong bg-ink-strong text-white" : "border-hairline bg-white text-ink-muted hover:bg-surface-soft"
+              }`}
+            >
+              {c.label} · {c.n}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="flex max-h-[420px] flex-col gap-3 overflow-y-auto pr-1">
+        {sections.map((section) => (
+          <div key={section}>
+            <p className="mb-1.5 text-[11px] font-bold text-ink-muted">{section}</p>
+            <ul className="flex flex-col gap-1.5">
+              {shown
+                .filter((r) => r.section === section)
+                .map((r) => {
+                  const tone = TRACKER_TONE[r.status];
+                  return (
+                    <li key={r.key} className="flex flex-wrap items-center gap-2 rounded-lg border border-hairline bg-white px-3 py-2">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-bold text-ink-strong">
+                          <span className="mr-1.5 text-ink-subtle">{r.code}</span>
+                          {r.title}
+                        </span>
+                        <span className="block text-[11.5px] font-semibold text-ink-subtle">
+                          {r.sentCount > 0 && (
+                            <>
+                              Sent ×{r.sentCount}
+                              {r.lastSentAt ? ` · last ${fmtDay(r.lastSentAt)}` : ""}
+                              {r.lastSentBy ? ` by ${r.lastSentBy}` : ""}
+                            </>
+                          )}
+                          {r.sentCount > 0 && r.downloadCount > 0 && "  ·  "}
+                          {r.downloadCount > 0 && (
+                            <>
+                              Downloaded ×{r.downloadCount}
+                              {r.lastDownloadedAt ? ` · last ${fmtDay(r.lastDownloadedAt)}` : ""}
+                            </>
+                          )}
+                          {r.sentCount === 0 && r.downloadCount === 0 && "Never sent"}
+                          {r.failedCount > 0 && (
+                            <span className="text-red-600"> · {r.failedCount} email{r.failedCount === 1 ? "" : "s"} failed</span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="rounded-pill px-2 py-0.5 text-[11px] font-bold" style={{ background: tone.bg, color: tone.fg }}>
+                        {tone.label}
+                      </span>
+                      <Link
+                        href={`/hr/letters/${r.key}?candidate=${candidateId}` as Route}
+                        className="inline-flex items-center gap-1 rounded-pill border border-hairline-strong bg-white px-2.5 py-1 text-[11.5px] font-bold text-ink-strong transition-colors hover:bg-surface-soft"
+                      >
+                        {r.sentCount > 0 ? "Send again" : "Compose"} <ArrowUpRight size={12} />
+                      </Link>
+                    </li>
+                  );
+                })}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function IssuedLetters({ letters, loading }: { letters: LetterFileRow[]; loading: boolean }) {
   if (loading || letters.length === 0) return null;
   return (

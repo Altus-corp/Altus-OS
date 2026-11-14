@@ -12,6 +12,7 @@ import { normalizeGender } from "@/lib/hr/pronouns";
 import { letterDate } from "@/lib/hr/letters/roster";
 import { sendLetterPdfEmail } from "@/lib/email/hr-letter-email";
 import { archiveLetterInstance } from "@/lib/hr/letters/issue-core";
+import { markInstanceEmailed, markInstanceNotSent, recordLetterEvent } from "@/lib/hr/letters/send-tracking";
 import { apiViewDenial } from "@/lib/permissions/api-guard";
 
 export const dynamic = "force-dynamic";
@@ -171,6 +172,9 @@ export async function POST(req: Request): Promise<Response> {
     message: b.message,
   });
   if (!res.ok) {
+    // The letter is on file, but nobody received it: record it as NOT sent.
+    await markInstanceNotSent(archived.instanceId);
+    await recordLetterEvent({ kind: "failed", letterKey: b.key, recipientEmployeeId: b.employeeId, actorId: me.id, instanceId: archived.instanceId });
     return NextResponse.json({
       ok: false,
       error: res.skipped
@@ -178,6 +182,9 @@ export async function POST(req: Request): Promise<Response> {
         : "The email could not be sent. Please try again.",
     });
   }
+
+  await markInstanceEmailed(archived.instanceId);
+  await recordLetterEvent({ kind: "sent", letterKey: b.key, recipientEmployeeId: b.employeeId, actorId: me.id, instanceId: archived.instanceId });
 
   return NextResponse.json({ ok: true, to, instanceId: archived.instanceId });
 }
