@@ -16,9 +16,11 @@ import {
 } from "@/app/(admin)/admin/employees/offboarding-actions";
 import {
   formerAttendanceMonths,
+  PAYMENT_TERM_LABEL,
   type FormerAttendanceMonth,
+  type FormerSalaryMonth,
 } from "@/lib/attendance/former-month";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatInrPaise } from "@/lib/format";
 import { MultiFilter } from "@/components/ui/multi-filter";
 
 /**
@@ -134,6 +136,77 @@ function todayYmd(): string {
 }
 
 /**
+ * SALARY TO BE PAID for the selected month — priced by the same engine as
+ * Generate Salary, counted up to the last working day. The payment term comes
+ * from the worker type: Full Time is paid per day, interns / part-time shifts
+ * per hour, a project retainer as a fixed monthly fee.
+ */
+function FormerSalary({ s }: { s: FormerSalaryMonth }) {
+  const term = PAYMENT_TERM_LABEL[s.basis];
+  const lines: [string, string][] = [];
+  if (s.available) {
+    if (s.basis === "monthly_ctc") {
+      lines.push(["Monthly salary", formatInrPaise(s.monthlyAmount)]);
+      if (s.rate !== null) lines.push(["Per day", formatInrPaise(s.rate)]);
+      if (s.paidUnits !== null) lines.push(["Payable days", num(s.paidUnits)]);
+    } else if (s.basis === "hourly") {
+      lines.push(["Monthly pay at full hours", formatInrPaise(s.monthlyAmount)]);
+      if (s.rate !== null) lines.push(["Per hour", formatInrPaise(s.rate)]);
+      if (s.paidUnits !== null) lines.push(["Hours paid", num(Math.round(s.paidUnits * 100) / 100)]);
+    } else {
+      lines.push(["Monthly fee", formatInrPaise(s.monthlyAmount)]);
+    }
+    lines.push(["Gross", formatInrPaise(s.gross)]);
+    if (s.overtimeAmount > 0) lines.push(["  incl. extra hours", formatInrPaise(s.overtimeAmount)]);
+    if (s.pt > 0) lines.push(["Professional tax", `- ${formatInrPaise(s.pt)}`]);
+    if (s.tds > 0) lines.push(["TDS", `- ${formatInrPaise(s.tds)}`]);
+    if (s.advances > 0) lines.push(["Advance taken", `- ${formatInrPaise(s.advances)}`]);
+    if (s.pendingBalanceIn > 0) lines.push(["Pending from earlier", `+ ${formatInrPaise(s.pendingBalanceIn)}`]);
+  }
+
+  return (
+    <div className="rounded-md border border-[#E2E8F0] bg-white p-2.5 mb-2">
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <span className="text-[10.5px] uppercase tracking-wider font-bold text-[#94A3B8]">Salary</span>
+        <span className="inline-flex rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[11.5px] font-semibold text-[#334155]">
+          Payment term: {term} · {s.workerTypeLabel}
+        </span>
+      </div>
+
+      {s.available ? (
+        <>
+          <dl>
+            {lines.map(([label, value]) => (
+              <div key={label} className="flex justify-between gap-4 py-0.5 text-[12.5px]">
+                <dt className="text-[#64748B] whitespace-pre">{label}</dt>
+                <dd className="text-[#0F172A] tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex justify-between gap-4 border-t border-[#E2E8F0] mt-1.5 pt-1.5">
+            <span className="text-[13px] font-semibold text-[#0F172A]">Salary to be paid</span>
+            <span className="text-[15px] font-bold text-[#0F172A] tabular-nums">{formatInrPaise(s.net)}</span>
+          </div>
+        </>
+      ) : (
+        <p className="text-[12.5px] text-[#64748B]">{s.note ?? "Salary cannot be worked out for this month."}</p>
+      )}
+
+      {s.run && (
+        <p
+          className={`mt-1.5 text-[11.5px] ${s.run.disbursed ? "text-[#15803D]" : "text-[#92400E]"}`}
+          style={{ lineHeight: 1.5 }}
+        >
+          {s.run.disbursed
+            ? `Already marked paid in Salary: ${formatInrPaise(s.run.disbursedAmount ?? s.run.netPayable)}.`
+            : `A salary run is on file for this month: ${formatInrPaise(s.run.netPayable)} (not yet paid).`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * ATTENDANCE for a former employee, one month at a time — for working out
  * their final salary. Read-only; graded by the normal attendance engine and
  * counted only up to the last working day (lib/queries/former-attendance.ts).
@@ -242,6 +315,8 @@ function FormerAttendance({ person }: { person: FormerEmployeeView }) {
             {" · "}
             {data.elapsedGradedDays} days counted. Payable days is the same figure payroll uses.
           </p>
+
+          {data.salary && <FormerSalary s={data.salary} />}
 
           <div className="slim-scroll max-h-64 overflow-y-auto rounded-md border border-[#E2E8F0] bg-white">
             <table className="w-full text-left text-[12.5px]">

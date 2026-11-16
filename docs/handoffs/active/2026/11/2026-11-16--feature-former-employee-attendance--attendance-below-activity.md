@@ -2,7 +2,7 @@
 
 - Date: 2026-11-16
 - Work item / branch: `feature/former-employee-attendance` (from `origin/main` at `fa79d246`)
-- Status: Implemented, tests passing; awaiting preview check and release approval.
+- Status: Implemented and tested; ready for preview and release approval.
 
 ## Objective
 
@@ -26,16 +26,56 @@ an **Attendance** box directly below **Activity**.
 - Read-only. Works for anyone with `employment_status` former/anonymised; no
   employee identifiers are hard-coded.
 
+### Salary section
+
+- **Priced by the same engine as Generate Salary.** `buildMonthInputRow` +
+  `computeForRow`, identical to active payroll runs. Leavers don't appear in
+  `listSalaryProfiles`, so this panel prices them directly.
+- **Payment term by worker type:** Full Time → "Per day", project/remote
+  retainer → "Fixed monthly fee", interns/part-time/shifts → "Hourly".
+- **Hourly rate rule:** An hourly leaver leaving on the 20th who worked every
+  hour should be paid at the full month's rate, not an inflated per-day rate.
+  The rate comes from `fullMonthTargetHours()` (the whole month graded to its
+  end or today if earlier). The number of hours *paid* stops at the last
+  working day.
+- **Salary visibility:** Visible only to admins, super-admins, and Accounts
+  department (via `isFinanceViewer`). Non-finance admins see the attendance
+  counts but not the salary figures.
+- **Paid status:** Shows any existing salary run for the month: "Already marked
+  paid" (green) or "On file but not yet paid" (orange). Prevents double payment
+  of a manually-entered run.
+- **Historical months:** Months before 2026-09 were priced from a frozen HR
+  sheet (via the Salary module) and are skipped here — a note directs viewers
+  to that module instead.
+- **Missing profile / amounts:** If a person has no profile or the profile has
+  no amount for their payment term, a note replaces the figures.
+
 ## Files
 
-- `lib/attendance/former-month.ts` (new) — pure: types, counting, month list.
+- `lib/attendance/former-month.ts` (new) — pure: types (`FormerAttendanceDay`,
+  `FormerAttendanceCounts`, `FormerSalaryMonth`, `FormerAttendanceMonth`),
+  `PAYMENT_TERM_LABEL` (payment term by basis), counting via
+  `summarizeFormerDays`, month list via `formerAttendanceMonths`.
 - `lib/queries/former-attendance.ts` (new, server-only) — loads the employee,
   refuses non-former people, grades via `getEmployeeMonthStatus` +
-  `payrollMonthFor`.
-- `app/(admin)/admin/employees/offboarding-actions.ts` — `getFormerAttendance`
-  server action (`requireAdmin`, same gate as `getFormerActivity`).
-- `components/admin/previous-employees.tsx` — `FormerAttendance` box under Activity.
-- `tests/unit/former-employee-attendance.test.ts` (new).
+  `payrollMonthFor`. Prices via `priceFormerMonth`, which calls the salary
+  builder and engine. Implements `fullMonthTargetHours()` rule for hourly pay.
+- `lib/queries/salary.ts` — refactored: extracted `salaryProfileQuery()` and
+  `toSalaryProfileRow()` mapper to unify the select; added `getSalaryProfileFor()`
+  (read one person's profile whether active or not, for leavers).
+- `lib/salary/generate.ts` — refactored: extracted `toRowPayroll()`,
+  `MonthAttendanceForPay` interface, and `buildMonthInputRow()` async helper so
+  both Generate Salary and the former-employee panel call the same builder and
+  price identically.
+- `app/(admin)/admin/employees/offboarding-actions.ts` — added
+  `getFormerAttendance` server action (`requireAdmin`, includes salary only if
+  `isFinanceViewer`).
+- `components/admin/previous-employees.tsx` — added `FormerSalary` component
+  (shows payment term, monthly/hourly/fixed basis, rate, units, gross,
+  deductions, net, and paid status); added `FormerAttendance` box under
+  Activity with month selector and day table.
+- `tests/unit/former-employee-attendance.test.ts` (new) — 5 tests covering
+  `summarizeFormerDays` and `formerAttendanceMonths`.
 
 ## Database / migrations
 
@@ -44,15 +84,20 @@ the existing grader.
 
 ## Security / access
 
-No permission change. Same `requireAdmin()` gate as the existing Activity box.
-The query returns nothing for current employees, so this is not a new route to
-an active employee's attendance.
+- Attendance: Same `requireAdmin()` gate as the existing Activity box. The query
+  returns nothing for current employees, so this is not a new route to an active
+  employee's attendance.
+- Salary: Visible only via `isFinanceViewer()` (admin + Accounts dept check).
+  Admins and super-admins see the salary figures; regular admins see only the
+  attendance counts. This matches the access to the /salary module.
 
 ## Testing
 
-- `npx vitest run tests/unit/former-employee-attendance.test.ts` — 5/5.
-- With `attendance-status`, `attendance-status-b`, `payroll-month` — 4 files, 53 tests passed.
-- `tsc --noEmit` (NODE_OPTIONS=--max-old-space-size=8192) — passed.
+- `npx vitest run tests/unit/former-employee-attendance.test.ts` — 5/5 passed.
+- Salary / payroll / attendance / former suites (23 files, 475 tests) — all passed.
+- Full unit suite — 419/420 files passed; 2 pre-existing unrelated failures in
+  display-scale-no-zoom.test.tsx (not part of this work).
+- `tsc --noEmit` (NODE_OPTIONS=--max-old-space-size=8192) — no errors.
 - eslint on changed files — clean.
 
 ## Known issues / remaining work
@@ -64,6 +109,9 @@ an active employee's attendance.
 2. If no last working day is on file, the month list ends at the offboarding
    date and days are counted up to today.
 3. View only — corrections still go through the attendance dashboard.
+4. **Professional tax (PT):** PT (₹200) is charged in full in the exit month per
+   the salary engine logic. This is not leaver-specific; it's the existing rule.
+   If that behaviour needs to change for leavers, it's a separate engine fix.
 
 ## Deployment and rollback
 

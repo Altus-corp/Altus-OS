@@ -40,6 +40,44 @@ export interface FormerAttendanceCounts {
   workedMinutes: number;
 }
 
+/** How this person is paid — decided by their worker type (lib/attendance/worker-type.ts). */
+export type FormerPayBasis = "monthly_ctc" | "hourly" | "fixed_fee";
+
+export const PAYMENT_TERM_LABEL: Record<FormerPayBasis, string> = {
+  monthly_ctc: "Per day",
+  hourly: "Hourly",
+  fixed_fee: "Fixed monthly fee",
+};
+
+/**
+ * The month's pay, priced by the same engine as Generate Salary
+ * (`buildMonthInputRow` + `computeForRow`). Rupees.
+ */
+export interface FormerSalaryMonth {
+  /** False when the month cannot be priced here — see `note`. */
+  available: boolean;
+  note: string | null;
+  /** "Full Time", "First Half", … */
+  workerTypeLabel: string;
+  basis: FormerPayBasis;
+  /** Monthly salary (CTC ÷ 12), hourly pay-at-target, or monthly fee. */
+  monthlyAmount: number;
+  /** ₹ per day (per-day basis) or per hour (hourly basis); null for a fixed fee. */
+  rate: number | null;
+  /** Payable days (per day) or paid hours (hourly); null for a fixed fee. */
+  paidUnits: number | null;
+  gross: number;
+  overtimeAmount: number;
+  pt: number;
+  tds: number;
+  advances: number;
+  pendingBalanceIn: number;
+  /** Salary to be paid for this month. */
+  net: number;
+  /** A salary run already generated for this month, if any. */
+  run: { netPayable: number; disbursed: boolean; disbursedAmount: number | null } | null;
+}
+
 export interface FormerAttendanceMonth {
   year: number;
   month: number;
@@ -52,6 +90,8 @@ export interface FormerAttendanceMonth {
   payableDayValue: number;
   /** Days of the month that were counted (joined and not after exit). */
   elapsedGradedDays: number;
+  /** Null when the viewer may not see salaries. */
+  salary?: FormerSalaryMonth | null;
 }
 
 export function emptyFormerCounts(): FormerAttendanceCounts {

@@ -17,6 +17,7 @@ import {
 import { daysInMonth, fyForMonth, todayKeyOf } from "@/lib/salary/period";
 import {
   listSalaryProfiles,
+  type SalaryProfileRow,
   getAttendanceSheetPayableMap,
   sumAdvances,
   lastDisbursedRemainder,
@@ -25,7 +26,7 @@ import { getMonthDashboard } from "@/lib/queries/attendance-status";
 import { getMonthDashboardMerged } from "@/lib/queries/attendance-sheet-report";
 
 import { isPtExempt } from "@/lib/salary/pt-policy";
-import { isHoursPayrollMonth } from "@/lib/attendance/payroll-month";
+import { isHoursPayrollMonth, type EmployeePayrollMonth } from "@/lib/attendance/payroll-month";
 
 /**
  * Attendance-source cutover. Months on/after this use the app's own PUNCH
@@ -182,8 +183,6 @@ export async function assembleMonthInputs(
    */
   now: Date = new Date(),
 ): Promise<MonthInputRow[]> {
-  const dim = daysInMonth(month);
-  const fy = fyForMonth(month);
   const today = todayKeyOf(now);
   const [y, m] = month.split("-").map(Number) as [number, number];
 
@@ -242,22 +241,7 @@ export async function assembleMonthInputs(
     };
     payrollFor = (id) => {
       const pr = payrollById.get(id);
-      if (!pr) return undefined;
-      return {
-        // THE full-timer's pay input (spec §4) — Σ elapsed day-values.
-        payableDayValue: pr.payableDayValue,
-        monthlyTargetHours: pr.targetHours,
-        // Precise hours, kept for reporting beside the money (spec §2).
-        payableHoursRaw: pr.payableMinutesRaw / 60,
-        dailyTargetHours: pr.dailyTargetMinutes / 60,
-        chargeableHalfDays: pr.chargeableHalfDays,
-        latePenaltyHalfDays: pr.latePenaltyHalfDays,
-        unpaidLeaveDays: pr.unpaidLeaveDays,
-        // Before September 2026 this is netted across the month. From September,
-        // `payableHoursForMonth` settles every week separately: long-week hours
-        // never cover a later short week.
-        netSurplusHours: pr.netSurplusMinutes / 60,
-      };
+      return pr ? toRowPayroll(pr) : undefined;
     };
   } else if (month === "2026-07") {
     const dash = await getMonthDashboardMerged(y, m, today);
@@ -271,52 +255,104 @@ export async function assembleMonthInputs(
   const rows: MonthInputRow[] = [];
   for (const p of profiles) {
     const { payableDays, late, workedMinutes } = payableFor(p.employeeId);
-    const payroll = payrollFor(p.employeeId);
-    const payBasis = payBasisFor(p.workerType);
-    // part-timers are hourly and earn below the PT threshold → PT-exempt.
-    const ptExempt = payBasis === "hourly" ? true : isPtExempt({
-      employeeId: p.employeeId,
-      designationName: p.designationName,
-    });
-    const [advances, pendingBalanceIn] = await Promise.all([
-      sumAdvances(p.employeeId, month),
-      lastDisbursedRemainder(p.employeeId, month),
-    ]);
-    // "hasProfile" = there's enough pay config to compute for THIS basis.
-    const hasProfile =
-      payBasis === "hourly" ? hourlyMonthlyAnchor({ annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0 }) > 0
-      : payBasis === "fixed_fee" ? p.monthlyFee > 0
-      : p.annualCtc > 0;
-    rows.push({
-      employeeId: p.employeeId,
-      name: p.name,
-      fy,
-      month,
-      daysInMonth: dim,
-      workingHoursPerDay: p.workingHoursPerDay,
-      annualCtc: p.annualCtc,
-      hasProfile,
-      payroll,
-      input: {
-        annualCtc: p.annualCtc,
+    rows.push(
+      await buildMonthInputRow(p, month, {
         payableDays,
-        daysInMonth: dim,
-        workingHoursPerDay: p.workingHoursPerDay,
-        ptExempt,
-        tdsMonthly: p.tdsMonthly,
+        workedMinutes,
         lateMarksInMonth: applyLate ? late : 0,
-        advances,
-        pendingBalanceIn,
-      },
-      workerType: p.workerType,
-      payBasis,
-      workedMinutes,
-      overtimeThresholdHours: otThresholdFor(p.employeeId),
-      // RAW pay-at-target (null → 0) so the anchor can fall back to CTC/12 only
-      // when it is genuinely unset — the admin's set value always wins.
-      hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0, weeklyTargetHours: p.weeklyTargetHours },
-      feeProfile: { monthlyFee: p.monthlyFee },
-    });
+        payroll: payrollFor(p.employeeId),
+        overtimeThresholdHours: otThresholdFor(p.employeeId),
+      }),
+    );
   }
   return rows;
+}
+
+/** Attendance figures one employee's month contributes to a pay row. */
+export interface MonthAttendanceForPay {
+  payableDays: number;
+  workedMinutes: number;
+  lateMarksInMonth: number;
+  payroll: MonthInputRow["payroll"];
+  overtimeThresholdHours: number | undefined;
+}
+
+/** The payroll view's figures in the shape a pay row carries (spec §13). */
+export function toRowPayroll(pr: EmployeePayrollMonth): NonNullable<MonthInputRow["payroll"]> {
+  return {
+    // THE full-timer's pay input (spec §4) — Σ elapsed day-values.
+    payableDayValue: pr.payableDayValue,
+    monthlyTargetHours: pr.targetHours,
+    // Precise hours, kept for reporting beside the money (spec §2).
+    payableHoursRaw: pr.payableMinutesRaw / 60,
+    dailyTargetHours: pr.dailyTargetMinutes / 60,
+    chargeableHalfDays: pr.chargeableHalfDays,
+    latePenaltyHalfDays: pr.latePenaltyHalfDays,
+    unpaidLeaveDays: pr.unpaidLeaveDays,
+    // Before September 2026 this is netted across the month. From September,
+    // `payableHoursForMonth` settles every week separately: long-week hours
+    // never cover a later short week.
+    netSurplusHours: pr.netSurplusMinutes / 60,
+  };
+}
+
+/**
+ * Build ONE employee's pay row for a month from their profile and attendance.
+ * `assembleMonthInputs` calls this for every active profile; the Previous
+ * employees panel calls it for one leaver, so both price a month identically.
+ * DB reads only (advances, carried-in remainder) — no writes.
+ */
+export async function buildMonthInputRow(
+  p: SalaryProfileRow,
+  month: string,
+  att: MonthAttendanceForPay,
+): Promise<MonthInputRow> {
+  const dim = daysInMonth(month);
+  const fy = fyForMonth(month);
+  const { payableDays, workedMinutes, payroll } = att;
+  const payBasis = payBasisFor(p.workerType);
+  // part-timers are hourly and earn below the PT threshold → PT-exempt.
+  const ptExempt = payBasis === "hourly" ? true : isPtExempt({
+    employeeId: p.employeeId,
+    designationName: p.designationName,
+  });
+  const [advances, pendingBalanceIn] = await Promise.all([
+    sumAdvances(p.employeeId, month),
+    lastDisbursedRemainder(p.employeeId, month),
+  ]);
+  // "hasProfile" = there's enough pay config to compute for THIS basis.
+  const hasProfile =
+    payBasis === "hourly" ? hourlyMonthlyAnchor({ annualCtc: p.annualCtc, monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0 }) > 0
+    : payBasis === "fixed_fee" ? p.monthlyFee > 0
+    : p.annualCtc > 0;
+  return {
+    employeeId: p.employeeId,
+    name: p.name,
+    fy,
+    month,
+    daysInMonth: dim,
+    workingHoursPerDay: p.workingHoursPerDay,
+    annualCtc: p.annualCtc,
+    hasProfile,
+    payroll,
+    input: {
+      annualCtc: p.annualCtc,
+      payableDays,
+      daysInMonth: dim,
+      workingHoursPerDay: p.workingHoursPerDay,
+      ptExempt,
+      tdsMonthly: p.tdsMonthly,
+      lateMarksInMonth: att.lateMarksInMonth,
+      advances,
+      pendingBalanceIn,
+    },
+    workerType: p.workerType,
+    payBasis,
+    workedMinutes,
+    overtimeThresholdHours: att.overtimeThresholdHours,
+    // RAW pay-at-target (null → 0) so the anchor can fall back to CTC/12 only
+    // when it is genuinely unset — the admin's set value always wins.
+    hourlyProfile: { monthlyPayAtTarget: p.monthlyPayAtTargetRaw ?? 0, weeklyTargetHours: p.weeklyTargetHours },
+    feeProfile: { monthlyFee: p.monthlyFee },
+  };
 }

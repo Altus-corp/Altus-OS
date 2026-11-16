@@ -54,14 +54,9 @@ export interface SalaryProfileRow {
   workingHoursPerDay: number;
 }
 
-/**
- * Every active employee with their salary profile (if any) and the
- * designation / paying-entity names. Left-joined so employees without a
- * profile still appear, with annualCtc 0 / tdsMonthly 0 / ptExempt false.
- * Designation + paying-entity FKs live on `employees`.
- */
-export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
-  const rows = await db
+/** The shared select behind every salary-profile read. */
+function salaryProfileQuery() {
+  return db
     .select({
       employeeId: employees.id,
       name: employees.name,
@@ -90,17 +85,18 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
     .from(employees)
     .leftJoin(salaryProfiles, eq(salaryProfiles.employeeId, employees.id))
     .leftJoin(designations, eq(employees.designationId, designations.id))
-    .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id))
-    .where(eq(employees.isActive, true))
-    .orderBy(asc(employees.name));
+    .leftJoin(payingEntities, eq(employees.payingEntityId, payingEntities.id));
+}
 
-  return rows.map((r) => {
-    const schedule = resolveEffectiveConfig({
-      workerType: r.workerType,
-      attFullDayMinutes: r.attFullDayMinutes,
-      weeklyTargetMinutes: r.weeklyTargetMinutes,
-    });
-    return {
+type SalaryProfileDbRow = Awaited<ReturnType<typeof salaryProfileQuery>>[number];
+
+function toSalaryProfileRow(r: SalaryProfileDbRow): SalaryProfileRow {
+  const schedule = resolveEffectiveConfig({
+    workerType: r.workerType,
+    attFullDayMinutes: r.attFullDayMinutes,
+    weeklyTargetMinutes: r.weeklyTargetMinutes,
+  });
+  return {
     employeeId: r.employeeId,
     name: r.name,
     email: r.email,
@@ -124,7 +120,29 @@ export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
     monthlyFee: r.monthlyFee == null ? 0 : Number(r.monthlyFee),
     workingHoursPerDay: schedule.dailyTargetMinutes / 60,
   };
-  });
+}
+
+/**
+ * Every active employee with their salary profile (if any) and the
+ * designation / paying-entity names. Left-joined so employees without a
+ * profile still appear, with annualCtc 0 / tdsMonthly 0 / ptExempt false.
+ * Designation + paying-entity FKs live on `employees`.
+ */
+export async function listSalaryProfiles(): Promise<SalaryProfileRow[]> {
+  const rows = await salaryProfileQuery()
+    .where(eq(employees.isActive, true))
+    .orderBy(asc(employees.name));
+  return rows.map(toSalaryProfileRow);
+}
+
+/**
+ * ONE employee's salary profile, whether or not they are still active — for
+ * a leaver's final pay (Previous employees). Same columns and mapping as
+ * `listSalaryProfiles`, which stays active-only for every payroll run.
+ */
+export async function getSalaryProfileFor(employeeId: string): Promise<SalaryProfileRow | null> {
+  const rows = await salaryProfileQuery().where(eq(employees.id, employeeId)).limit(1);
+  return rows[0] ? toSalaryProfileRow(rows[0]) : null;
 }
 
 export interface AttendancePayableRow {
