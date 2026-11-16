@@ -96,3 +96,16 @@ Live input back to 320. Liveness, hang fixes and threshold unchanged.
 
 Testing: ESLint 0 errors (same 2 warnings), `tsc --noEmit` pass. Needs a real
 webcam check on the preview.
+
+### Blink not captured (same branch, preview review)
+
+Cause: every frame ran the recognition net (slowest step), so frames were
+200–400 ms apart and a ~150 ms blink was usually missed; and the 78% closed
+cut-off was strict for webcam landmarks.
+
+Fix: after a match, most frames run detector + landmarks only (input 224) to
+track the eyes; the face match (input 320 + descriptor) re-runs every 4 frames
+and whenever the last match is older than 1.5 s, so a blink only counts against
+a fresh match. Closed cut-off 0.78 → 0.82 of baseline; baseline rises faster
+(weight 0.5) when eyes read wider, so a squinting first frame cannot pin it low.
+Tests: face-liveness 13/13.

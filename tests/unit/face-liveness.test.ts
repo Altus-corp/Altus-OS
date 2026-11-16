@@ -49,6 +49,15 @@ describe("blink detection against the person's own baseline", () => {
     expect(state.baseline).toBe(0.3);
   });
 
+  it("catches a partly-sampled blink (eyes ~20% down, as webcams usually see it)", () => {
+    expect(run([open(0.3), open(0.3), open(0.24), open(0.3)]).blinked).toBe(true);
+  });
+
+  it("recovers when the first frame was a squint, so a later blink still counts", () => {
+    // First frame 0.2 (squint) then eyes open at 0.3: baseline must rise fast.
+    expect(run([open(0.2), open(0.3), open(0.3), open(0.3), open(0.23), open(0.3)]).blinked).toBe(true);
+  });
+
   it("ignores frames with no eye reading", () => {
     expect(run([open(0.3), { kind: "match", ear: null }, open(0.2), open(0.3)]).blinked).toBe(true);
   });
