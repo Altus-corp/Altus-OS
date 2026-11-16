@@ -109,3 +109,20 @@ and whenever the last match is older than 1.5 s, so a blink only counts against
 a fresh match. Closed cut-off 0.78 → 0.82 of baseline; baseline rises faster
 (weight 0.5) when eyes read wider, so a squinting first frame cannot pin it low.
 Tests: face-liveness 13/13.
+
+### Head turn as alternative liveness + on-screen readout (PR #54)
+
+Blink still not captured on the preview: face-api's 68-point landmarks barely
+move the eyelid points on many webcams, so EAR hardly changes on a real blink.
+`stepLiveness` now also passes on a head turn to one side and back
+(`noseYaw`: nose-tip x between eye centres; turned at ≥0.12 off the learned
+centre, back at ≤0.06). A flat photo tilted keeps the nose centred, so this is
+not easier to spoof than a blink. Prompts updated ("Blink, or turn your head
+slightly and back"). A small mono readout under the match score shows live
+EAR / baseline and turn / 0.12 for diagnosis from a screenshot.
+Tests: face-liveness 21/21.
+
+Known: reference-photo analysis (SSD, cache miss) freezes the page for a few
+seconds on first open per photo per browser origin — each preview URL is a new
+origin, so every new preview pays it. Removing it needs a Web Worker or a
+server-stored reference (owner decision; the latter stores a biometric).

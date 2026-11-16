@@ -3,7 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Loader2, Camera, CheckCircle2, AlertTriangle, X, RefreshCw } from "lucide-react";
-import { INITIAL_LIVENESS, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
+import { INITIAL_LIVENESS, noseYaw, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
 
 /** Detection cadence. Ticks are skipped while a detection is still running, so a
  *  slow PC simply runs as fast as it can; a fast one samples often enough to
@@ -329,6 +329,7 @@ export function FaceVerificationModal({
       // Reset the screen so the next open (next punch, or Retry) starts clean.
       setIsVerifying(false);
       setHasBlinked(false);
+      setLiveReading(null);
       setBlinkPrompt(null);
       setIsMatched(null);
       setMatchScore(null);
@@ -395,6 +396,9 @@ export function FaceVerificationModal({
 
   const [hasBlinked, setHasBlinked] = React.useState<boolean>(false);
   const [blinkPrompt, setBlinkPrompt] = React.useState<string | null>(null);
+  // Live eye / head-turn numbers shown under the match score, so a failed
+  // liveness check can be diagnosed from one screenshot.
+  const [liveReading, setLiveReading] = React.useState<{ ear: number | null; earBase: number | null; turn: number | null } | null>(null);
 
   // Eye Aspect Ratio (EAR) helper to compute eye open/closed ratio from 6 2D landmarks
   function computeEAR(eye: { x: number; y: number }[]) {
@@ -494,15 +498,31 @@ export function FaceVerificationModal({
 
         setIsMatched(true);
         let ear: number | null = null;
+        let yaw: number | null = null;
         if (detection.landmarks) {
-          ear = (computeEAR(detection.landmarks.getLeftEye()) + computeEAR(detection.landmarks.getRightEye())) / 2;
+          const leftEye = detection.landmarks.getLeftEye();
+          const rightEye = detection.landmarks.getRightEye();
+          ear = (computeEAR(leftEye) + computeEAR(rightEye)) / 2;
+          // getNose() is points 27–35; index 3 is the nose tip (point 30).
+          yaw = noseYaw(leftEye, rightEye, detection.landmarks.getNose()[3]);
         }
-        const step = stepLiveness(liveness, { kind: "match", ear });
+        const step = stepLiveness(liveness, { kind: "match", ear, yaw });
         liveness = step.state;
+        setLiveReading({
+          ear,
+          earBase: liveness.baseline,
+          turn: yaw != null && liveness.yawCentre != null ? Math.abs(yaw - liveness.yawCentre) : null,
+        });
 
         if (!step.blinked) {
-          setBlinkPrompt("Please blink your eyes naturally…");
-          setStatusMessage(liveness.eyeWasClosed ? "Eyes closed detected! Now open them…" : "Face matched! Please blink naturally…");
+          setBlinkPrompt("Blink, or turn your head slightly and back…");
+          setStatusMessage(
+            liveness.eyeWasClosed
+              ? "Eyes closed detected! Now open them…"
+              : liveness.headWasTurned
+                ? "Turn detected! Now face the camera again…"
+                : "Face matched! Blink, or turn your head slightly and back…",
+          );
           return;
         }
 
@@ -607,7 +627,7 @@ export function FaceVerificationModal({
           {blinkPrompt && (
             <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-center">
               <div className="flex items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-bold text-black shadow-lg backdrop-blur animate-bounce">
-                <span>👁️ Please blink your eyes to verify liveness</span>
+                <span>👁️ Blink, or turn your head slightly and back</span>
               </div>
             </div>
           )}
@@ -687,9 +707,18 @@ export function FaceVerificationModal({
               <div className="flex items-center gap-1.5">
                 <span>Liveness:</span>
                 <span className={hasBlinked ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
-                  {hasBlinked ? "Blink Verified" : "Waiting for blink"}
+                  {hasBlinked ? "Liveness Verified" : "Waiting for blink / turn"}
                 </span>
               </div>
+            </div>
+          )}
+          {liveReading && (
+            <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+              <span>
+                eyes {liveReading.ear != null ? liveReading.ear.toFixed(3) : "–"} / base{" "}
+                {liveReading.earBase != null ? liveReading.earBase.toFixed(3) : "–"}
+              </span>
+              <span>turn {liveReading.turn != null ? liveReading.turn.toFixed(2) : "–"} / 0.12</span>
             </div>
           )}
 
