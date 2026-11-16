@@ -3,6 +3,15 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Loader2, Camera, CheckCircle2, AlertTriangle, X, RefreshCw } from "lucide-react";
+import { INITIAL_LIVENESS, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
+
+/** Detection cadence. Ticks are skipped while a detection is still running, so a
+ *  slow PC simply runs as fast as it can; a fast one samples often enough to
+ *  catch a natural (100–150 ms) blink. */
+const DETECT_INTERVAL_MS = 80;
+/** TinyFaceDetector input size: the face is close to a webcam, so 224 keeps
+ *  detection accurate while roughly halving the work of 320. */
+const DETECT_INPUT_SIZE = 224;
 
 interface FaceVerificationModalProps {
   isOpen: boolean;
@@ -27,6 +36,7 @@ export function FaceVerificationModal({
   const [isVerifying, setIsVerifying] = React.useState(false);
   const [matchScore, setMatchScore] = React.useState<number | null>(null);
   const [isMatched, setIsMatched] = React.useState<boolean | null>(null);
+  const [retryKey, setRetryKey] = React.useState(0);
 
   React.useEffect(() => {
     setMounted(true);
@@ -40,7 +50,18 @@ export function FaceVerificationModal({
   const streamRef = React.useRef<MediaStream | null>(null);
   const faceapiRef = React.useRef<any>(null);
   const referenceDescriptorRef = React.useRef<Float32Array | null>(null);
-  const animationFrameRef = React.useRef<number | null>(null);
+  const loopRef = React.useRef<number | null>(null);
+  // HANG FIX 1: face checking may only start once BOTH the camera is playing
+  // AND the models + reference face are ready. Whichever finishes last starts
+  // it (maybeStartLoop). Before, the camera usually won the race, the loop saw
+  // no models, returned, and never started — live video, nothing happening.
+  const modelsReadyRef = React.useRef(false);
+  // HANG FIX 2: refs, not state. The modal stays mounted between punches, so a
+  // state flag set during the first punch was still true on the next open and
+  // silently swallowed the verified punch ("Verified! Punching…" forever).
+  const verifyingRef = React.useRef(false);
+  // Bumped on every open; async work from an earlier open checks it and bails.
+  const sessionRef = React.useRef(0);
 
   // Module-level cache so we never recompute the reference descriptor across punch modals
   const descriptorCacheKey = React.useMemo(() => {
@@ -52,6 +73,20 @@ export function FaceVerificationModal({
     if (!isOpen) return;
 
     let isMounted = true;
+    sessionRef.current += 1;
+    const session = sessionRef.current;
+
+    // Every open starts clean — nothing carries over from the previous punch.
+    // (The on-screen state is reset in this effect's cleanup, i.e. on close.)
+    modelsReadyRef.current = false;
+    verifyingRef.current = false;
+    referenceDescriptorRef.current = null;
+
+    function markModelsReady() {
+      if (!isMounted || sessionRef.current !== session) return;
+      modelsReadyRef.current = true;
+      maybeStartLoop();
+    }
 
     // Helper: downscale image to max 480px for lightning-fast neural network inference
     function downscaleImage(img: HTMLImageElement, maxDim = 480): HTMLCanvasElement {
@@ -83,7 +118,7 @@ export function FaceVerificationModal({
         setStatusMessage("Starting camera & loading AI…");
 
         // 1. Immediately launch camera in parallel with AI loading so the hardware view opens instantly
-        const cameraPromise = startCamera();
+        const cameraPromise = startCamera(session);
 
         // 2. Dynamic import to prevent SSR bundling
         const faceapi = await import("@vladmandic/face-api");
@@ -128,10 +163,14 @@ export function FaceVerificationModal({
         if (cachedDescriptor) {
           referenceDescriptorRef.current = cachedDescriptor;
           setHasReferencePhoto(true);
-          await Promise.allSettled([cameraPromise, modelsPromise]);
+          // A model that failed to load must surface as an error, not leave a
+          // loop that fails silently on every frame — so await, not allSettled.
+          await modelsPromise;
+          await cameraPromise;
           if (!isMounted) return;
           setLoadingModels(false);
           setStatusMessage("Look straight at the camera…");
+          markModelsReady();
           return;
         }
 
@@ -220,6 +259,7 @@ export function FaceVerificationModal({
 
         setLoadingModels(false);
         setStatusMessage("Look straight at the camera…");
+        markModelsReady();
       } catch (err: any) {
         if (!isMounted) return;
         console.error("Face model load error:", err);
@@ -232,11 +272,22 @@ export function FaceVerificationModal({
 
     return () => {
       isMounted = false;
+      // Invalidate this open so a camera still starting is released, not attached.
+      sessionRef.current += 1;
       stopCamera();
+      // Reset the screen so the next open (next punch, or Retry) starts clean.
+      setIsVerifying(false);
+      setHasBlinked(false);
+      setBlinkPrompt(null);
+      setIsMatched(null);
+      setMatchScore(null);
+      setModelError(null);
+      setReferencePhotoError(null);
+      setHasReferencePhoto(false);
     };
-  }, [isOpen, profilePhotoUrl, descriptorCacheKey]);
+  }, [isOpen, profilePhotoUrl, descriptorCacheKey, retryKey]);
 
-  async function startCamera() {
+  async function startCamera(session: number) {
     try {
       if (!navigator.mediaDevices?.getUserMedia) {
         throw new Error("Camera not supported on this browser or connection is insecure (HTTPS required).");
@@ -249,13 +300,20 @@ export function FaceVerificationModal({
         },
         audio: false,
       });
+      // The modal was closed (or reopened) while the camera was starting:
+      // release it instead of leaving the webcam light on.
+      if (sessionRef.current !== session) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
         setCameraActive(true);
         setStatusMessage("Look straight at the camera…");
-        startDetectionLoop();
+        maybeStartLoop();
       }
     } catch (err: any) {
       console.error("Camera access error:", err);
@@ -263,11 +321,19 @@ export function FaceVerificationModal({
     }
   }
 
+  /** Start face checking only when camera AND models are both ready (either order). */
+  function maybeStartLoop() {
+    if (loopRef.current != null) return;
+    if (!modelsReadyRef.current || !faceapiRef.current || !referenceDescriptorRef.current) return;
+    const video = videoRef.current;
+    if (!video || !streamRef.current || video.paused || video.ended) return;
+    startDetectionLoop();
+  }
+
   function stopCamera() {
-    if (animationFrameRef.current) {
-      clearInterval(animationFrameRef.current);
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
+    if (loopRef.current != null) {
+      clearInterval(loopRef.current);
+      loopRef.current = null;
     }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
@@ -300,14 +366,15 @@ export function FaceVerificationModal({
     const faceapi = faceapiRef.current;
     if (!faceapi || !videoRef.current) return;
 
-    let matchStreak = 0;
-    let eyeWasClosed = false;
-    let livenessBlinkPassed = false;
+    // Per-open liveness progress (see lib/attendance/face-liveness.ts): the
+    // person's own open-eye baseline, and tolerance for single bad frames.
+    let liveness: LivenessState = INITIAL_LIVENESS;
     let isDetecting = false;
     let isClosed = false;
 
-    // Use a controlled 150ms interval rather than 60 FPS requestAnimationFrame
-    // to prevent browser CPU/GPU exhaustion and eliminate "Aw, Snap!" crashes.
+    // A controlled interval rather than 60 FPS requestAnimationFrame prevents
+    // CPU/GPU exhaustion ("Aw, Snap!"); ticks are skipped while a detection is
+    // still running, so slow PCs self-throttle.
     const intervalId = window.setInterval(async () => {
       if (isClosed || isDetecting) return;
       if (!videoRef.current || videoRef.current.paused || videoRef.current.ended) {
@@ -317,7 +384,7 @@ export function FaceVerificationModal({
       isDetecting = true;
       try {
         const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: DETECT_INPUT_SIZE, scoreThreshold: 0.5 }))
           .withFaceLandmarks(false)
           .withFaceDescriptor();
 
@@ -327,96 +394,83 @@ export function FaceVerificationModal({
           const dims = faceapi.matchDimensions(canvasRef.current, videoRef.current, true);
           const ctx = canvasRef.current.getContext("2d");
           ctx?.clearRect(0, 0, dims.width, dims.height);
-
-          if (detection) {
-            if (referenceDescriptorRef.current && detection.descriptor) {
-              const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
-              setMatchScore(dist);
-
-              // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
-              // Paired with blink liveness verification to guarantee real identity and anti-spoofing
-              if (dist < 0.52) {
-                setIsMatched(true);
-
-                // 2. Liveness Check: Blink Detection via Eye Aspect Ratio (EAR)
-                if (detection.landmarks) {
-                  const leftEye = detection.landmarks.getLeftEye();
-                  const rightEye = detection.landmarks.getRightEye();
-                  const leftEAR = computeEAR(leftEye);
-                  const rightEAR = computeEAR(rightEye);
-                  const avgEAR = (leftEAR + rightEAR) / 2;
-
-                  // Dynamic / relative blink detection:
-                  // When eyes are closed, EAR drops by at least 25% or below 0.28
-                  if (avgEAR < 0.285) {
-                    eyeWasClosed = true;
-                  } else if (avgEAR > 0.29 && eyeWasClosed) {
-                    // Transition from closed to reopened = valid natural blink!
-                    livenessBlinkPassed = true;
-                    setHasBlinked(true);
-                  }
-                }
-
-                if (!livenessBlinkPassed) {
-                  setBlinkPrompt("Please blink your eyes naturally…");
-                  setStatusMessage(eyeWasClosed ? "Eyes closed detected! Now open them…" : "Face matched! Please blink naturally…");
-                } else {
-                  // Both Face Match AND Blink verified
-                  matchStreak += 1;
-                  setBlinkPrompt(null);
-                  setStatusMessage("Verified! Punching…");
-                  isClosed = true;
-                  clearInterval(intervalId);
-                  handleCaptureAndVerify(dist);
-                  return;
-                }
-              } else {
-                matchStreak = 0;
-                eyeWasClosed = false;
-                setIsMatched(false);
-                setBlinkPrompt(null);
-                setStatusMessage("Face does not match your registered profile photo.");
-              }
-            }
-          } else {
-            matchStreak = 0;
-            eyeWasClosed = false;
-            setIsMatched(null);
-            setBlinkPrompt(null);
-            setStatusMessage("Position your face inside the frame…");
-          }
         }
+
+        if (!detection || !detection.descriptor || !referenceDescriptorRef.current) {
+          liveness = stepLiveness(liveness, { kind: "no-face" }).state;
+          setIsMatched(null);
+          setBlinkPrompt(null);
+          setStatusMessage("Position your face inside the frame…");
+          return;
+        }
+
+        const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
+        setMatchScore(dist);
+
+        // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
+        // Paired with blink liveness verification to guarantee real identity and anti-spoofing
+        if (dist >= 0.52) {
+          liveness = stepLiveness(liveness, { kind: "no-match" }).state;
+          setIsMatched(false);
+          setBlinkPrompt(null);
+          setStatusMessage("Face does not match your registered profile photo.");
+          return;
+        }
+
+        setIsMatched(true);
+        let ear: number | null = null;
+        if (detection.landmarks) {
+          ear = (computeEAR(detection.landmarks.getLeftEye()) + computeEAR(detection.landmarks.getRightEye())) / 2;
+        }
+        const step = stepLiveness(liveness, { kind: "match", ear });
+        liveness = step.state;
+
+        if (!step.blinked) {
+          setBlinkPrompt("Please blink your eyes naturally…");
+          setStatusMessage(liveness.eyeWasClosed ? "Eyes closed detected! Now open them…" : "Face matched! Please blink naturally…");
+          return;
+        }
+
+        // Both Face Match AND Blink verified
+        setHasBlinked(true);
+        setBlinkPrompt(null);
+        setStatusMessage("Verified! Punching…");
+        isClosed = true;
+        clearInterval(intervalId);
+        if (loopRef.current === intervalId) loopRef.current = null;
+        handleCaptureAndVerify(dist);
       } catch (e) {
         console.warn("Detection error in loop:", e);
       } finally {
         isDetecting = false;
       }
-    }, 150);
+    }, DETECT_INTERVAL_MS);
 
-    // Store intervalId so stopCamera can cancel it cleanly
-    (animationFrameRef as any).current = intervalId;
+    loopRef.current = intervalId;
   }
 
   function handleCaptureAndVerify(distance: number) {
-    if (isVerifying) return;
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
     setIsVerifying(true);
-    stopCamera();
 
-    // Grab JPEG snapshot from the video
+    // Grab the JPEG snapshot BEFORE stopping the camera — once the tracks are
+    // stopped the video frame can be blank.
+    let dataUrl = "";
     try {
-      const snapCanvas = document.createElement("canvas");
-      if (videoRef.current) {
-        snapCanvas.width = videoRef.current.videoWidth || 640;
-        snapCanvas.height = videoRef.current.videoHeight || 480;
-        const ctx = snapCanvas.getContext("2d");
-        ctx?.drawImage(videoRef.current, 0, 0, snapCanvas.width, snapCanvas.height);
-        const dataUrl = snapCanvas.toDataURL("image/jpeg", 0.85);
-        onVerified(dataUrl, distance);
+      const video = videoRef.current;
+      if (video) {
+        const snapCanvas = document.createElement("canvas");
+        snapCanvas.width = video.videoWidth || 640;
+        snapCanvas.height = video.videoHeight || 480;
+        snapCanvas.getContext("2d")?.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+        dataUrl = snapCanvas.toDataURL("image/jpeg", 0.85);
       }
     } catch (err) {
       console.error("Failed to capture snapshot:", err);
-      onVerified("", distance);
     }
+    stopCamera();
+    onVerified(dataUrl, distance);
   }
 
   if (!mounted || !isOpen) return null;
@@ -519,8 +573,10 @@ export function FaceVerificationModal({
               <button
                 type="button"
                 onClick={() => {
+                  // Re-run the whole setup (models + reference + camera), not
+                  // just the camera — a failed model load used to stay stuck.
                   setModelError(null);
-                  startCamera();
+                  setRetryKey((k) => k + 1);
                 }}
                 className="mt-2 inline-flex items-center gap-2 rounded-xl bg-white/10 px-4 py-2 text-xs font-bold text-white hover:bg-white/20 transition"
               >
