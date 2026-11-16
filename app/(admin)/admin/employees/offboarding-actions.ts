@@ -22,6 +22,8 @@ import {
   ACTIVITY_WINDOW_DAYS,
   getFormerEmployeeActivity,
 } from "@/lib/queries/offboarding";
+import { getFormerEmployeeAttendance } from "@/lib/queries/former-attendance";
+import type { FormerAttendanceMonth } from "@/lib/attendance/former-month";
 
 /**
  * OFFBOARDING (migration 0212).
@@ -356,4 +358,33 @@ export async function getFormerActivity(
       detail: r.detail,
     })),
   };
+}
+
+/**
+ * Attendance for one former employee and one month, for the View more panel
+ * (below Activity) — used to work out a leaver's final salary.
+ *
+ * Admin-only, the same gate as `getFormerActivity`, and read-only. The query
+ * refuses anyone who is not former/anonymised, so this is not a second route
+ * to a current employee's attendance. Grading is the normal attendance engine,
+ * counted up to the last working day — see lib/queries/former-attendance.ts.
+ */
+export async function getFormerAttendance(
+  employeeId: string,
+  year: number,
+  month: number,
+): Promise<{ ok: true; data: FormerAttendanceMonth } | { ok: false; error: string }> {
+  await requireAdmin();
+  if (!/^[0-9a-f-]{36}$/i.test(employeeId)) return { ok: false, error: "Invalid employee." };
+  if (!Number.isInteger(year) || year < 2000 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+    return { ok: false, error: "Invalid month." };
+  }
+  try {
+    const data = await getFormerEmployeeAttendance(employeeId, year, month);
+    if (!data) return { ok: false, error: "Attendance is shown here only for previous employees." };
+    return { ok: true, data };
+  } catch (err) {
+    console.error("[getFormerAttendance] failed", err);
+    return { ok: false, error: "Could not load attendance." };
+  }
 }

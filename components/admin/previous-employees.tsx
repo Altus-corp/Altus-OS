@@ -10,7 +10,14 @@ import {
   type RehireEligibility,
 } from "@/db/enums";
 import { EmployeeAvatar } from "@/components/ui/employee-avatar";
-import { getFormerActivity } from "@/app/(admin)/admin/employees/offboarding-actions";
+import {
+  getFormerActivity,
+  getFormerAttendance,
+} from "@/app/(admin)/admin/employees/offboarding-actions";
+import {
+  formerAttendanceMonths,
+  type FormerAttendanceMonth,
+} from "@/lib/attendance/former-month";
 import { formatDate } from "@/lib/format";
 import { MultiFilter } from "@/components/ui/multi-filter";
 
@@ -82,6 +89,211 @@ type ActivityState = {
   windowDays: number | null;
   entries: { at: string; kind: string; eventType: string; detail: string | null }[];
 } | null;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** Same wording the attendance dashboard uses for each day code. */
+const CODE_LABEL: Record<string, string> = {
+  P: "Present",
+  A: "Absent",
+  "H/D": "Half day",
+  "W/O": "Weekly off",
+  H: "Holiday",
+  HP: "Worked holiday",
+  "H-H/D": "Holiday half day",
+  PL: "Paid leave",
+  LWP: "Unpaid leave",
+  CO: "Comp-off",
+  incomplete: "Incomplete",
+};
+
+const CODE_TONE: Record<string, string> = {
+  P: "#15803D",
+  HP: "#15803D",
+  A: "#B91C1C",
+  LWP: "#B91C1C",
+  "H/D": "#B45309",
+  "H-H/D": "#B45309",
+  incomplete: "#B45309",
+};
+
+/** Minutes → "h:mm". */
+function hmm(mins: number): string {
+  if (!mins) return "—";
+  return `${Math.floor(mins / 60)}:${String(mins % 60).padStart(2, "0")}`;
+}
+
+/** 21.5 → "21.5", 21 → "21". */
+function num(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(1);
+}
+
+function todayYmd(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+}
+
+/**
+ * ATTENDANCE for a former employee, one month at a time — for working out
+ * their final salary. Read-only; graded by the normal attendance engine and
+ * counted only up to the last working day (lib/queries/former-attendance.ts).
+ */
+function FormerAttendance({ person }: { person: FormerEmployeeView }) {
+  const months = React.useMemo(
+    () => formerAttendanceMonths(person.joinedAt, person.lastWorkingDay, person.archivedAt ?? todayYmd()),
+    [person.joinedAt, person.lastWorkingDay, person.archivedAt],
+  );
+  const [pick, setPick] = React.useState(0);
+  const [data, setData] = React.useState<FormerAttendanceMonth | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const sel = months[pick] ?? null;
+
+  React.useEffect(() => {
+    if (!sel) return;
+    let cancelled = false;
+    getFormerAttendance(person.id, sel.year, sel.month)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok) {
+          setData(res.data);
+          setError(null);
+        } else {
+          setData(null);
+          setError(res.error);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setError("Could not load attendance.");
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [person.id, sel]);
+
+  const c = data?.counts;
+  const stats: [string, string][] =
+    data && c
+      ? [
+          ["Payable days", num(data.payableDayValue)],
+          ["Present", String(c.present)],
+          ["Half day", String(c.halfDay)],
+          ["Absent", String(c.absent)],
+          ["Weekly off", String(c.weeklyOff)],
+          ["Holiday", String(c.holiday + c.holidayWorked)],
+          ["Paid leave", String(c.paidLeave)],
+          ["Unpaid leave", String(c.unpaidLeave)],
+          ["Comp-off", String(c.compOff)],
+          ["Late", String(c.late)],
+          ["Left early", String(c.leftEarly)],
+          ["Hours worked", hmm(c.workedMinutes)],
+        ]
+      : [];
+
+  return (
+    <div className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 mb-4">
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="text-[11px] uppercase tracking-wider font-bold text-[#94A3B8]">Attendance</div>
+        {months.length > 0 && (
+          <select
+            aria-label="Attendance month"
+            value={pick}
+            onChange={(e) => {
+              setLoading(true);
+              setError(null);
+              setPick(Number(e.target.value));
+            }}
+            className="rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-[12.5px] text-[#334155] outline-none focus:border-[#0F172A]"
+          >
+            {months.map((m, i) => (
+              <option key={`${m.year}-${m.month}`} value={i}>
+                {MONTHS[m.month - 1]} {m.year}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      {months.length === 0 ? (
+        <p className="text-[13px] text-[#94A3B8]">No joining or exit date on file.</p>
+      ) : loading && !data ? (
+        <p className="text-[13px] text-[#94A3B8]">Loading attendance…</p>
+      ) : error ? (
+        <p className="text-[13px] text-[#B91C1C]">{error}</p>
+      ) : data ? (
+        <div className={loading ? "opacity-60" : undefined}>
+          <dl className="grid grid-cols-3 gap-1.5 mb-2">
+            {stats.map(([label, value], i) => (
+              <div
+                key={label}
+                className={`rounded-md border bg-white px-2 py-1.5 ${i === 0 ? "border-[#0F172A]" : "border-[#E2E8F0]"}`}
+              >
+                <dt className="text-[10.5px] text-[#64748B]">{label}</dt>
+                <dd className="text-[14px] font-semibold text-[#0F172A] tabular-nums">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-[11.5px] text-[#64748B] mb-2" style={{ lineHeight: 1.5 }}>
+            Counted up to {fmtDate(data.countedThrough)}
+            {data.lastWorkingDay && data.countedThrough === data.lastWorkingDay ? " (last working day)" : ""}
+            {" · "}
+            {data.elapsedGradedDays} days counted. Payable days is the same figure payroll uses.
+          </p>
+
+          <div className="slim-scroll max-h-64 overflow-y-auto rounded-md border border-[#E2E8F0] bg-white">
+            <table className="w-full text-left text-[12.5px]">
+              <thead className="sticky top-0 bg-[#F8FAFC]">
+                <tr className="border-b border-[#E2E8F0] text-[10.5px] uppercase tracking-wider text-[#94A3B8]">
+                  <th className="px-2 py-1.5 font-bold">Date</th>
+                  <th className="px-2 py-1.5 font-bold">Status</th>
+                  <th className="px-2 py-1.5 font-bold">In</th>
+                  <th className="px-2 py-1.5 font-bold">Out</th>
+                  <th className="px-2 py-1.5 font-bold text-right">Hours</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.days.map((d) => {
+                  const muted = d.afterExit || d.code === null;
+                  const label = d.afterExit
+                    ? "After exit"
+                    : d.code === null
+                      ? "Not joined"
+                      : (CODE_LABEL[d.code] ?? d.code);
+                  return (
+                    <tr
+                      key={d.logDate}
+                      className={`border-b border-[#F1F5F9] last:border-0 ${muted ? "text-[#CBD5E1]" : "text-[#334155]"}`}
+                    >
+                      <td className="px-2 py-1.5 tabular-nums whitespace-nowrap">
+                        {d.logDate.slice(8, 10)} {WEEKDAYS[d.weekday]}
+                      </td>
+                      <td className="px-2 py-1.5">
+                        <span
+                          className="font-semibold"
+                          style={muted ? undefined : { color: CODE_TONE[d.code ?? ""] ?? "#334155" }}
+                        >
+                          {label}
+                        </span>
+                        {!muted && d.late && <span className="ml-1.5 text-[11px] text-[#B45309]">Late</span>}
+                        {!muted && d.leftEarly && <span className="ml-1.5 text-[11px] text-[#B45309]">Early</span>}
+                      </td>
+                      <td className="px-2 py-1.5 tabular-nums">{muted ? "" : (d.inAt ?? "—")}</td>
+                      <td className="px-2 py-1.5 tabular-nums">{muted ? "" : (d.outAt ?? "—")}</td>
+                      <td className="px-2 py-1.5 tabular-nums text-right">{muted ? "" : hmm(d.workedMinutes)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
@@ -396,6 +608,8 @@ export function PreviousEmployees({ rows }: { rows: FormerEmployeeView[] }) {
                     not a retention rule.
                   </p>
                 </div>
+
+                <FormerAttendance key={active.id} person={active} />
 
                 <div className="flex justify-end pt-2">
                   <Dialog.Close asChild>
