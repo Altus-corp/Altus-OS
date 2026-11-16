@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-16
 - **Branch:** `bugfix/attendance-face-stuck` (from `origin/main` @ `e6231b52`)
-- **Status:** Implemented, unit-tested, awaiting preview verification and review.
+- **Status:** #52 live; match regression fixed on `bugfix/attendance-face-match-regression`, awaiting merge.
 
 ## Problems fixed
 
@@ -76,3 +76,23 @@ None.
 ## Rollback
 
 Revert the branch commit. No data involved.
+
+## Follow-up — face match regression (branch `bugfix/attendance-face-match-regression`)
+
+PR #52 went live (`85a528c0`) and faces then stopped matching. Two causes:
+
+1. The reference face from the profile photo was taken with the light
+   TinyFaceDetector (score threshold 0.2, largest box). It can lock onto a
+   wrong box, producing a reference nobody matches — and that bad reference was
+   then cached in `localStorage` and reused on every punch.
+2. Live detector input was lowered 320 → 224, giving coarser crops and higher
+   distances near the 0.52 threshold.
+
+Fix: reference photo uses SSD MobileNet first again (TinyFaceDetector 320 only
+as fallback, exactly as before #52). SSD is loaded only on a cache miss — once
+per photo per browser — so the per-open freeze fix is kept. Cache key bumped
+`face_ref_desc_v2_` → `face_ref_desc_v3_` so bad cached references are ignored.
+Live input back to 320. Liveness, hang fixes and threshold unchanged.
+
+Testing: ESLint 0 errors (same 2 warnings), `tsc --noEmit` pass. Needs a real
+webcam check on the preview.

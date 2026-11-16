@@ -11,9 +11,13 @@ import { INITIAL_LIVENESS, stepLiveness, type LivenessState } from "@/lib/attend
 const DETECT_INTERVAL_MS = 80;
 /** TinyFaceDetector input size: the face is close to a webcam, so 224 keeps
  *  detection accurate while roughly halving the work of 320. */
-const DETECT_INPUT_SIZE = 224;
+// 320, not lower: a smaller input gives a coarser face crop and pushes genuine
+// matches over the 0.52 distance threshold.
+const DETECT_INPUT_SIZE = 320;
 const MODEL_URL = "/models/face";
-const DESCRIPTOR_CACHE_PREFIX = "face_ref_desc_v2_";
+// v3: v2 entries could hold a reference taken from a wrong light-detector box
+// and must never be reused.
+const DESCRIPTOR_CACHE_PREFIX = "face_ref_desc_v3_";
 
 /** Hand control back to the browser for one frame so it can paint (spinner,
  *  camera picture) between heavy steps instead of freezing until all are done. */
@@ -108,7 +112,7 @@ export function FaceVerificationModal({
   // Module-level cache so we never recompute the reference descriptor across punch modals
   const descriptorCacheKey = React.useMemo(() => {
     // Keyed by the exact photo URL: a new profile photo gets a new URL and is
-    // analysed afresh. v2: the reference is now taken with the light detector.
+    // analysed afresh (see DESCRIPTOR_CACHE_PREFIX for the version bump).
     return profilePhotoUrl ? `${DESCRIPTOR_CACHE_PREFIX}${profilePhotoUrl}` : null;
   }, [profilePhotoUrl]);
 
@@ -252,24 +256,28 @@ export function FaceVerificationModal({
               faces[0])
             : null;
 
-        // Light detector first (already loaded for the live check).
+        // The reference face is the one thing every later match is compared
+        // with, so it is taken with the ACCURATE detector (SSD). The light
+        // detector at a low score threshold can lock onto a wrong box, giving a
+        // reference nobody can ever match. SSD is loaded only here — on a cache
+        // miss, i.e. once per photo per browser — not on every open.
+        setStatusMessage("Analysing your profile photo…");
+        await yieldToBrowser();
+        await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
+        if (!isMounted) return;
         let bestFace = largest(
           await faceapi
-            .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.2 }))
+            .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
             .withFaceLandmarks(false)
             .withFaceDescriptors(),
         );
         if (!isMounted) return;
 
-        // Fallback only for hard photos: load the heavy detector once, now.
+        // Fallback only for photos SSD cannot read (same as before).
         if (!bestFace) {
-          setStatusMessage("Analysing your profile photo…");
-          await yieldToBrowser();
-          await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
-          if (!isMounted) return;
           bestFace = largest(
             await faceapi
-              .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+              .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
               .withFaceLandmarks(false)
               .withFaceDescriptors(),
           );
