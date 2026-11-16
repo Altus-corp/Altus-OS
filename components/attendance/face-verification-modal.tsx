@@ -12,6 +12,48 @@ const DETECT_INTERVAL_MS = 80;
 /** TinyFaceDetector input size: the face is close to a webcam, so 224 keeps
  *  detection accurate while roughly halving the work of 320. */
 const DETECT_INPUT_SIZE = 224;
+const MODEL_URL = "/models/face";
+const DESCRIPTOR_CACHE_PREFIX = "face_ref_desc_v2_";
+
+/** Hand control back to the browser for one frame so it can paint (spinner,
+ *  camera picture) between heavy steps instead of freezing until all are done. */
+function yieldToBrowser(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => setTimeout(resolve, 0));
+    else setTimeout(resolve, 0);
+  });
+}
+
+/** Load each net only if it is not already in memory, one at a time with a
+ *  paint in between — parallel loads compiled every model in one long freeze. */
+async function loadNets(_faceapi: unknown, nets: Array<{ isLoaded: boolean; loadFromUri: (uri: string) => Promise<void> }>) {
+  for (const net of nets) {
+    if (net.isLoaded) continue;
+    await net.loadFromUri(MODEL_URL);
+    await yieldToBrowser();
+  }
+}
+
+function readCachedDescriptor(key: string | null): Float32Array | null {
+  if (!key || typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length === 128 ? new Float32Array(parsed) : null;
+  } catch {
+    return null; // storage blocked / corrupt entry: recompute
+  }
+}
+
+function writeCachedDescriptor(key: string | null, descriptor: Float32Array) {
+  if (!key || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(Array.from(descriptor)));
+  } catch {
+    // quota / private browsing: safe to ignore, it is only a speed-up
+  }
+}
 
 interface FaceVerificationModalProps {
   isOpen: boolean;
@@ -65,7 +107,9 @@ export function FaceVerificationModal({
 
   // Module-level cache so we never recompute the reference descriptor across punch modals
   const descriptorCacheKey = React.useMemo(() => {
-    return profilePhotoUrl ? `face_ref_desc_${profilePhotoUrl}` : null;
+    // Keyed by the exact photo URL: a new profile photo gets a new URL and is
+    // analysed afresh. v2: the reference is now taken with the light detector.
+    return profilePhotoUrl ? `${DESCRIPTOR_CACHE_PREFIX}${profilePhotoUrl}` : null;
   }, [profilePhotoUrl]);
 
   // Load models on mount when opened
@@ -120,23 +164,9 @@ export function FaceVerificationModal({
         // 1. Immediately launch camera in parallel with AI loading so the hardware view opens instantly
         const cameraPromise = startCamera(session);
 
-        // 2. Dynamic import to prevent SSR bundling
-        const faceapi = await import("@vladmandic/face-api");
-        faceapiRef.current = faceapi;
-
-        const MODEL_URL = "/models/face";
-
-        // Load models in parallel. Note: ssdMobilenetv1 is only needed if tinyFaceDetector fails.
-        const modelsPromise = Promise.all([
-          faceapi.nets.ssdMobilenetv1.loadFromUri(MODEL_URL),
-          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
-          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
-          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
-        ]);
-
-        // If employee has no profile photo, stop early
+        // If employee has no profile photo, stop early — before any model work.
         if (!profilePhotoUrl) {
-          await Promise.allSettled([cameraPromise, modelsPromise]);
+          await cameraPromise;
           if (!isMounted) return;
           setHasReferencePhoto(false);
           setReferencePhotoError("No profile photo registered. Please ask HR or update your profile photo to enable facial recognition.");
@@ -144,21 +174,29 @@ export function FaceVerificationModal({
           return;
         }
 
-        // Check if descriptor was already computed and cached in sessionStorage
-        let cachedDescriptor: Float32Array | null = null;
-        if (descriptorCacheKey && typeof window !== "undefined") {
-          try {
-            const raw = sessionStorage.getItem(descriptorCacheKey);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              if (Array.isArray(parsed) && parsed.length === 128) {
-                cachedDescriptor = new Float32Array(parsed);
-              }
-            }
-          } catch {
-            // ignore cache read error
-          }
-        }
+        // Let the browser paint the spinner and the camera picture before the
+        // heavy work starts (the page used to freeze with a stuck spinner).
+        await yieldToBrowser();
+
+        // 2. Dynamic import to prevent SSR bundling
+        const faceapi = await import("@vladmandic/face-api");
+        faceapiRef.current = faceapi;
+        if (!isMounted) return;
+
+        // FREEZE FIX: load only the three LIGHT models the live check needs, and
+        // only if they are not already in memory from an earlier open. The heavy
+        // ssdMobilenetv1 (~5 MB, the main freeze) is loaded lazily, and only if
+        // the light detector cannot find a face in the profile photo.
+        const modelsPromise = loadNets(faceapi, [
+          faceapi.nets.tinyFaceDetector,
+          faceapi.nets.faceLandmark68Net,
+          faceapi.nets.faceRecognitionNet,
+        ]);
+
+        // Reference face cached in localStorage (survives browser restarts),
+        // keyed by the photo URL — so the photo is analysed once per photo, not
+        // once per browser session.
+        const cachedDescriptor = readCachedDescriptor(descriptorCacheKey);
 
         if (cachedDescriptor) {
           referenceDescriptorRef.current = cachedDescriptor;
@@ -202,48 +240,46 @@ export function FaceVerificationModal({
         // Wait for models and image in parallel
         const [, imageSource] = await Promise.all([modelsPromise, imageFetchPromise]);
         if (!isMounted) return;
+        await yieldToBrowser();
 
         // Downscale image to max 480px to make neural network analysis 10x faster
         const scaledCanvas = downscaleImage(imageSource, 480);
 
-        // Detect face on scaled canvas
-        const allFaces = await faceapi
-          .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
-          .withFaceLandmarks(false)
-          .withFaceDescriptors();
+        const largest = (faces: any[] | undefined) =>
+          faces && faces.length > 0
+            ? faces.reduce((max: any, cur: any) =>
+                cur.detection.box.width * cur.detection.box.height > max.detection.box.width * max.detection.box.height ? cur : max,
+              faces[0])
+            : null;
 
-        let bestFace = null;
-        if (allFaces && allFaces.length > 0) {
-          bestFace = allFaces.reduce((max: any, cur: any) => {
-            const maxArea = max.detection.box.width * max.detection.box.height;
-            const curArea = cur.detection.box.width * cur.detection.box.height;
-            return curArea > maxArea ? cur : max;
-          }, allFaces[0]);
-        } else {
-          const tinyFaces = await faceapi
-            .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
+        // Light detector first (already loaded for the live check).
+        let bestFace = largest(
+          await faceapi
+            .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.2 }))
             .withFaceLandmarks(false)
-            .withFaceDescriptors();
-          if (tinyFaces && tinyFaces.length > 0) {
-            bestFace = tinyFaces.reduce((max: any, cur: any) => {
-              const maxArea = max.detection.box.width * max.detection.box.height;
-              const curArea = cur.detection.box.width * cur.detection.box.height;
-              return curArea > maxArea ? cur : max;
-            }, tinyFaces[0]);
-          }
+            .withFaceDescriptors(),
+        );
+        if (!isMounted) return;
+
+        // Fallback only for hard photos: load the heavy detector once, now.
+        if (!bestFace) {
+          setStatusMessage("Analysing your profile photo…");
+          await yieldToBrowser();
+          await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
+          if (!isMounted) return;
+          bestFace = largest(
+            await faceapi
+              .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+              .withFaceLandmarks(false)
+              .withFaceDescriptors(),
+          );
+          if (!isMounted) return;
         }
 
         if (bestFace?.descriptor) {
           referenceDescriptorRef.current = bestFace.descriptor;
           setHasReferencePhoto(true);
-          // Cache descriptor so next time loads in 0ms
-          if (descriptorCacheKey && typeof window !== "undefined") {
-            try {
-              sessionStorage.setItem(descriptorCacheKey, JSON.stringify(Array.from(bestFace.descriptor)));
-            } catch {
-              // sessionStorage quota limit or private browsing, safe to ignore
-            }
-          }
+          writeCachedDescriptor(descriptorCacheKey, bestFace.descriptor);
         } else {
           setHasReferencePhoto(false);
           setReferencePhotoError(
