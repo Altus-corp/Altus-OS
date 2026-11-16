@@ -17,11 +17,14 @@
  * Pure and client-safe so it can be unit-tested.
  */
 /** Eyes count as closed below this fraction of the person's open-eye baseline. */
-export const EYE_CLOSED_RATIO = 0.78;
+export const EYE_CLOSED_RATIO = 0.82;
 /** Eyes count as re-opened above this fraction of the baseline. */
 export const EYE_OPEN_RATIO = 0.9;
 /** How fast the baseline follows open-eye frames (exponential moving average). */
 export const BASELINE_WEIGHT = 0.2;
+/** Faster when eyes read WIDER than the baseline, so a squinting or mid-blink
+ *  first frame cannot leave the baseline stuck too low to ever see a blink. */
+export const BASELINE_RISE_WEIGHT = 0.5;
 /** Consecutive no-face / no-match frames tolerated before blink progress resets. */
 export const FACE_MISS_TOLERANCE = 5;
 
@@ -69,7 +72,8 @@ export function stepLiveness(
     return { state: { baseline, eyeWasClosed: true, missStreak: 0 }, blinked: false };
   }
 
-  const nextBaseline = baseline * (1 - BASELINE_WEIGHT) + ear * BASELINE_WEIGHT;
+  const weight = ear > baseline ? BASELINE_RISE_WEIGHT : BASELINE_WEIGHT;
+  const nextBaseline = baseline * (1 - weight) + ear * weight;
   if (state.eyeWasClosed && ear > baseline * EYE_OPEN_RATIO) {
     return { state: { baseline: nextBaseline, eyeWasClosed: false, missStreak: 0 }, blinked: true };
   }

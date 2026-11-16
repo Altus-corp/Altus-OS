@@ -14,6 +14,13 @@ const DETECT_INTERVAL_MS = 80;
 // 320, not lower: a smaller input gives a coarser face crop and pushes genuine
 // matches over the 0.52 distance threshold.
 const DETECT_INPUT_SIZE = 320;
+/** Eye-tracking frames only need a face box for the landmark net (which crops
+ *  and resizes to 112 px itself), so a smaller, faster detector input is fine. */
+const EYE_TRACK_INPUT_SIZE = 224;
+/** Re-run the face match at least every N eye-tracking frames… */
+const IDENTITY_RECHECK_EVERY = 4;
+/** …and never count a blink against a match older than this. */
+const IDENTITY_MAX_AGE_MS = 1500;
 const MODEL_URL = "/models/face";
 // v3: v2 entries could hold a reference taken from a wrong light-detector box
 // and must never be reused.
@@ -415,6 +422,14 @@ export function FaceVerificationModal({
     let liveness: LivenessState = INITIAL_LIVENESS;
     let isDetecting = false;
     let isClosed = false;
+    // BLINK SPEED. The recognition net (descriptor) is the slowest step; running
+    // it every frame spaced frames 200–400 ms apart on office PCs, so a ~150 ms
+    // blink was usually missed. After a match, most frames run landmarks only
+    // (eyes), and identity is re-checked every IDENTITY_RECHECK_EVERY frames.
+    // A blink only counts while the last identity check is a match and recent.
+    let lastMatchAt = 0;
+    let lastDist = 1;
+    let framesSinceIdentity = 0;
 
     // A controlled interval rather than 60 FPS requestAnimationFrame prevents
     // CPU/GPU exhaustion ("Aw, Snap!"); ticks are skipped while a detection is
@@ -427,10 +442,17 @@ export function FaceVerificationModal({
 
       isDetecting = true;
       try {
-        const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: DETECT_INPUT_SIZE, scoreThreshold: 0.5 }))
-          .withFaceLandmarks(false)
-          .withFaceDescriptor();
+        const identityFresh = Date.now() - lastMatchAt < IDENTITY_MAX_AGE_MS;
+        const needIdentity = !identityFresh || framesSinceIdentity >= IDENTITY_RECHECK_EVERY;
+
+        const detection: any = needIdentity
+          ? await faceapi
+              .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: DETECT_INPUT_SIZE, scoreThreshold: 0.5 }))
+              .withFaceLandmarks(false)
+              .withFaceDescriptor()
+          : await faceapi
+              .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: EYE_TRACK_INPUT_SIZE, scoreThreshold: 0.5 }))
+              .withFaceLandmarks(false);
 
         if (isClosed) return;
 
@@ -440,7 +462,7 @@ export function FaceVerificationModal({
           ctx?.clearRect(0, 0, dims.width, dims.height);
         }
 
-        if (!detection || !detection.descriptor || !referenceDescriptorRef.current) {
+        if (!detection || (needIdentity && !detection.descriptor) || !referenceDescriptorRef.current) {
           liveness = stepLiveness(liveness, { kind: "no-face" }).state;
           setIsMatched(null);
           setBlinkPrompt(null);
@@ -448,18 +470,27 @@ export function FaceVerificationModal({
           return;
         }
 
-        const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
-        setMatchScore(dist);
+        if (needIdentity) {
+          const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
+          setMatchScore(dist);
+          framesSinceIdentity = 0;
 
-        // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
-        // Paired with blink liveness verification to guarantee real identity and anti-spoofing
-        if (dist >= 0.52) {
-          liveness = stepLiveness(liveness, { kind: "no-match" }).state;
-          setIsMatched(false);
-          setBlinkPrompt(null);
-          setStatusMessage("Face does not match your registered profile photo.");
-          return;
+          // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
+          // Paired with blink liveness verification to guarantee real identity and anti-spoofing
+          if (dist >= 0.52) {
+            lastMatchAt = 0;
+            liveness = stepLiveness(liveness, { kind: "no-match" }).state;
+            setIsMatched(false);
+            setBlinkPrompt(null);
+            setStatusMessage("Face does not match your registered profile photo.");
+            return;
+          }
+          lastMatchAt = Date.now();
+          lastDist = dist;
+        } else {
+          framesSinceIdentity += 1;
         }
+        const dist = lastDist;
 
         setIsMatched(true);
         let ear: number | null = null;
