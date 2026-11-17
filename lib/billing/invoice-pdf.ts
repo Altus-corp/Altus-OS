@@ -6,6 +6,7 @@ import { COLORS, newDoc, entityLogoPath } from "@/lib/salary/pdf-house-style";
 import { withInlineLogo } from "@/lib/billing/logo-inline";
 import type { BillingDocument, BillingDocumentLine } from "@/db/schema";
 import { buildInvoiceViewModel, fmtMoney, type InvoiceViewModel } from "@/lib/billing/view-model";
+import { serviceProductIdsFor } from "@/lib/queries/billing-documents";
 
 /**
  * BILLING — the printed document.
@@ -199,9 +200,9 @@ function drawLineTable(doc: PDFKit.PDFDocument, vm: InvoiceViewModel): void {
     // reading it again for the second caption would stagger the pair.
     const headY = doc.y;
     doc.font("Helvetica").fontSize(9.5).fillColor(COLORS.inkSoft);
-    doc.text(`${vm.descriptionNoun}\nDescription`, left + (amountX - left) / 2 - 60, headY, {
-      width: 120,
-      align: "center",
+    doc.text(`${vm.descriptionNoun}\nDescription`, left, headY, {
+      width: amountX - left - 12,
+      align: "left",
     });
     doc.text("Total\nAmount Due", amountX, headY, { width: amountW, align: "right" });
     doc.y = headY + 26;
@@ -478,7 +479,7 @@ export async function renderInvoicePdf(
   document: BillingDocument,
   lines: BillingDocumentLine[],
 ): Promise<Buffer> {
-  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines));
+  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines, await serviceProductIdsFor(lines)));
   const { doc, done } = newDoc({
     title: `${vm.title} ${document.docNo ?? "draft"}`,
     subject: `${vm.title} for ${document.customerName}`,

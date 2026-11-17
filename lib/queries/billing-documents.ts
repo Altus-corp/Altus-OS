@@ -27,6 +27,8 @@ import {
 import type { BillingDocType } from "@/db/enums";
 import { financialYearRange, todayISO, CONVERSION_TARGETS } from "@/lib/billing/numbering";
 import { buildSellerSnapshot } from "@/lib/billing/seller";
+import { storedLogoPath } from "@/lib/billing/logo-ref";
+import { inlineStoredLogo } from "@/lib/billing/logo-inline";
 import type { BillingListFilters } from "@/lib/validators/billing";
 import type { BillableProduct } from "@/lib/billing/master/types";
 import {
@@ -272,6 +274,25 @@ export interface BillingDocumentDetail {
   /** The document converted FROM this one (at most one live child). */
   child: { id: string; docNo: string | null; docType: BillingDocType; status: string } | null;
   createdByName: string | null;
+}
+
+/**
+ * Which of these lines' products are Type = Service in Admin › Products — for
+ * the invoice's "Product / Service Description" caption (buildInvoiceViewModel).
+ * A failed read degrades to an empty set (every linked line reads as Product).
+ */
+export async function serviceProductIdsFor(lines: BillingDocumentLine[]): Promise<Set<string>> {
+  const ids = [...new Set(lines.map((l) => l.productId).filter((v): v is string => Boolean(v)))];
+  if (ids.length === 0) return new Set();
+  try {
+    const rows = await db
+      .select({ id: outstandingProducts.id })
+      .from(outstandingProducts)
+      .where(and(inArray(outstandingProducts.id, ids), eq(outstandingProducts.itemType, "service")));
+    return new Set(rows.map((r) => r.id));
+  } catch {
+    return new Set();
+  }
 }
 
 export async function getBillingDocument(id: string): Promise<BillingDocumentDetail | null> {
@@ -544,6 +565,13 @@ export async function getBillingFormData(entityIds: string[]) {
   const terms = await listPaymentTerms();
   const sacCodes = await listSacCodes();
   const sellers = await resolveAllSellerSnapshots(entityIds);
+  // An uploaded logo is a private "storage:…" reference a browser cannot load;
+  // the form's Company details card gets it inlined, as the document page does.
+  // Display only: the snapshot a save stores is resolved again on the server.
+  for (const id of Object.keys(sellers)) {
+    const s = sellers[id]!;
+    if (storedLogoPath(s.logoUrl)) sellers[id] = { ...s, logoUrl: await inlineStoredLogo(s.logoUrl) };
+  }
   return { customers, products, terms, sacCodes, sellers };
 }
 

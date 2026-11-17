@@ -175,7 +175,12 @@ export function customerAddressLines(c: BillingCustomerSnapshot): string[] {
 export function buildInvoiceViewModel(
   document: BillingDocument,
   lines: BillingDocumentLine[],
+  /** Product ids whose Admin › Products Type is Service (serviceProductIdsFor). */
+  serviceProductIds: ReadonlySet<string> = new Set(),
 ): InvoiceViewModel {
+  // A line is a SERVICE when it has no product behind it, or its product is
+  // marked Type = Service in Admin › Products (0273).
+  const isServiceLine = (l: BillingDocumentLine) => !l.productId || serviceProductIds.has(l.productId);
   const seller = document.sellerSnapshot;
   const customer = document.customerSnapshot;
   const title = BILLING_DOC_TYPE_LABELS[document.docType].toUpperCase();
@@ -208,14 +213,14 @@ export function buildInvoiceViewModel(
   const isSimpleService =
     vmLines.length > 0 &&
     vmLines.every(
-      (l, i) => l.quantity === 1 && l.discountAmount === 0 && (!l.unit || !lines[i]!.productId),
+      (l, i) => l.quantity === 1 && l.discountAmount === 0 && (!l.unit || isServiceLine(lines[i]!)),
     );
 
-  /* Products and services are told apart by `productId`, which only a line
-     picked as Product on the form has. A mixed document says so rather than
-     picking one of the two and mislabelling the other half. */
-  const anyProduct = lines.some((l) => Boolean(l.productId));
-  const anyService = lines.some((l) => !l.productId);
+  /* Products and services are told apart by the product's Type in Admin ›
+     Products (a line with no product is a typed-in service). Only products →
+     "Product", only services → "Service", both → "Product / Service". */
+  const anyProduct = lines.some((l) => !isServiceLine(l));
+  const anyService = lines.some(isServiceLine);
   const descriptionNoun: InvoiceViewModel["descriptionNoun"] =
     anyProduct && anyService ? "Product / Service" : anyProduct ? "Product" : "Service";
 

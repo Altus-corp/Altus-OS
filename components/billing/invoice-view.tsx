@@ -108,7 +108,7 @@ export function InvoiceView({ vm, Img = NextImg }: { vm: InvoiceViewModel; Img?:
               <table className="inv-lines">
                 <thead>
                   <tr>
-                    <th>
+                    <th className="desc">
                       {vm.descriptionNoun}
                       <br />
                       Description

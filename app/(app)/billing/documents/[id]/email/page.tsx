@@ -7,7 +7,7 @@ import { requireWorkspace } from "@/lib/auth/workspace-access";
 import { PageShell } from "@/components/layout/page-shell";
 import { PAGE_COMMAND_BAR_TITLE_STYLE } from "@/components/layout/page-command-bar";
 import { BILLING_DOC_TYPE_LABELS } from "@/db/enums";
-import { getBillingDocument } from "@/lib/queries/billing-documents";
+import { getBillingDocument, serviceProductIdsFor } from "@/lib/queries/billing-documents";
 import { buildInvoiceViewModel, invoiceFilename } from "@/lib/billing/view-model";
 import { invoiceEmailBody, invoiceEmailSubject } from "@/lib/billing/email-template";
 import { CARD_STYLE } from "@/lib/billing/ui";
@@ -36,7 +36,7 @@ export default async function BillingEmailPage({
   const found = await getBillingDocument(id);
   if (!found) notFound();
   const { document, lines } = found;
-  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines));
+  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines, await serviceProductIdsFor(lines)));
 
   const blocked =
     document.status === "cancelled"

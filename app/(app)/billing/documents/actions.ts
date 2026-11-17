@@ -29,6 +29,7 @@ import {
   setBillingDocumentArchived,
 } from "@/lib/billing/documents";
 import { buildInvoiceViewModel, invoiceFilename } from "@/lib/billing/view-model";
+import { serviceProductIdsFor } from "@/lib/queries/billing-documents";
 import { invoiceDocumentHtml } from "@/lib/billing/invoice-email-html";
 import { renderInvoiceFiles } from "@/lib/billing/invoice-files";
 import { sendInvoiceEmail } from "@/lib/email/billing-document-email";
@@ -260,7 +261,7 @@ export async function emailBillingDocumentAction(
     // The exact template as a picture in the body; the HTML rendering is only
     // the fallback if the picture cannot be made.
     documentImage,
-    documentHtml: invoiceDocumentHtml(buildInvoiceViewModel(document, lines)),
+    documentHtml: invoiceDocumentHtml(buildInvoiceViewModel(document, lines, await serviceProductIdsFor(lines))),
   });
 
   await db.insert(billingEmailLog).values({

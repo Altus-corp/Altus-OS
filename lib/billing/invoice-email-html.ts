@@ -50,7 +50,7 @@ export function invoiceDocumentHtml(vm: InvoiceViewModel): string {
   const linesHtml = vm.isSimpleService
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin-top:14px">
         <tr>
-          <th style="${th};text-align:center">${esc(vm.descriptionNoun)} Description</th>
+          <th style="${th};text-align:left">${esc(vm.descriptionNoun)} Description</th>
           <th style="${th};text-align:right;width:160px">Total Amount Due</th>
         </tr>
         ${vm.showServiceDescription && vm.serviceDescription ? `<tr><td colspan="2" style="${td};font-style:italic;color:${MUTED}">${esc(vm.serviceDescription)}</td></tr>` : ""}

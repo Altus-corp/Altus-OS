@@ -3991,6 +3991,8 @@ table {
   line-height: 1.25;
 }
 .inv-lines th.amt { text-align: center; width: 42mm; }
+/* The Product/Service Description caption sits over the left-aligned line names. */
+.inv-lines th.desc { text-align: left; }
 .inv-lines td { font-size: var(--inv-fs); padding: 2.2mm 0; vertical-align: top; }
 .inv-lines td.amt { text-align: right; width: 42mm; white-space: nowrap; }
 /* The tax ladder — labels sit hard against the amount column, not out at the

@@ -3,6 +3,7 @@ import { withInlineLogo } from "@/lib/billing/logo-inline";
 
 import type { BillingDocument, BillingDocumentLine } from "@/db/schema";
 import { buildInvoiceViewModel } from "@/lib/billing/view-model";
+import { serviceProductIdsFor } from "@/lib/queries/billing-documents";
 import { renderInvoiceSheet } from "@/lib/billing/invoice-sheet-render";
 import { renderInvoicePdf } from "@/lib/billing/invoice-pdf";
 import { pdfFirstPageToPng } from "@/lib/billing/pdf-to-png";
@@ -24,7 +25,7 @@ export async function renderInvoiceFiles(
   want: { pdf?: boolean; png?: boolean } = { pdf: true, png: true },
 ): Promise<{ pdf?: Buffer; png?: Buffer; engine: "sheet" | "pdfkit" }> {
   try {
-    const out = await renderInvoiceSheet(await withInlineLogo(buildInvoiceViewModel(document, lines)), want);
+    const out = await renderInvoiceSheet(await withInlineLogo(buildInvoiceViewModel(document, lines, await serviceProductIdsFor(lines))), want);
     return { ...out, engine: "sheet" };
   } catch (err) {
     console.warn("[billing] template renderer unavailable, using pdfkit:", err instanceof Error ? err.message : err);

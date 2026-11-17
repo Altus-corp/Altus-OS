@@ -8,7 +8,7 @@ import { PageShell } from "@/components/layout/page-shell";
 import { PAGE_COMMAND_BAR_TITLE_STYLE } from "@/components/layout/page-command-bar";
 import { formatDate } from "@/lib/format";
 import { BILLING_DOC_TYPE_LABELS } from "@/db/enums";
-import { getBillingDocument } from "@/lib/queries/billing-documents";
+import { getBillingDocument, serviceProductIdsFor } from "@/lib/queries/billing-documents";
 import { buildInvoiceViewModel } from "@/lib/billing/view-model";
 import { isEditable } from "@/lib/billing/documents";
 import { todayISO } from "@/lib/billing/numbering";
@@ -50,7 +50,7 @@ export default async function BillingDocumentPage({
   if (!found) notFound();
 
   const { document, lines, events, emails, source, child, createdByName } = found;
-  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines));
+  const vm = await withInlineLogo(buildInvoiceViewModel(document, lines, await serviceProductIdsFor(lines)));
   const isOverdue =
     (document.status === "generated" || document.status === "sent") &&
     !!document.dueDate &&
