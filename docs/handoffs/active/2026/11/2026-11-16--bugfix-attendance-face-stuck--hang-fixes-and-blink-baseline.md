@@ -195,3 +195,10 @@ clears both thresholds.
 on the preview with a real face (must still pass) and a photo/phone screen
 (must fail) before production. A video replay of the person blinking is not
 blocked; that needs server-side or hardware liveness.
+
+**Update (same day, preview test):** a photo held to the camera still passed
+instantly, on a fake BLINK: landmark jitter of a pixel or two on a still
+photo's eyelids reads as "closed then open". A blink no longer passes on its
+own; `stepLiveness` returns `blinked` (= passed) only for a depth-checked
+turn, and the prompt now says "Turn your head to one side, then back".
+Blinks are still tracked for the readout. Tests: 32.

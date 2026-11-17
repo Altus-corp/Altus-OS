@@ -11,14 +11,36 @@ import {
 
 function run(frames: LivenessFrame[], start: LivenessState = INITIAL_LIVENESS) {
   let state = start;
+  // `blinked` here = any liveness signal DETECTED (blink or turn);
+  // `passed` = what the face check actually accepts (a turn only).
   let blinked = false;
+  let passed = false;
   for (const frame of frames) {
     const step = stepLiveness(state, frame);
     state = step.state;
-    blinked = blinked || step.blinked;
+    blinked = blinked || step.signal != null;
+    passed = passed || step.blinked;
   }
-  return { state, blinked };
+  return { state, blinked, passed };
 }
+
+describe("only a head turn passes", () => {
+  it("a detected blink alone does NOT pass (photo jitter faked blinks)", () => {
+    const r = run([open(0.32), open(0.31), open(0.2), open(0.31)]);
+    expect(r.blinked).toBe(true);
+    expect(r.passed).toBe(false);
+  });
+
+  it("a still photo with eyelid jitter does not pass", () => {
+    const jitter = [0.3, 0.29, 0.23, 0.31, 0.24, 0.3, 0.22, 0.3].map((ear) => ({ kind: "match", ear, yaw: 0.5, depth: 0.01 }) as LivenessFrame);
+    expect(run(jitter).passed).toBe(false);
+  });
+
+  it("a real head turn passes", () => {
+    const f = (yaw: number): LivenessFrame => ({ kind: "match", ear: 0.3, yaw, depth: (yaw - 0.5) * 0.6 });
+    expect(run([f(0.5), f(0.66), f(0.5)]).passed).toBe(true);
+  });
+});
 
 const open = (ear: number): LivenessFrame => ({ kind: "match", ear });
 

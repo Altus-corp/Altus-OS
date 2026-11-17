@@ -1,7 +1,9 @@
 /**
  * FACE LIVENESS — the liveness rule for the punch face check.
  *
- * Passes on EITHER of two signals while the face matches:
+ * PASSES ONLY ON A HEAD TURN (signal 2) while the face matches. Blinks are
+ * still tracked and reported as `signal: "blink"`, but `blinked` (= passed)
+ * is true only for a turn — photo landmark jitter faked blinks.
  *
  * 1. BLINK — eyes closed, then open again, judged against the person's own
  *    open-eye level (EAR baseline) learned this session, so narrow eyes,
@@ -190,7 +192,11 @@ export function stepLiveness(
     }
   }
 
-  return { state: next, blinked: signal != null, signal };
+  // ONLY the depth-checked head turn passes. A blink is still tracked (for the
+  // live readout) but never passes on its own: on a still photo, landmark
+  // jitter of a pixel or two on the eyelids reads as "closed → open", so a
+  // photo held to the camera passed instantly on a fake blink (2026-11-17).
+  return { state: next, blinked: signal === "turn", signal };
 }
 
 /** Where the nose tip sits between the eye centres: ~0.5 facing the camera,

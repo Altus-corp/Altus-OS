@@ -676,13 +676,11 @@ open: ${openSteps.join(" · ")}`);
         });
 
         if (!step.blinked) {
-          setBlinkPrompt("Blink, or turn your head slightly and back…");
+          setBlinkPrompt("Turn your head to one side, then back to the camera…");
           setStatusMessage(
-            liveness.eyeWasClosed
-              ? "Eyes closed detected! Now open them…"
-              : liveness.headWasTurned
-                ? "Turn detected! Now face the camera again…"
-                : "Face matched! Blink, or turn your head slightly and back…",
+            liveness.headWasTurned
+              ? "Turn detected! Now face the camera again…"
+              : "Face matched! Turn your head to one side, then back…",
           );
           return;
         }
@@ -788,7 +786,7 @@ open: ${openSteps.join(" · ")}`);
           {blinkPrompt && (
             <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-center">
               <div className="flex items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-bold text-black shadow-lg backdrop-blur animate-bounce">
-                <span>👁️ Blink, or turn your head slightly and back</span>
+                <span>↔️ Turn your head to one side, then back</span>
               </div>
             </div>
           )}
@@ -872,7 +870,7 @@ open: ${openSteps.join(" · ")}`);
               <div className="flex items-center gap-1.5">
                 <span>Liveness:</span>
                 <span className={hasBlinked ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
-                  {hasBlinked ? "Liveness Verified" : "Waiting for blink / turn"}
+                  {hasBlinked ? "Liveness Verified" : "Waiting for head turn"}
                 </span>
               </div>
             </div>
