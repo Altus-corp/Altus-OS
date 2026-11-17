@@ -3,7 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Loader2, Camera, CheckCircle2, AlertTriangle, X, RefreshCw } from "lucide-react";
-import { INITIAL_LIVENESS, noseYaw, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
+import { INITIAL_LIVENESS, faceDepthAndAspect, noseYaw, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
 
 /** Detection cadence. Ticks are skipped while a detection is still running, so a
  *  slow PC simply runs as fast as it can; a fast one samples often enough to
@@ -553,7 +553,7 @@ open: ${openSteps.join(" · ")}`);
   const [blinkPrompt, setBlinkPrompt] = React.useState<string | null>(null);
   // Live eye / head-turn numbers shown under the match score, so a failed
   // liveness check can be diagnosed from one screenshot.
-  const [liveReading, setLiveReading] = React.useState<{ ear: number | null; earBase: number | null; turn: number | null } | null>(null);
+  const [liveReading, setLiveReading] = React.useState<{ ear: number | null; earBase: number | null; turn: number | null; depth: number | null } | null>(null);
 
   // Eye Aspect Ratio (EAR) helper to compute eye open/closed ratio from 6 2D landmarks
   function computeEAR(eye: { x: number; y: number }[]) {
@@ -655,19 +655,24 @@ open: ${openSteps.join(" · ")}`);
         setIsMatched(true);
         let ear: number | null = null;
         let yaw: number | null = null;
+        let depth: number | null = null;
+        let aspect: number | null = null;
         if (detection.landmarks) {
           const leftEye = detection.landmarks.getLeftEye();
           const rightEye = detection.landmarks.getRightEye();
           ear = (computeEAR(leftEye) + computeEAR(rightEye)) / 2;
           // getNose() is points 27–35; index 3 is the nose tip (point 30).
           yaw = noseYaw(leftEye, rightEye, detection.landmarks.getNose()[3]);
+          // Depth/shape cues that a flat photo or screen cannot fake.
+          ({ depth, aspect } = faceDepthAndAspect(detection.landmarks.positions));
         }
-        const step = stepLiveness(liveness, { kind: "match", ear, yaw });
+        const step = stepLiveness(liveness, { kind: "match", ear, yaw, depth, aspect });
         liveness = step.state;
         setLiveReading({
           ear,
           earBase: liveness.baseline,
           turn: yaw != null && liveness.yawCentre != null ? Math.abs(yaw - liveness.yawCentre) : null,
+          depth: depth != null && liveness.depthCentre != null ? Math.abs(depth - liveness.depthCentre) : null,
         });
 
         if (!step.blinked) {
@@ -879,6 +884,7 @@ open: ${openSteps.join(" · ")}`);
                 {liveReading.earBase != null ? liveReading.earBase.toFixed(3) : "–"}
               </span>
               <span>turn {liveReading.turn != null ? liveReading.turn.toFixed(2) : "–"} / 0.12</span>
+              <span>depth {liveReading.depth != null ? liveReading.depth.toFixed(3) : "–"}</span>
             </div>
           )}
 

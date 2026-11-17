@@ -167,3 +167,31 @@ library files; no employee data involved. All other routes unchanged.
   open's steps (seconds since open: photo saved/computed, models, camera,
   ready, first frame, first face). Used to find the slow step on real PCs;
   remove `preloadTrace` / `timingLine` once the face check is settled.
+
+## Follow-up 2026-11-17 — photo/screen spoof (branch `bugfix/attendance-face-photo-spoof`)
+
+**Reported:** turning a photo of the employee in front of the camera passed
+the head-turn check and punched. **Cause:** perspective on a flat picture also
+moves the nose between the eyes, and yaw was the only turn signal.
+
+**Change** (`lib/attendance/face-liveness.ts`, wired in
+`components/attendance/face-verification-modal.tsx`):
+- `faceDepthAndAspect(positions)` — `depth` = nose tip (30) offset from the
+  top-of-nose (27) → chin (8) line; `aspect` = that line / eye span. A flat
+  picture keeps straight lines straight under any viewing angle, so its depth
+  does not change; a real nose sticks out, so a real turn changes it.
+- A turn now counts only if peak depth change ≥ `DEPTH_MIN` (0.03) and ≥
+  `DEPTH_TO_YAW_RATIO` (0.3) × peak yaw change. No depth reading → no turn.
+- A closed-eye frame only counts if `aspect` is within
+  `BLINK_ASPECT_TOLERANCE` (10%) of the open-eye value (blocks tilting a
+  photo back to fake a blink).
+- Live readout gains `depth x.xxx` for tuning on real webcams.
+
+**Tests:** `tests/unit/face-liveness.test.ts` (29) — includes a simulated
+camera: flat photo turned 30° → depth change < 0.005; real head turned 20° →
+clears both thresholds.
+
+**Limits / next:** thresholds come from geometry, not from field data — verify
+on the preview with a real face (must still pass) and a photo/phone screen
+(must fail) before production. A video replay of the person blinking is not
+blocked; that needs server-side or hardware liveness.
