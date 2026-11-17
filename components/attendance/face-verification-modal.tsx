@@ -186,6 +186,20 @@ function computeReferenceDescriptor(faceapi: any, url: string): Promise<Float32A
   return job;
 }
 
+/**
+ * DIAGNOSTIC TRACE (temporary). Seconds since page load at which the idle
+ * preload reached each step, shown on the face screen so a slow step can be
+ * identified from one screenshot. Remove once the face check is settled.
+ */
+const preloadTrace: { step: string; at: number }[] = [];
+function tracePreload(step: string) {
+  preloadTrace.push({ step, at: performance.now() / 1000 });
+}
+function preloadSummary(): string {
+  if (preloadTrace.length === 0) return "preload: not started";
+  return "preload: " + preloadTrace.map((t) => `${t.step} ${t.at.toFixed(1)}s`).join(" · ");
+}
+
 function readCachedDescriptor(key: string | null): Float32Array | null {
   if (!key || typeof window === "undefined") return null;
   try {
@@ -231,6 +245,9 @@ export function FaceVerificationModal({
   const [matchScore, setMatchScore] = React.useState<number | null>(null);
   const [isMatched, setIsMatched] = React.useState<boolean | null>(null);
   const [retryKey, setRetryKey] = React.useState(0);
+  const [timingLine, setTimingLine] = React.useState<string | null>(null);
+  /** Records the first detection of an open into the timing line, then clears. */
+  const firstFrameTraceRef = React.useRef<((hasFace: boolean) => boolean) | null>(null);
 
   React.useEffect(() => {
     setMounted(true);
@@ -274,6 +291,7 @@ export function FaceVerificationModal({
     let cancelled = false;
     const run = async () => {
       try {
+        tracePreload("start");
         const faceapi = await import("@vladmandic/face-api");
         if (cancelled) return;
         await loadNets(faceapi, [
@@ -281,15 +299,23 @@ export function FaceVerificationModal({
           faceapi.nets.faceLandmark68Net,
           faceapi.nets.faceRecognitionNet,
         ]);
+        tracePreload("models");
         if (cancelled) return;
         await warmUpNets(faceapi);
-        if (cancelled || readCachedDescriptor(descriptorCacheKey)) return;
+        tracePreload("warm");
+        if (cancelled) return;
+        if (readCachedDescriptor(descriptorCacheKey)) {
+          tracePreload("photo(saved)");
+          return;
+        }
         // No saved reference in this browser yet: analyse the profile photo now,
         // in the background, instead of after Check In is pressed.
         const reference = await computeReferenceDescriptor(faceapi, profilePhotoUrl);
         if (reference) writeCachedDescriptor(descriptorCacheKey, reference);
-      } catch {
+        tracePreload(reference ? "photo" : "photo(no face)");
+      } catch (err) {
         // Only a speed-up: the open path loads everything itself.
+        tracePreload(`failed: ${err instanceof Error ? err.message.slice(0, 60) : "error"}`);
       }
     };
     // Safari has no requestIdleCallback; fall back to a short timer there.
@@ -320,12 +346,34 @@ export function FaceVerificationModal({
 
     function markModelsReady() {
       if (!isMounted || sessionRef.current !== session) return;
+      traceOpen("ready");
+      let frameSeen = false;
+      // Logs the first frame and the first frame with a face; returns true once done.
+      firstFrameTraceRef.current = (hasFace: boolean) => {
+        if (!frameSeen) {
+          frameSeen = true;
+          traceOpen(hasFace ? "first face" : "first frame");
+          return hasFace;
+        }
+        if (hasFace) traceOpen("first face");
+        return hasFace;
+      };
       modelsReadyRef.current = true;
       maybeStartLoop();
     }
 
+    const openedAt = performance.now();
+    const openSteps: string[] = [];
+    function traceOpen(step: string) {
+      if (!isMounted) return;
+      openSteps.push(`${step} ${((performance.now() - openedAt) / 1000).toFixed(1)}s`);
+      setTimingLine(`${preloadSummary()}
+open: ${openSteps.join(" · ")}`);
+    }
+
     async function loadModelsAndInit() {
       try {
+        traceOpen("start");
         setLoadingModels(true);
         setStatusMessage("Starting camera & loading AI…");
 
@@ -369,10 +417,13 @@ export function FaceVerificationModal({
         if (cachedDescriptor) {
           referenceDescriptorRef.current = cachedDescriptor;
           setHasReferencePhoto(true);
+          traceOpen("photo(saved)");
           // A model that failed to load must surface as an error, not leave a
           // loop that fails silently on every frame — so await, not allSettled.
           await modelsPromise;
+          traceOpen("models");
           await cameraPromise;
+          traceOpen("camera");
           if (!isMounted) return;
           setLoadingModels(false);
           setStatusMessage("Look straight at the camera…");
@@ -384,9 +435,11 @@ export function FaceVerificationModal({
         // it already; if it is still running, this waits for that same work.
         setStatusMessage("Analysing your profile photo…");
         await modelsPromise;
+        traceOpen("models");
         await yieldToBrowser();
         if (!isMounted) return;
         const reference = await computeReferenceDescriptor(faceapi, profilePhotoUrl);
+        traceOpen("photo");
         if (!isMounted) return;
 
         if (reference) {
@@ -404,12 +457,14 @@ export function FaceVerificationModal({
 
         // Ensure camera finished opening
         await cameraPromise;
+        traceOpen("camera");
         if (!isMounted) return;
 
         setLoadingModels(false);
         setStatusMessage("Look straight at the camera…");
         markModelsReady();
       } catch (err: any) {
+        traceOpen(`error: ${String(err?.message ?? err).slice(0, 60)}`);
         if (!isMounted) return;
         console.error("Face model load error:", err);
         setModelError(err?.message || "Failed to load facial recognition models.");
@@ -428,6 +483,8 @@ export function FaceVerificationModal({
       setIsVerifying(false);
       setHasBlinked(false);
       setLiveReading(null);
+      setTimingLine(null);
+      firstFrameTraceRef.current = null;
       setBlinkPrompt(null);
       setIsMatched(null);
       setMatchScore(null);
@@ -557,6 +614,7 @@ export function FaceVerificationModal({
               .withFaceLandmarks(false);
 
         if (isClosed) return;
+        if (firstFrameTraceRef.current?.(!!detection)) firstFrameTraceRef.current = null;
 
         if (canvasRef.current && videoRef.current) {
           const dims = faceapi.matchDimensions(canvasRef.current, videoRef.current, true);
@@ -793,6 +851,10 @@ export function FaceVerificationModal({
               {referencePhotoError ? "Biometric comparison blocked" : statusMessage}
             </p>
           </div>
+
+          {timingLine && (
+            <p className="whitespace-pre-wrap break-words font-mono text-[10px] leading-snug text-slate-500">{timingLine}</p>
+          )}
 
           {matchScore !== null && (
             <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 pt-2">

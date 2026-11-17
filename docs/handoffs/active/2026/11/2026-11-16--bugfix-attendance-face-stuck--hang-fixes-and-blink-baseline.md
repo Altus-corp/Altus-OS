@@ -162,3 +162,8 @@ library files; no employee data involved. All other routes unchanged.
   fallback — unchanged logic), shared per URL so preload and open never
   analyse twice; the open path awaits the same in-flight job if the preload is
   still running. Result cached as before (`face_ref_desc_v3_`).
+- Diagnostic timing line (temporary, same PR): small mono text under the
+  status shows the idle preload's steps (seconds since page load) and the
+  open's steps (seconds since open: photo saved/computed, models, camera,
+  ready, first frame, first face). Used to find the slow step on real PCs;
+  remove `preloadTrace` / `timingLine` once the face check is settled.
