@@ -149,3 +149,10 @@ Fix:
 
 Security impact: model weights now load without a session — they are public
 library files; no employee data involved. All other routes unchanged.
+- Warm-up (same PR): preview showed a 5–10 s freeze on "Look straight at the
+  camera…" every open — WebGL compiling each net's shaders on its first run
+  per page load. `warmUpNets` runs tiny detector (320 and 224), landmarks and
+  recognition once on a blank canvas during the idle preload (started within
+  1.5 s of page load), so the compile happens before Check In is pressed.
+  If Check In is pressed within the first seconds, the compile still happens
+  then. Removing the compile freeze entirely needs a Web Worker.

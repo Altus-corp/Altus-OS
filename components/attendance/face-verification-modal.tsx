@@ -53,6 +53,45 @@ async function loadNets(_faceapi: unknown, nets: LoadableNet[]) {
   }
 }
 
+/**
+ * WARM-UP. The first time each net runs after a page load, the GPU (WebGL)
+ * compiles its shader programs on the main thread — a 5–10 s freeze on office
+ * PCs, which used to land right after Check In was pressed ("Look straight at
+ * the camera…" with no score). Running every net once on a blank canvas during
+ * the idle preload does that compile while the person is still reading the
+ * page. Both detector input sizes are warmed: programs are shape-specific.
+ */
+let warmUpDone: Promise<void> | null = null;
+function warmUpNets(faceapi: any): Promise<void> {
+  if (warmUpDone) return warmUpDone;
+  warmUpDone = (async () => {
+    const frame = document.createElement("canvas");
+    frame.width = 320;
+    frame.height = 240;
+    const crop = document.createElement("canvas");
+    crop.width = 150;
+    crop.height = 150;
+    for (const c of [frame, crop]) {
+      const ctx = c.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#808080";
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+    }
+    for (const inputSize of [DETECT_INPUT_SIZE, EYE_TRACK_INPUT_SIZE]) {
+      await faceapi.nets.tinyFaceDetector.locateFaces(frame, new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.5 }));
+      await yieldToBrowser();
+    }
+    await faceapi.nets.faceLandmark68Net.detectLandmarks(crop);
+    await yieldToBrowser();
+    await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+    await yieldToBrowser();
+  })().catch(() => {
+    warmUpDone = null; // allow a later retry; the live check still works cold
+  });
+  return warmUpDone;
+}
+
 function readCachedDescriptor(key: string | null): Float32Array | null {
   if (!key || typeof window === "undefined") return null;
   try {
@@ -148,6 +187,8 @@ export function FaceVerificationModal({
           faceapi.nets.faceLandmark68Net,
           faceapi.nets.faceRecognitionNet,
         ]);
+        if (cancelled) return;
+        await warmUpNets(faceapi);
         if (cancelled || readCachedDescriptor(descriptorCacheKey)) return;
         await Promise.all(
           ["ssd_mobilenetv1_model-weights_manifest.json", "ssd_mobilenetv1_model.bin"].map((f) =>
@@ -161,7 +202,7 @@ export function FaceVerificationModal({
     // Safari has no requestIdleCallback; fall back to a short timer there.
     const hasIdle = typeof window.requestIdleCallback === "function";
     const handle = hasIdle
-      ? window.requestIdleCallback(() => void run(), { timeout: 3000 })
+      ? window.requestIdleCallback(() => void run(), { timeout: 1500 })
       : window.setTimeout(() => void run(), 1500);
     return () => {
       cancelled = true;
