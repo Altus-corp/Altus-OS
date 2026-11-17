@@ -37,10 +37,18 @@ function yieldToBrowser(): Promise<void> {
 
 /** Load each net only if it is not already in memory, one at a time with a
  *  paint in between — parallel loads compiled every model in one long freeze. */
-async function loadNets(_faceapi: unknown, nets: Array<{ isLoaded: boolean; loadFromUri: (uri: string) => Promise<void> }>) {
+type LoadableNet = { isLoaded: boolean; loadFromUri: (uri: string) => Promise<void> };
+/** In-flight loads, shared so the idle preload and an open never load one net twice. */
+const netLoads = new Map<LoadableNet, Promise<void>>();
+async function loadNets(_faceapi: unknown, nets: LoadableNet[]) {
   for (const net of nets) {
     if (net.isLoaded) continue;
-    await net.loadFromUri(MODEL_URL);
+    let pending = netLoads.get(net);
+    if (!pending) {
+      pending = net.loadFromUri(MODEL_URL).finally(() => netLoads.delete(net));
+      netLoads.set(net, pending);
+    }
+    await pending;
     await yieldToBrowser();
   }
 }
@@ -122,6 +130,45 @@ export function FaceVerificationModal({
     // analysed afresh (see DESCRIPTOR_CACHE_PREFIX for the version bump).
     return profilePhotoUrl ? `${DESCRIPTOR_CACHE_PREFIX}${profilePhotoUrl}` : null;
   }, [profilePhotoUrl]);
+
+  // PRELOAD. The modal is mounted (closed) on the attendance page, so warm the
+  // face check while the person is still reading the page: load face-api and
+  // the three light nets when the browser is idle, and pre-download the heavy
+  // SSD files (no compile) if this browser has no cached reference face yet.
+  // By the time Check In is pressed the models are usually already in memory.
+  React.useEffect(() => {
+    if (!profilePhotoUrl || typeof window === "undefined") return;
+    let cancelled = false;
+    const run = async () => {
+      try {
+        const faceapi = await import("@vladmandic/face-api");
+        if (cancelled) return;
+        await loadNets(faceapi, [
+          faceapi.nets.tinyFaceDetector,
+          faceapi.nets.faceLandmark68Net,
+          faceapi.nets.faceRecognitionNet,
+        ]);
+        if (cancelled || readCachedDescriptor(descriptorCacheKey)) return;
+        await Promise.all(
+          ["ssd_mobilenetv1_model-weights_manifest.json", "ssd_mobilenetv1_model.bin"].map((f) =>
+            fetch(`${MODEL_URL}/${f}`).catch(() => undefined),
+          ),
+        );
+      } catch {
+        // Only a speed-up: the open path loads everything itself.
+      }
+    };
+    // Safari has no requestIdleCallback; fall back to a short timer there.
+    const hasIdle = typeof window.requestIdleCallback === "function";
+    const handle = hasIdle
+      ? window.requestIdleCallback(() => void run(), { timeout: 3000 })
+      : window.setTimeout(() => void run(), 1500);
+    return () => {
+      cancelled = true;
+      if (hasIdle) window.cancelIdleCallback(handle);
+      else window.clearTimeout(handle);
+    };
+  }, [profilePhotoUrl, descriptorCacheKey]);
 
   // Load models on mount when opened
   React.useEffect(() => {
