@@ -3,7 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { Loader2, Camera, CheckCircle2, AlertTriangle, X, RefreshCw } from "lucide-react";
-import { INITIAL_LIVENESS, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
+import { INITIAL_LIVENESS, noseYaw, stepLiveness, type LivenessState } from "@/lib/attendance/face-liveness";
 
 /** Detection cadence. Ticks are skipped while a detection is still running, so a
  *  slow PC simply runs as fast as it can; a fast one samples often enough to
@@ -14,6 +14,13 @@ const DETECT_INTERVAL_MS = 80;
 // 320, not lower: a smaller input gives a coarser face crop and pushes genuine
 // matches over the 0.52 distance threshold.
 const DETECT_INPUT_SIZE = 320;
+/** Eye-tracking frames only need a face box for the landmark net (which crops
+ *  and resizes to 112 px itself), so a smaller, faster detector input is fine. */
+const EYE_TRACK_INPUT_SIZE = 224;
+/** Re-run the face match at least every N eye-tracking frames… */
+const IDENTITY_RECHECK_EVERY = 4;
+/** …and never count a blink against a match older than this. */
+const IDENTITY_MAX_AGE_MS = 1500;
 const MODEL_URL = "/models/face";
 // v3: v2 entries could hold a reference taken from a wrong light-detector box
 // and must never be reused.
@@ -322,6 +329,7 @@ export function FaceVerificationModal({
       // Reset the screen so the next open (next punch, or Retry) starts clean.
       setIsVerifying(false);
       setHasBlinked(false);
+      setLiveReading(null);
       setBlinkPrompt(null);
       setIsMatched(null);
       setMatchScore(null);
@@ -388,6 +396,9 @@ export function FaceVerificationModal({
 
   const [hasBlinked, setHasBlinked] = React.useState<boolean>(false);
   const [blinkPrompt, setBlinkPrompt] = React.useState<string | null>(null);
+  // Live eye / head-turn numbers shown under the match score, so a failed
+  // liveness check can be diagnosed from one screenshot.
+  const [liveReading, setLiveReading] = React.useState<{ ear: number | null; earBase: number | null; turn: number | null } | null>(null);
 
   // Eye Aspect Ratio (EAR) helper to compute eye open/closed ratio from 6 2D landmarks
   function computeEAR(eye: { x: number; y: number }[]) {
@@ -415,6 +426,14 @@ export function FaceVerificationModal({
     let liveness: LivenessState = INITIAL_LIVENESS;
     let isDetecting = false;
     let isClosed = false;
+    // BLINK SPEED. The recognition net (descriptor) is the slowest step; running
+    // it every frame spaced frames 200–400 ms apart on office PCs, so a ~150 ms
+    // blink was usually missed. After a match, most frames run landmarks only
+    // (eyes), and identity is re-checked every IDENTITY_RECHECK_EVERY frames.
+    // A blink only counts while the last identity check is a match and recent.
+    let lastMatchAt = 0;
+    let lastDist = 1;
+    let framesSinceIdentity = 0;
 
     // A controlled interval rather than 60 FPS requestAnimationFrame prevents
     // CPU/GPU exhaustion ("Aw, Snap!"); ticks are skipped while a detection is
@@ -427,10 +446,17 @@ export function FaceVerificationModal({
 
       isDetecting = true;
       try {
-        const detection = await faceapi
-          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: DETECT_INPUT_SIZE, scoreThreshold: 0.5 }))
-          .withFaceLandmarks(false)
-          .withFaceDescriptor();
+        const identityFresh = Date.now() - lastMatchAt < IDENTITY_MAX_AGE_MS;
+        const needIdentity = !identityFresh || framesSinceIdentity >= IDENTITY_RECHECK_EVERY;
+
+        const detection: any = needIdentity
+          ? await faceapi
+              .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: DETECT_INPUT_SIZE, scoreThreshold: 0.5 }))
+              .withFaceLandmarks(false)
+              .withFaceDescriptor()
+          : await faceapi
+              .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions({ inputSize: EYE_TRACK_INPUT_SIZE, scoreThreshold: 0.5 }))
+              .withFaceLandmarks(false);
 
         if (isClosed) return;
 
@@ -440,7 +466,7 @@ export function FaceVerificationModal({
           ctx?.clearRect(0, 0, dims.width, dims.height);
         }
 
-        if (!detection || !detection.descriptor || !referenceDescriptorRef.current) {
+        if (!detection || (needIdentity && !detection.descriptor) || !referenceDescriptorRef.current) {
           liveness = stepLiveness(liveness, { kind: "no-face" }).state;
           setIsMatched(null);
           setBlinkPrompt(null);
@@ -448,30 +474,55 @@ export function FaceVerificationModal({
           return;
         }
 
-        const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
-        setMatchScore(dist);
+        if (needIdentity) {
+          const dist = faceapi.euclideanDistance(referenceDescriptorRef.current, detection.descriptor);
+          setMatchScore(dist);
+          framesSinceIdentity = 0;
 
-        // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
-        // Paired with blink liveness verification to guarantee real identity and anti-spoofing
-        if (dist >= 0.52) {
-          liveness = stepLiveness(liveness, { kind: "no-match" }).state;
-          setIsMatched(false);
-          setBlinkPrompt(null);
-          setStatusMessage("Face does not match your registered profile photo.");
-          return;
+          // Biometric match threshold: 0.52 (balanced for indoor webcam vs outdoor reference photo)
+          // Paired with blink liveness verification to guarantee real identity and anti-spoofing
+          if (dist >= 0.52) {
+            lastMatchAt = 0;
+            liveness = stepLiveness(liveness, { kind: "no-match" }).state;
+            setIsMatched(false);
+            setBlinkPrompt(null);
+            setStatusMessage("Face does not match your registered profile photo.");
+            return;
+          }
+          lastMatchAt = Date.now();
+          lastDist = dist;
+        } else {
+          framesSinceIdentity += 1;
         }
+        const dist = lastDist;
 
         setIsMatched(true);
         let ear: number | null = null;
+        let yaw: number | null = null;
         if (detection.landmarks) {
-          ear = (computeEAR(detection.landmarks.getLeftEye()) + computeEAR(detection.landmarks.getRightEye())) / 2;
+          const leftEye = detection.landmarks.getLeftEye();
+          const rightEye = detection.landmarks.getRightEye();
+          ear = (computeEAR(leftEye) + computeEAR(rightEye)) / 2;
+          // getNose() is points 27–35; index 3 is the nose tip (point 30).
+          yaw = noseYaw(leftEye, rightEye, detection.landmarks.getNose()[3]);
         }
-        const step = stepLiveness(liveness, { kind: "match", ear });
+        const step = stepLiveness(liveness, { kind: "match", ear, yaw });
         liveness = step.state;
+        setLiveReading({
+          ear,
+          earBase: liveness.baseline,
+          turn: yaw != null && liveness.yawCentre != null ? Math.abs(yaw - liveness.yawCentre) : null,
+        });
 
         if (!step.blinked) {
-          setBlinkPrompt("Please blink your eyes naturally…");
-          setStatusMessage(liveness.eyeWasClosed ? "Eyes closed detected! Now open them…" : "Face matched! Please blink naturally…");
+          setBlinkPrompt("Blink, or turn your head slightly and back…");
+          setStatusMessage(
+            liveness.eyeWasClosed
+              ? "Eyes closed detected! Now open them…"
+              : liveness.headWasTurned
+                ? "Turn detected! Now face the camera again…"
+                : "Face matched! Blink, or turn your head slightly and back…",
+          );
           return;
         }
 
@@ -576,7 +627,7 @@ export function FaceVerificationModal({
           {blinkPrompt && (
             <div className="absolute top-4 left-4 right-4 z-20 flex items-center justify-center">
               <div className="flex items-center gap-2 rounded-full bg-amber-500/90 px-4 py-1.5 text-xs font-bold text-black shadow-lg backdrop-blur animate-bounce">
-                <span>👁️ Please blink your eyes to verify liveness</span>
+                <span>👁️ Blink, or turn your head slightly and back</span>
               </div>
             </div>
           )}
@@ -656,9 +707,18 @@ export function FaceVerificationModal({
               <div className="flex items-center gap-1.5">
                 <span>Liveness:</span>
                 <span className={hasBlinked ? "font-bold text-emerald-400" : "font-bold text-amber-400"}>
-                  {hasBlinked ? "Blink Verified" : "Waiting for blink"}
+                  {hasBlinked ? "Liveness Verified" : "Waiting for blink / turn"}
                 </span>
               </div>
+            </div>
+          )}
+          {liveReading && (
+            <div className="flex items-center justify-between text-[10px] text-slate-500 font-mono">
+              <span>
+                eyes {liveReading.ear != null ? liveReading.ear.toFixed(3) : "–"} / base{" "}
+                {liveReading.earBase != null ? liveReading.earBase.toFixed(3) : "–"}
+              </span>
+              <span>turn {liveReading.turn != null ? liveReading.turn.toFixed(2) : "–"} / 0.12</span>
             </div>
           )}
 
