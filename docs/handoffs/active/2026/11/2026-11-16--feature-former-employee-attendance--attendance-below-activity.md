@@ -116,3 +116,13 @@ the existing grader.
 ## Deployment and rollback
 
 Code-only. Rollback = revert the commit / promote the previous production deployment.
+
+## Production release (2026-11-17)
+
+- Approval: owner reviewed preview `https://altus-nq0i3h1ce-altus-corp1.vercel.app`, asked for the unpaid salary-run line to be removed, then asked to push to production.
+- Change before release: `5edacf84` (only an already-paid run is shown; handoff access wording corrected).
+- `origin/main` (`8e156983`, face-check fixes #54/#56) merged into the branch without conflicts (`c6bcb6b0`), then `main` fast-forwarded `8e156983..c6bcb6b0`. No force-push.
+- Checks: `tsc --noEmit` clean; eslint on changed files clean; vitest former-employee + salary/payroll + face-liveness + proxy suites (19 files, 453 tests) passed; `pnpm check:leaks` clean (0 PGlite traces). The local `pnpm build` compiled but stopped at page-data collection because this machine has no env vars; the Vercel production build succeeded.
+- Deployed `c6bcb6b0` with `vercel deploy --prod` → `https://altus-lm8qxf6bi-altus-corp1.vercel.app`, serving `os.altuscorp.in` (Ready, `/login` HTTP 200).
+- Database: none.
+- **Rollback**: `vercel promote altus-88rw8ftb8-altus-corp1.vercel.app` (dpl_CPLC7fYbXZyrb7q2vBxxMc1br3No, previous production), then revert `c6bcb6b0`'s feature commits on `main` if needed.
