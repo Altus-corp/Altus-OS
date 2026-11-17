@@ -92,6 +92,100 @@ function warmUpNets(faceapi: any): Promise<void> {
   return warmUpDone;
 }
 
+/** Downscale to at most `maxDim` px: detection on a small canvas is much faster. */
+function downscaleImage(img: HTMLImageElement, maxDim = 480): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  let { naturalWidth: w, naturalHeight: h } = img;
+  if (!w || !h) {
+    w = img.width || maxDim;
+    h = img.height || maxDim;
+  }
+  if (w > maxDim || h > maxDim) {
+    if (w > h) {
+      h = Math.round((h * maxDim) / w);
+      w = maxDim;
+    } else {
+      w = Math.round((w * maxDim) / h);
+      h = maxDim;
+    }
+  }
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d")?.drawImage(img, 0, 0, w, h);
+  return canvas;
+}
+
+async function loadProfileImage(url: string): Promise<HTMLImageElement> {
+  try {
+    const resp = await fetch(url);
+    const blobUrl = URL.createObjectURL(await resp.blob());
+    const img = new Image();
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = rej;
+      img.src = blobUrl;
+    });
+    return img;
+  } catch {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = () => rej(new Error("Unable to load profile photo image."));
+      img.src = url;
+    });
+    return img;
+  }
+}
+
+/**
+ * The person's reference face from their profile photo — the one thing every
+ * live match is compared with, so it uses the ACCURATE detector (SSD); the
+ * light detector at a low threshold can lock onto a wrong box and give a
+ * reference nobody can match. Light detector only as a fallback for photos SSD
+ * cannot read. In-flight work is shared per photo URL, so the idle preload and
+ * an open never analyse the same photo twice. Resolves null when no face found;
+ * rejects when the photo or a model cannot be loaded.
+ */
+const referenceJobs = new Map<string, Promise<Float32Array | null>>();
+function computeReferenceDescriptor(faceapi: any, url: string): Promise<Float32Array | null> {
+  const running = referenceJobs.get(url);
+  if (running) return running;
+  const job = (async () => {
+    const [image] = await Promise.all([
+      loadProfileImage(url),
+      loadNets(faceapi, [faceapi.nets.faceLandmark68Net, faceapi.nets.faceRecognitionNet]),
+    ]);
+    await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
+    await yieldToBrowser();
+    const canvas = downscaleImage(image, 480);
+    const largest = (faces: any[] | undefined) =>
+      faces && faces.length > 0
+        ? faces.reduce((max: any, cur: any) =>
+            cur.detection.box.width * cur.detection.box.height > max.detection.box.width * max.detection.box.height ? cur : max,
+          faces[0])
+        : null;
+    let best = largest(
+      await faceapi
+        .detectAllFaces(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        .withFaceLandmarks(false)
+        .withFaceDescriptors(),
+    );
+    if (!best) {
+      await loadNets(faceapi, [faceapi.nets.tinyFaceDetector]);
+      best = largest(
+        await faceapi
+          .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
+          .withFaceLandmarks(false)
+          .withFaceDescriptors(),
+      );
+    }
+    return (best?.descriptor as Float32Array | undefined) ?? null;
+  })().finally(() => referenceJobs.delete(url));
+  referenceJobs.set(url, job);
+  return job;
+}
+
 function readCachedDescriptor(key: string | null): Float32Array | null {
   if (!key || typeof window === "undefined") return null;
   try {
@@ -172,9 +266,9 @@ export function FaceVerificationModal({
 
   // PRELOAD. The modal is mounted (closed) on the attendance page, so warm the
   // face check while the person is still reading the page: load face-api and
-  // the three light nets when the browser is idle, and pre-download the heavy
-  // SSD files (no compile) if this browser has no cached reference face yet.
-  // By the time Check In is pressed the models are usually already in memory.
+  // the three light nets when the browser is idle, compile them (warm-up), and
+  // analyse the profile photo if this browser has no saved reference face yet.
+  // By the time Check In is pressed everything is usually ready.
   React.useEffect(() => {
     if (!profilePhotoUrl || typeof window === "undefined") return;
     let cancelled = false;
@@ -190,11 +284,10 @@ export function FaceVerificationModal({
         if (cancelled) return;
         await warmUpNets(faceapi);
         if (cancelled || readCachedDescriptor(descriptorCacheKey)) return;
-        await Promise.all(
-          ["ssd_mobilenetv1_model-weights_manifest.json", "ssd_mobilenetv1_model.bin"].map((f) =>
-            fetch(`${MODEL_URL}/${f}`).catch(() => undefined),
-          ),
-        );
+        // No saved reference in this browser yet: analyse the profile photo now,
+        // in the background, instead of after Check In is pressed.
+        const reference = await computeReferenceDescriptor(faceapi, profilePhotoUrl);
+        if (reference) writeCachedDescriptor(descriptorCacheKey, reference);
       } catch {
         // Only a speed-up: the open path loads everything itself.
       }
@@ -229,30 +322,6 @@ export function FaceVerificationModal({
       if (!isMounted || sessionRef.current !== session) return;
       modelsReadyRef.current = true;
       maybeStartLoop();
-    }
-
-    // Helper: downscale image to max 480px for lightning-fast neural network inference
-    function downscaleImage(img: HTMLImageElement, maxDim = 480): HTMLCanvasElement {
-      const canvas = document.createElement("canvas");
-      let { naturalWidth: w, naturalHeight: h } = img;
-      if (!w || !h) {
-        w = img.width || 480;
-        h = img.height || 480;
-      }
-      if (w > maxDim || h > maxDim) {
-        if (w > h) {
-          h = Math.round((h * maxDim) / w);
-          w = maxDim;
-        } else {
-          w = Math.round((w * maxDim) / h);
-          h = maxDim;
-        }
-      }
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx?.drawImage(img, 0, 0, w, h);
-      return canvas;
     }
 
     async function loadModelsAndInit() {
@@ -311,78 +380,19 @@ export function FaceVerificationModal({
           return;
         }
 
-        // Fetch image blob in parallel with models
-        const imageFetchPromise = (async () => {
-          try {
-            const resp = await fetch(profilePhotoUrl);
-            const blob = await resp.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            const img = new Image();
-            await new Promise((res, rej) => {
-              img.onload = res;
-              img.onerror = rej;
-              img.src = blobUrl;
-            });
-            return img;
-          } catch {
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            await new Promise((res, rej) => {
-              img.onload = res;
-              img.onerror = () => rej(new Error("Unable to load profile photo image."));
-              img.src = profilePhotoUrl;
-            });
-            return img;
-          }
-        })();
-
-        // Wait for models and image in parallel
-        const [, imageSource] = await Promise.all([modelsPromise, imageFetchPromise]);
-        if (!isMounted) return;
-        await yieldToBrowser();
-
-        // Downscale image to max 480px to make neural network analysis 10x faster
-        const scaledCanvas = downscaleImage(imageSource, 480);
-
-        const largest = (faces: any[] | undefined) =>
-          faces && faces.length > 0
-            ? faces.reduce((max: any, cur: any) =>
-                cur.detection.box.width * cur.detection.box.height > max.detection.box.width * max.detection.box.height ? cur : max,
-              faces[0])
-            : null;
-
-        // The reference face is the one thing every later match is compared
-        // with, so it is taken with the ACCURATE detector (SSD). The light
-        // detector at a low score threshold can lock onto a wrong box, giving a
-        // reference nobody can ever match. SSD is loaded only here — on a cache
-        // miss, i.e. once per photo per browser — not on every open.
+        // Reference face: shared with the idle preload, which usually computed
+        // it already; if it is still running, this waits for that same work.
         setStatusMessage("Analysing your profile photo…");
+        await modelsPromise;
         await yieldToBrowser();
-        await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
         if (!isMounted) return;
-        let bestFace = largest(
-          await faceapi
-            .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
-            .withFaceLandmarks(false)
-            .withFaceDescriptors(),
-        );
+        const reference = await computeReferenceDescriptor(faceapi, profilePhotoUrl);
         if (!isMounted) return;
 
-        // Fallback only for photos SSD cannot read (same as before).
-        if (!bestFace) {
-          bestFace = largest(
-            await faceapi
-              .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
-              .withFaceLandmarks(false)
-              .withFaceDescriptors(),
-          );
-          if (!isMounted) return;
-        }
-
-        if (bestFace?.descriptor) {
-          referenceDescriptorRef.current = bestFace.descriptor;
+        if (reference) {
+          referenceDescriptorRef.current = reference;
           setHasReferencePhoto(true);
-          writeCachedDescriptor(descriptorCacheKey, bestFace.descriptor);
+          writeCachedDescriptor(descriptorCacheKey, reference);
         } else {
           setHasReferencePhoto(false);
           setReferencePhotoError(

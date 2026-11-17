@@ -156,3 +156,9 @@ library files; no employee data involved. All other routes unchanged.
   1.5 s of page load), so the compile happens before Check In is pressed.
   If Check In is pressed within the first seconds, the compile still happens
   then. Removing the compile freeze entirely needs a Web Worker.
+- Reference photo in the preload (same PR): "Analysing your profile photo…"
+  (SSD on a cache miss) now runs in the idle preload too. Extracted to the
+  module-level `computeReferenceDescriptor(faceapi, url)` (SSD first, tiny 320
+  fallback — unchanged logic), shared per URL so preload and open never
+  analyse twice; the open path awaits the same in-flight job if the preload is
+  still running. Result cached as before (`face_ref_desc_v3_`).
