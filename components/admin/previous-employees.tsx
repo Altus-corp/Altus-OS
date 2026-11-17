@@ -192,14 +192,9 @@ function FormerSalary({ s }: { s: FormerSalaryMonth }) {
         <p className="text-[12.5px] text-[#64748B]">{s.note ?? "Salary cannot be worked out for this month."}</p>
       )}
 
-      {s.run && (
-        <p
-          className={`mt-1.5 text-[11.5px] ${s.run.disbursed ? "text-[#15803D]" : "text-[#92400E]"}`}
-          style={{ lineHeight: 1.5 }}
-        >
-          {s.run.disbursed
-            ? `Already marked paid in Salary: ${formatInrPaise(s.run.disbursedAmount ?? s.run.netPayable)}.`
-            : `A salary run is on file for this month: ${formatInrPaise(s.run.netPayable)} (not yet paid).`}
+      {s.run?.disbursed && (
+        <p className="mt-1.5 text-[11.5px] text-[#15803D]" style={{ lineHeight: 1.5 }}>
+          {`Already marked paid in Salary: ${formatInrPaise(s.run.disbursedAmount ?? s.run.netPayable)}.`}
         </p>
       )}
     </div>

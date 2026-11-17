@@ -38,12 +38,12 @@ an **Attendance** box directly below **Activity**.
   The rate comes from `fullMonthTargetHours()` (the whole month graded to its
   end or today if earlier). The number of hours *paid* stops at the last
   working day.
-- **Salary visibility:** Visible only to admins, super-admins, and Accounts
-  department (via `isFinanceViewer`). Non-finance admins see the attendance
-  counts but not the salary figures.
-- **Paid status:** Shows any existing salary run for the month: "Already marked
-  paid" (green) or "On file but not yet paid" (orange). Prevents double payment
-  of a manually-entered run.
+- **Salary visibility:** `isFinanceViewer` (any admin, super-admin, or Accounts
+  department). The panel itself is admin-only, so in practice every admin who
+  can open it sees the salary figures. Owner accepted this on 2026-11-17.
+- **Paid status:** If the month's salary run is already marked paid, a green
+  "Already marked paid in Salary" line shows. An unpaid run on file is NOT
+  shown (owner asked for that line to be removed, 2026-11-17).
 - **Historical months:** Months before 2026-09 were priced from a frozen HR
   sheet (via the Salary module) and are skipped here — a note directs viewers
   to that module instead.
@@ -87,9 +87,9 @@ the existing grader.
 - Attendance: Same `requireAdmin()` gate as the existing Activity box. The query
   returns nothing for current employees, so this is not a new route to an active
   employee's attendance.
-- Salary: Visible only via `isFinanceViewer()` (admin + Accounts dept check).
-  Admins and super-admins see the salary figures; regular admins see only the
-  attendance counts. This matches the access to the /salary module.
+- Salary: gated by `isFinanceViewer()`, which admits every admin, super-admins
+  and the Accounts department, the same rule as the /salary module. Because the
+  panel is admin-only, every viewer of the panel sees the salary figures.
 
 ## Testing
 
