@@ -96,3 +96,74 @@ Live input back to 320. Liveness, hang fixes and threshold unchanged.
 
 Testing: ESLint 0 errors (same 2 warnings), `tsc --noEmit` pass. Needs a real
 webcam check on the preview.
+
+### Blink not captured (same branch, preview review)
+
+Cause: every frame ran the recognition net (slowest step), so frames were
+200–400 ms apart and a ~150 ms blink was usually missed; and the 78% closed
+cut-off was strict for webcam landmarks.
+
+Fix: after a match, most frames run detector + landmarks only (input 224) to
+track the eyes; the face match (input 320 + descriptor) re-runs every 4 frames
+and whenever the last match is older than 1.5 s, so a blink only counts against
+a fresh match. Closed cut-off 0.78 → 0.82 of baseline; baseline rises faster
+(weight 0.5) when eyes read wider, so a squinting first frame cannot pin it low.
+Tests: face-liveness 13/13.
+
+### Head turn as alternative liveness + on-screen readout (PR #54)
+
+Blink still not captured on the preview: face-api's 68-point landmarks barely
+move the eyelid points on many webcams, so EAR hardly changes on a real blink.
+`stepLiveness` now also passes on a head turn to one side and back
+(`noseYaw`: nose-tip x between eye centres; turned at ≥0.12 off the learned
+centre, back at ≤0.06). A flat photo tilted keeps the nose centred, so this is
+not easier to spoof than a blink. Prompts updated ("Blink, or turn your head
+slightly and back"). A small mono readout under the match score shows live
+EAR / baseline and turn / 0.12 for diagnosis from a screenshot.
+Tests: face-liveness 21/21.
+
+Known: reference-photo analysis (SSD, cache miss) freezes the page for a few
+seconds on first open per photo per browser origin — each preview URL is a new
+origin, so every new preview pays it. Removing it needs a Web Worker or a
+server-stored reference (owner decision; the latter stores a biometric).
+
+### Slow face check — model files not cacheable (branch `bugfix/attendance-face-model-caching`, 2026-11-17)
+
+Cause: `/models/face/*` (face-api weights, ~12 MB: recognition 6.4 MB, SSD
+5.6 MB) was NOT excluded from the `proxy.ts` matcher (only image/font/css
+extensions were). Every model file request ran the full auth proxy (Firebase
+session verify, two-step pass check) as a function invocation, and the
+responses could not be served from cache, so each punch re-fetched them slowly.
+
+Fix:
+- `proxy.ts`: `models/` added to the matcher's excluded prefixes. No app route
+  exists under `/models` (verified: only `public/models/face`). The files are
+  public open-source weights — no auth needed. Test added in
+  `tests/unit/proxy-matcher.test.ts`.
+- `next.config.ts`: `Cache-Control: public, max-age=2592000` for
+  `/models/face/:file*`. If a model file is ever replaced, rename the folder
+  and update `MODEL_URL`.
+- Modal: idle preload on the attendance page (face-api + three light nets; SSD
+  files pre-downloaded, not compiled, when no reference is cached). `loadNets`
+  shares in-flight loads so preload + open never load a net twice.
+
+Security impact: model weights now load without a session — they are public
+library files; no employee data involved. All other routes unchanged.
+- Warm-up (same PR): preview showed a 5–10 s freeze on "Look straight at the
+  camera…" every open — WebGL compiling each net's shaders on its first run
+  per page load. `warmUpNets` runs tiny detector (320 and 224), landmarks and
+  recognition once on a blank canvas during the idle preload (started within
+  1.5 s of page load), so the compile happens before Check In is pressed.
+  If Check In is pressed within the first seconds, the compile still happens
+  then. Removing the compile freeze entirely needs a Web Worker.
+- Reference photo in the preload (same PR): "Analysing your profile photo…"
+  (SSD on a cache miss) now runs in the idle preload too. Extracted to the
+  module-level `computeReferenceDescriptor(faceapi, url)` (SSD first, tiny 320
+  fallback — unchanged logic), shared per URL so preload and open never
+  analyse twice; the open path awaits the same in-flight job if the preload is
+  still running. Result cached as before (`face_ref_desc_v3_`).
+- Diagnostic timing line (temporary, same PR): small mono text under the
+  status shows the idle preload's steps (seconds since page load) and the
+  open's steps (seconds since open: photo saved/computed, models, camera,
+  ready, first frame, first face). Used to find the slow step on real PCs;
+  remove `preloadTrace` / `timingLine` once the face check is settled.

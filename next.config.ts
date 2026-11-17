@@ -245,7 +245,17 @@ const nextConfig: NextConfig = {
   // Don't advertise the framework/version.
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+    return [
+      { source: "/:path*", headers: SECURITY_HEADERS },
+      // Face-check model weights (~12 MB) never change between deploys, so let
+      // browsers keep them for 30 days instead of re-downloading on every punch.
+      // If a model file is ever REPLACED, rename the folder (e.g. /models/face2)
+      // and update MODEL_URL in face-verification-modal.tsx.
+      {
+        source: "/models/face/:file*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=2592000" }],
+      },
+    ];
   },
   /**
    * ROUTE-LEVEL FORWARDS, not `redirect()` in a page.

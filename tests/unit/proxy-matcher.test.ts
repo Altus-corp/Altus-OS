@@ -42,6 +42,8 @@ describe("proxy matcher", () => {
     expect(matchesProxy("/_next/image")).toBe(false);
     expect(matchesProxy("/favicon.ico")).toBe(false);
     expect(matchesProxy("/images/logo.png")).toBe(false);
+    expect(matchesProxy("/models/face/face_recognition_model.bin")).toBe(false);
+    expect(matchesProxy("/models/face/tiny_face_detector_model-weights_manifest.json")).toBe(false);
   });
 });
 
