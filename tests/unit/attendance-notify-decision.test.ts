@@ -22,10 +22,16 @@ describe("decideCheckoutNotification", () => {
     ).toBeNull();
   });
 
-  it("flags half-day when worked < halfDayMinutes", () => {
+  it("sends NO half-day email when worked < halfDayMinutes (the day is graded Absent)", () => {
     expect(
       decideCheckoutNotification({ inAt: "11:00", outAt: "14:00", sched }),
-    ).toBe("attendance_half_day");
+    ).toBeNull();
+  });
+
+  it("sends no email for 4h59m — one minute under the half-day floor", () => {
+    expect(
+      decideCheckoutNotification({ inAt: "10:00", outAt: "14:59", sched }),
+    ).toBeNull();
   });
 
   it("waives a late arrival that still completes a full day", () => {
@@ -48,10 +54,10 @@ describe("decideCheckoutNotification", () => {
     ).toBe("attendance_late_waived");
   });
 
-  it("half-day takes precedence over a late flag", () => {
-    // 11:00 → 12:00 is late AND < half → half-day wins.
+  it("a late, under-half day (graded Absent) sends no half-day email", () => {
+    // 11:00 → 12:00 is late AND < half → Absent, so no half-day email.
     expect(
       decideCheckoutNotification({ inAt: "11:00", outAt: "12:00", sched }),
-    ).toBe("attendance_half_day");
+    ).toBeNull();
   });
 });

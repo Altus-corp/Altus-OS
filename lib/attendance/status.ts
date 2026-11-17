@@ -339,7 +339,10 @@ export function decideCheckoutNotification(input: {
   // Strict `<` — must agree with `computeDayCode`, or the notification would
   // announce an early checkout the grader never recorded.
   const leftEarly = toMin(outAt) < toMin(sched.earlyBefore);
-  if (worked < sched.halfDayMinutes) return "attendance_half_day";
+  // Below the half-day floor `computeDayCode` grades the day ABSENT (A), not
+  // half-day, so a "Half-day recorded" email would contradict the register.
+  // No absent email exists, so stay silent.
+  if (worked < sched.halfDayMinutes) return null;
   if ((late || leftEarly) && worked >= sched.fullDayMinutes) {
     return "attendance_late_waived";
   }
