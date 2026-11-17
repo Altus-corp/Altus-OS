@@ -2,7 +2,7 @@
 
 - Date: 2026-11-17
 - Branch: `bugfix/billing-logo-and-description-align` (from `origin/main` @ `c902f48f`)
-- Status: On preview; awaiting owner approval for production.
+- Status: Released to production 2026-11-17.
 
 ## Problems reported
 
@@ -34,3 +34,12 @@ None.
 ## Rollback
 
 Code-only: revert the branch commit(s) / promote the previous production deployment.
+
+## Production release (2026-11-17)
+
+- Approval: owner asked to "push it on live" after preview `https://altus-kinxtsnlt-altus-corp1.vercel.app`.
+- `main` fast-forwarded `c902f48f..24c999b9` (no merge needed, no force-push).
+- Deployed with `vercel deploy --prod` → `https://altus-5ybtk6iry-altus-corp1.vercel.app`, serving `os.altuscorp.in` (Ready, `/login` HTTP 200).
+- Database: none.
+- **Rollback**: `vercel promote altus-lm8qxf6bi-altus-corp1.vercel.app` (dpl_9q9MDGKnF4QUUv9bccPtot4Afvoc), then revert `24c999b9` on `main`.
+- Open: Altus Corp billing profile needs PAN, GSTIN, State, bank and signature path re-entered by the owner; drafts must be re-saved to pick them up.
