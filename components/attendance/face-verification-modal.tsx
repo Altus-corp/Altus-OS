@@ -37,12 +37,167 @@ function yieldToBrowser(): Promise<void> {
 
 /** Load each net only if it is not already in memory, one at a time with a
  *  paint in between — parallel loads compiled every model in one long freeze. */
-async function loadNets(_faceapi: unknown, nets: Array<{ isLoaded: boolean; loadFromUri: (uri: string) => Promise<void> }>) {
+type LoadableNet = { isLoaded: boolean; loadFromUri: (uri: string) => Promise<void> };
+/** In-flight loads, shared so the idle preload and an open never load one net twice. */
+const netLoads = new Map<LoadableNet, Promise<void>>();
+async function loadNets(_faceapi: unknown, nets: LoadableNet[]) {
   for (const net of nets) {
     if (net.isLoaded) continue;
-    await net.loadFromUri(MODEL_URL);
+    let pending = netLoads.get(net);
+    if (!pending) {
+      pending = net.loadFromUri(MODEL_URL).finally(() => netLoads.delete(net));
+      netLoads.set(net, pending);
+    }
+    await pending;
     await yieldToBrowser();
   }
+}
+
+/**
+ * WARM-UP. The first time each net runs after a page load, the GPU (WebGL)
+ * compiles its shader programs on the main thread — a 5–10 s freeze on office
+ * PCs, which used to land right after Check In was pressed ("Look straight at
+ * the camera…" with no score). Running every net once on a blank canvas during
+ * the idle preload does that compile while the person is still reading the
+ * page. Both detector input sizes are warmed: programs are shape-specific.
+ */
+let warmUpDone: Promise<void> | null = null;
+function warmUpNets(faceapi: any): Promise<void> {
+  if (warmUpDone) return warmUpDone;
+  warmUpDone = (async () => {
+    const frame = document.createElement("canvas");
+    frame.width = 320;
+    frame.height = 240;
+    const crop = document.createElement("canvas");
+    crop.width = 150;
+    crop.height = 150;
+    for (const c of [frame, crop]) {
+      const ctx = c.getContext("2d");
+      if (ctx) {
+        ctx.fillStyle = "#808080";
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+    }
+    for (const inputSize of [DETECT_INPUT_SIZE, EYE_TRACK_INPUT_SIZE]) {
+      await faceapi.nets.tinyFaceDetector.locateFaces(frame, new faceapi.TinyFaceDetectorOptions({ inputSize, scoreThreshold: 0.5 }));
+      await yieldToBrowser();
+    }
+    await faceapi.nets.faceLandmark68Net.detectLandmarks(crop);
+    await yieldToBrowser();
+    await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
+    await yieldToBrowser();
+  })().catch(() => {
+    warmUpDone = null; // allow a later retry; the live check still works cold
+  });
+  return warmUpDone;
+}
+
+/** Downscale to at most `maxDim` px: detection on a small canvas is much faster. */
+function downscaleImage(img: HTMLImageElement, maxDim = 480): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  let { naturalWidth: w, naturalHeight: h } = img;
+  if (!w || !h) {
+    w = img.width || maxDim;
+    h = img.height || maxDim;
+  }
+  if (w > maxDim || h > maxDim) {
+    if (w > h) {
+      h = Math.round((h * maxDim) / w);
+      w = maxDim;
+    } else {
+      w = Math.round((w * maxDim) / h);
+      h = maxDim;
+    }
+  }
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d")?.drawImage(img, 0, 0, w, h);
+  return canvas;
+}
+
+async function loadProfileImage(url: string): Promise<HTMLImageElement> {
+  try {
+    const resp = await fetch(url);
+    const blobUrl = URL.createObjectURL(await resp.blob());
+    const img = new Image();
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = rej;
+      img.src = blobUrl;
+    });
+    return img;
+  } catch {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    await new Promise((res, rej) => {
+      img.onload = res;
+      img.onerror = () => rej(new Error("Unable to load profile photo image."));
+      img.src = url;
+    });
+    return img;
+  }
+}
+
+/**
+ * The person's reference face from their profile photo — the one thing every
+ * live match is compared with, so it uses the ACCURATE detector (SSD); the
+ * light detector at a low threshold can lock onto a wrong box and give a
+ * reference nobody can match. Light detector only as a fallback for photos SSD
+ * cannot read. In-flight work is shared per photo URL, so the idle preload and
+ * an open never analyse the same photo twice. Resolves null when no face found;
+ * rejects when the photo or a model cannot be loaded.
+ */
+const referenceJobs = new Map<string, Promise<Float32Array | null>>();
+function computeReferenceDescriptor(faceapi: any, url: string): Promise<Float32Array | null> {
+  const running = referenceJobs.get(url);
+  if (running) return running;
+  const job = (async () => {
+    const [image] = await Promise.all([
+      loadProfileImage(url),
+      loadNets(faceapi, [faceapi.nets.faceLandmark68Net, faceapi.nets.faceRecognitionNet]),
+    ]);
+    await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
+    await yieldToBrowser();
+    const canvas = downscaleImage(image, 480);
+    const largest = (faces: any[] | undefined) =>
+      faces && faces.length > 0
+        ? faces.reduce((max: any, cur: any) =>
+            cur.detection.box.width * cur.detection.box.height > max.detection.box.width * max.detection.box.height ? cur : max,
+          faces[0])
+        : null;
+    let best = largest(
+      await faceapi
+        .detectAllFaces(canvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
+        .withFaceLandmarks(false)
+        .withFaceDescriptors(),
+    );
+    if (!best) {
+      await loadNets(faceapi, [faceapi.nets.tinyFaceDetector]);
+      best = largest(
+        await faceapi
+          .detectAllFaces(canvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
+          .withFaceLandmarks(false)
+          .withFaceDescriptors(),
+      );
+    }
+    return (best?.descriptor as Float32Array | undefined) ?? null;
+  })().finally(() => referenceJobs.delete(url));
+  referenceJobs.set(url, job);
+  return job;
+}
+
+/**
+ * DIAGNOSTIC TRACE (temporary). Seconds since page load at which the idle
+ * preload reached each step, shown on the face screen so a slow step can be
+ * identified from one screenshot. Remove once the face check is settled.
+ */
+const preloadTrace: { step: string; at: number }[] = [];
+function tracePreload(step: string) {
+  preloadTrace.push({ step, at: performance.now() / 1000 });
+}
+function preloadSummary(): string {
+  if (preloadTrace.length === 0) return "preload: not started";
+  return "preload: " + preloadTrace.map((t) => `${t.step} ${t.at.toFixed(1)}s`).join(" · ");
 }
 
 function readCachedDescriptor(key: string | null): Float32Array | null {
@@ -90,6 +245,9 @@ export function FaceVerificationModal({
   const [matchScore, setMatchScore] = React.useState<number | null>(null);
   const [isMatched, setIsMatched] = React.useState<boolean | null>(null);
   const [retryKey, setRetryKey] = React.useState(0);
+  const [timingLine, setTimingLine] = React.useState<string | null>(null);
+  /** Records the first detection of an open into the timing line, then clears. */
+  const firstFrameTraceRef = React.useRef<((hasFace: boolean) => boolean) | null>(null);
 
   React.useEffect(() => {
     setMounted(true);
@@ -123,6 +281,55 @@ export function FaceVerificationModal({
     return profilePhotoUrl ? `${DESCRIPTOR_CACHE_PREFIX}${profilePhotoUrl}` : null;
   }, [profilePhotoUrl]);
 
+  // PRELOAD. The modal is mounted (closed) on the attendance page, so warm the
+  // face check while the person is still reading the page: load face-api and
+  // the three light nets when the browser is idle, compile them (warm-up), and
+  // analyse the profile photo if this browser has no saved reference face yet.
+  // By the time Check In is pressed everything is usually ready.
+  React.useEffect(() => {
+    if (!profilePhotoUrl || typeof window === "undefined") return;
+    let cancelled = false;
+    const run = async () => {
+      try {
+        tracePreload("start");
+        const faceapi = await import("@vladmandic/face-api");
+        if (cancelled) return;
+        await loadNets(faceapi, [
+          faceapi.nets.tinyFaceDetector,
+          faceapi.nets.faceLandmark68Net,
+          faceapi.nets.faceRecognitionNet,
+        ]);
+        tracePreload("models");
+        if (cancelled) return;
+        await warmUpNets(faceapi);
+        tracePreload("warm");
+        if (cancelled) return;
+        if (readCachedDescriptor(descriptorCacheKey)) {
+          tracePreload("photo(saved)");
+          return;
+        }
+        // No saved reference in this browser yet: analyse the profile photo now,
+        // in the background, instead of after Check In is pressed.
+        const reference = await computeReferenceDescriptor(faceapi, profilePhotoUrl);
+        if (reference) writeCachedDescriptor(descriptorCacheKey, reference);
+        tracePreload(reference ? "photo" : "photo(no face)");
+      } catch (err) {
+        // Only a speed-up: the open path loads everything itself.
+        tracePreload(`failed: ${err instanceof Error ? err.message.slice(0, 60) : "error"}`);
+      }
+    };
+    // Safari has no requestIdleCallback; fall back to a short timer there.
+    const hasIdle = typeof window.requestIdleCallback === "function";
+    const handle = hasIdle
+      ? window.requestIdleCallback(() => void run(), { timeout: 1500 })
+      : window.setTimeout(() => void run(), 1500);
+    return () => {
+      cancelled = true;
+      if (hasIdle) window.cancelIdleCallback(handle);
+      else window.clearTimeout(handle);
+    };
+  }, [profilePhotoUrl, descriptorCacheKey]);
+
   // Load models on mount when opened
   React.useEffect(() => {
     if (!isOpen) return;
@@ -139,36 +346,34 @@ export function FaceVerificationModal({
 
     function markModelsReady() {
       if (!isMounted || sessionRef.current !== session) return;
+      traceOpen("ready");
+      let frameSeen = false;
+      // Logs the first frame and the first frame with a face; returns true once done.
+      firstFrameTraceRef.current = (hasFace: boolean) => {
+        if (!frameSeen) {
+          frameSeen = true;
+          traceOpen(hasFace ? "first face" : "first frame");
+          return hasFace;
+        }
+        if (hasFace) traceOpen("first face");
+        return hasFace;
+      };
       modelsReadyRef.current = true;
       maybeStartLoop();
     }
 
-    // Helper: downscale image to max 480px for lightning-fast neural network inference
-    function downscaleImage(img: HTMLImageElement, maxDim = 480): HTMLCanvasElement {
-      const canvas = document.createElement("canvas");
-      let { naturalWidth: w, naturalHeight: h } = img;
-      if (!w || !h) {
-        w = img.width || 480;
-        h = img.height || 480;
-      }
-      if (w > maxDim || h > maxDim) {
-        if (w > h) {
-          h = Math.round((h * maxDim) / w);
-          w = maxDim;
-        } else {
-          w = Math.round((w * maxDim) / h);
-          h = maxDim;
-        }
-      }
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx?.drawImage(img, 0, 0, w, h);
-      return canvas;
+    const openedAt = performance.now();
+    const openSteps: string[] = [];
+    function traceOpen(step: string) {
+      if (!isMounted) return;
+      openSteps.push(`${step} ${((performance.now() - openedAt) / 1000).toFixed(1)}s`);
+      setTimingLine(`${preloadSummary()}
+open: ${openSteps.join(" · ")}`);
     }
 
     async function loadModelsAndInit() {
       try {
+        traceOpen("start");
         setLoadingModels(true);
         setStatusMessage("Starting camera & loading AI…");
 
@@ -212,10 +417,13 @@ export function FaceVerificationModal({
         if (cachedDescriptor) {
           referenceDescriptorRef.current = cachedDescriptor;
           setHasReferencePhoto(true);
+          traceOpen("photo(saved)");
           // A model that failed to load must surface as an error, not leave a
           // loop that fails silently on every frame — so await, not allSettled.
           await modelsPromise;
+          traceOpen("models");
           await cameraPromise;
+          traceOpen("camera");
           if (!isMounted) return;
           setLoadingModels(false);
           setStatusMessage("Look straight at the camera…");
@@ -223,78 +431,21 @@ export function FaceVerificationModal({
           return;
         }
 
-        // Fetch image blob in parallel with models
-        const imageFetchPromise = (async () => {
-          try {
-            const resp = await fetch(profilePhotoUrl);
-            const blob = await resp.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            const img = new Image();
-            await new Promise((res, rej) => {
-              img.onload = res;
-              img.onerror = rej;
-              img.src = blobUrl;
-            });
-            return img;
-          } catch {
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            await new Promise((res, rej) => {
-              img.onload = res;
-              img.onerror = () => rej(new Error("Unable to load profile photo image."));
-              img.src = profilePhotoUrl;
-            });
-            return img;
-          }
-        })();
-
-        // Wait for models and image in parallel
-        const [, imageSource] = await Promise.all([modelsPromise, imageFetchPromise]);
-        if (!isMounted) return;
-        await yieldToBrowser();
-
-        // Downscale image to max 480px to make neural network analysis 10x faster
-        const scaledCanvas = downscaleImage(imageSource, 480);
-
-        const largest = (faces: any[] | undefined) =>
-          faces && faces.length > 0
-            ? faces.reduce((max: any, cur: any) =>
-                cur.detection.box.width * cur.detection.box.height > max.detection.box.width * max.detection.box.height ? cur : max,
-              faces[0])
-            : null;
-
-        // The reference face is the one thing every later match is compared
-        // with, so it is taken with the ACCURATE detector (SSD). The light
-        // detector at a low score threshold can lock onto a wrong box, giving a
-        // reference nobody can ever match. SSD is loaded only here — on a cache
-        // miss, i.e. once per photo per browser — not on every open.
+        // Reference face: shared with the idle preload, which usually computed
+        // it already; if it is still running, this waits for that same work.
         setStatusMessage("Analysing your profile photo…");
+        await modelsPromise;
+        traceOpen("models");
         await yieldToBrowser();
-        await loadNets(faceapi, [faceapi.nets.ssdMobilenetv1]);
         if (!isMounted) return;
-        let bestFace = largest(
-          await faceapi
-            .detectAllFaces(scaledCanvas, new faceapi.SsdMobilenetv1Options({ minConfidence: 0.3 }))
-            .withFaceLandmarks(false)
-            .withFaceDescriptors(),
-        );
+        const reference = await computeReferenceDescriptor(faceapi, profilePhotoUrl);
+        traceOpen("photo");
         if (!isMounted) return;
 
-        // Fallback only for photos SSD cannot read (same as before).
-        if (!bestFace) {
-          bestFace = largest(
-            await faceapi
-              .detectAllFaces(scaledCanvas, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.2 }))
-              .withFaceLandmarks(false)
-              .withFaceDescriptors(),
-          );
-          if (!isMounted) return;
-        }
-
-        if (bestFace?.descriptor) {
-          referenceDescriptorRef.current = bestFace.descriptor;
+        if (reference) {
+          referenceDescriptorRef.current = reference;
           setHasReferencePhoto(true);
-          writeCachedDescriptor(descriptorCacheKey, bestFace.descriptor);
+          writeCachedDescriptor(descriptorCacheKey, reference);
         } else {
           setHasReferencePhoto(false);
           setReferencePhotoError(
@@ -306,12 +457,14 @@ export function FaceVerificationModal({
 
         // Ensure camera finished opening
         await cameraPromise;
+        traceOpen("camera");
         if (!isMounted) return;
 
         setLoadingModels(false);
         setStatusMessage("Look straight at the camera…");
         markModelsReady();
       } catch (err: any) {
+        traceOpen(`error: ${String(err?.message ?? err).slice(0, 60)}`);
         if (!isMounted) return;
         console.error("Face model load error:", err);
         setModelError(err?.message || "Failed to load facial recognition models.");
@@ -330,6 +483,8 @@ export function FaceVerificationModal({
       setIsVerifying(false);
       setHasBlinked(false);
       setLiveReading(null);
+      setTimingLine(null);
+      firstFrameTraceRef.current = null;
       setBlinkPrompt(null);
       setIsMatched(null);
       setMatchScore(null);
@@ -459,6 +614,7 @@ export function FaceVerificationModal({
               .withFaceLandmarks(false);
 
         if (isClosed) return;
+        if (firstFrameTraceRef.current?.(!!detection)) firstFrameTraceRef.current = null;
 
         if (canvasRef.current && videoRef.current) {
           const dims = faceapi.matchDimensions(canvasRef.current, videoRef.current, true);
@@ -695,6 +851,10 @@ export function FaceVerificationModal({
               {referencePhotoError ? "Biometric comparison blocked" : statusMessage}
             </p>
           </div>
+
+          {timingLine && (
+            <p className="whitespace-pre-wrap break-words font-mono text-[10px] leading-snug text-slate-500">{timingLine}</p>
+          )}
 
           {matchScore !== null && (
             <div className="flex items-center justify-between text-[11px] text-slate-400 border-t border-white/5 pt-2">

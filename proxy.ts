@@ -368,6 +368,9 @@ export const config = {
     //   cron   -> CRON_SECRET bearer check in the route
     // tests/unit/proxy-matcher.test.ts keeps both invariants fail-closed when a
     // new handler is added under either excluded prefix.
-    "/((?!_next/static|_next/image|favicon.ico|api/mobile(?:/|$)|api/cron(?:/|$)|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|xlsx|woff2|woff|ttf|otf|css)$).*)",
+    // models/ -> public face-api weights (~12 MB). Through the proxy every file
+    //   paid a session check and could not be cached, so each punch re-downloaded
+    //   them slowly. They are open-source model weights: nothing to protect.
+    "/((?!_next/static|_next/image|favicon.ico|api/mobile(?:/|$)|api/cron(?:/|$)|models/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|xlsx|woff2|woff|ttf|otf|css)$).*)",
   ],
 };
