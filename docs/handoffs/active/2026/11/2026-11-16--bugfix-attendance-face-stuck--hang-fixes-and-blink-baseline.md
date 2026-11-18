@@ -202,3 +202,15 @@ photo's eyelids reads as "closed then open". A blink no longer passes on its
 own; `stepLiveness` returns `blinked` (= passed) only for a depth-checked
 turn, and the prompt now says "Turn your head to one side, then back".
 Blinks are still tracked for the readout. Tests: 32.
+
+## Production release 2026-11-18 — photo/screen spoof fix (PR #58)
+
+- Approved by the repository owner after testing preview
+  `altus-etqk205ig-altus-corp1.vercel.app` (real face passed, photo rejected).
+- Merged as `74312329` on `origin/main`; deployed with `vercel deploy --prod`
+  → `https://altus-bu2c3gmf8-altus-corp1.vercel.app`, aliased to
+  os.altuscorp.in (Ready, site responds 200).
+- Release contents vs previous production (`8970e2d4`): PR #58 only.
+- Migrations: none.
+- Rollback: `vercel promote altus-5ybtk6iry-altus-corp1.vercel.app --scope altus-corp1`.
+- Still open: PR #57 (no half-day email for an Absent day) — not in this release.
