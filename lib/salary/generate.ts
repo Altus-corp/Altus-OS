@@ -78,6 +78,9 @@ export interface MonthInputRow {
      */
     payableDayValue: number;
     monthlyTargetHours: number;
+    /** Whole month's target incl. upcoming days (+ unpaid leave): the FIXED
+     *  divisor of an hourly shift's rate. Optional so older rows still price. */
+    fullMonthRateTargetHours?: number;
     payableHoursRaw: number;
     dailyTargetHours: number;
     chargeableHalfDays: number;
@@ -125,6 +128,8 @@ export function computeForRow(r: MonthInputRow): SalaryBreakdown {
       eligibleTargetHours:
         r.payroll && r.payroll.monthlyTargetHours > 0 ? r.payroll.monthlyTargetHours : null,
       unpaidLeaveDays: r.payroll?.unpaidLeaveDays ?? 0,
+      // The rate is fixed for the month — see computeHourlySalary.
+      fullMonthRateTargetHours: r.payroll?.fullMonthRateTargetHours ?? null,
       overtimeThresholdHours: r.overtimeThresholdHours,
       ptExempt: r.input.ptExempt,
       tdsMonthly: r.input.tdsMonthly,
@@ -283,6 +288,7 @@ export function toRowPayroll(pr: EmployeePayrollMonth): NonNullable<MonthInputRo
     // THE full-timer's pay input (spec §4) — Σ elapsed day-values.
     payableDayValue: pr.payableDayValue,
     monthlyTargetHours: pr.targetHours,
+    fullMonthRateTargetHours: pr.fullMonthRateTargetMinutes / 60,
     // Precise hours, kept for reporting beside the money (spec §2).
     payableHoursRaw: pr.payableMinutesRaw / 60,
     dailyTargetHours: pr.dailyTargetMinutes / 60,
