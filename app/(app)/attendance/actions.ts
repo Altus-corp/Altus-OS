@@ -22,7 +22,7 @@ import { getOrgSettings } from "@/lib/queries/org-settings";
 import { withRetry } from "@/lib/db/with-timeout";
 import { insertPunchRow, resolvePunchGeofence, shiftDateString } from "@/lib/attendance/record-punch";
 import { evaluateOfficeIp } from "@/lib/attendance/office-ip";
-import { mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
+import { hasSecurityRole, mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
 import { getEmployeeAllowedLocation } from "@/lib/attendance/allowed-locations";
 
 
@@ -61,6 +61,7 @@ import { recordAttendanceAudit } from "@/lib/security/attendance-audit";
 import { auditLog } from "@/lib/logs/audit";
 import { selfCorrectionWindow } from "@/lib/security/attendance-time-rules";
 import { isSystemAutoPunchOut } from "@/lib/attendance/auto-punch-out";
+import { evaluateFaceGate } from "@/lib/attendance/face-gate";
 
 type ActionResult<T = unknown> =
   | ({ ok: true } & T)
@@ -311,22 +312,24 @@ export async function punchAttendance(input: {
     }
   }
 
-  // Face recognition verification gate (web punches must pass facial verification)
-  if (faceDistance === undefined || faceDistance >= 0.52) {
-    return {
-      ok: false,
-      error: "Facial verification failed. Face does not match registered profile photo.",
-    };
+  // Face recognition verification gate. Web punches must pass the face check, unless
+  // the employee holds the database-backed `attendance_face_waiver` Hidden Role (granted
+  // by a Super Admin in /admin/security-roles). A waived employee still passes the
+  // geofence above; only the face check is skipped.
+  const faceGate = evaluateFaceGate({
+    waived: await hasSecurityRole(me, "attendance_face_waiver"),
+    faceDistance,
+  });
+  if (!faceGate.ok) {
+    return { ok: false, error: faceGate.error };
   }
 
   // Insert via the shared core (today-only; one punch per kind per day).
-  // verifyMethod "biometric" when face verified, fallback to gps_only
   const isOvernightShift = await mayWorkOvernightShift(me);
-  const isBiometricVerified = faceDistance < 0.52;
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
     { kind, note, location, distanceM: geo.distanceM, isOvernightShift, evidencePath },
-    { verifyMethod: isBiometricVerified ? "biometric" : "gps_only", source: "self" },
+    { verifyMethod: faceGate.verifyMethod, source: "self" },
   );
   if (!inserted.ok) return inserted;
 
