@@ -2,8 +2,8 @@
  * The face-verification gate for web punches.
  *
  * Normally every web punch must carry a face distance below FACE_MATCH_THRESHOLD.
- * An employee whose `face_verification_waived` flag is set (admin-controlled, see
- * migration 0274) punches with GPS only: the face check is skipped, the geofence
+ * An employee who holds the `attendance_face_waiver` Hidden Role (granted by a
+ * Super Admin in /admin/security-roles) punches with GPS only: the face check is skipped, the geofence
  * still applies, and the punch is recorded as `gps_only`.
  *
  * Pure function so the decision can be unit-tested without a database.

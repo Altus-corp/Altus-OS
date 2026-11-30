@@ -59,7 +59,6 @@ function profileV2Defaults() {
     weeklyTargetMinutes: null as number | null,
     // Employee schedule settings (0228) — the column defaults.
     attendanceApplicable: true,
-    faceVerificationWaived: false,
     sat1Working: true,
     sat2Working: true,
     sat3Working: true,

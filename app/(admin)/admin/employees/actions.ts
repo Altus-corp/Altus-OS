@@ -727,7 +727,6 @@ export async function editEmployee(
      when this person's day starts. `""` clears back to the org default,
      matching how that screen normalises.                                    */
   if (D.attendanceApplicable !== undefined) patch.attendanceApplicable = D.attendanceApplicable;
-  if (D.faceVerificationWaived !== undefined) patch.faceVerificationWaived = D.faceVerificationWaived;
   if (D.sat1Working !== undefined) patch.sat1Working = D.sat1Working;
   if (D.sat2Working !== undefined) patch.sat2Working = D.sat2Working;
   if (D.sat3Working !== undefined) patch.sat3Working = D.sat3Working;
@@ -926,7 +925,6 @@ async function resolveEmployeeChanges(
     shiftTypeId: "Shift Type",
     weeklyOff: "Weekly Off",
     attendanceApplicable: "Attendance Applicable",
-    faceVerificationWaived: "Face Verification Waived",
     dailyTaskQuota: "Daily Task Quota",
     worksOutsideOffice: "Works Outside Office",
     email: "Email",

@@ -22,7 +22,7 @@ import { getOrgSettings } from "@/lib/queries/org-settings";
 import { withRetry } from "@/lib/db/with-timeout";
 import { insertPunchRow, resolvePunchGeofence, shiftDateString } from "@/lib/attendance/record-punch";
 import { evaluateOfficeIp } from "@/lib/attendance/office-ip";
-import { mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
+import { hasSecurityRole, mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
 import { getEmployeeAllowedLocation } from "@/lib/attendance/allowed-locations";
 
 
@@ -313,10 +313,11 @@ export async function punchAttendance(input: {
   }
 
   // Face recognition verification gate. Web punches must pass the face check, unless
-  // an admin has waived it for this employee (face_verification_waived, migration 0274).
-  // A waived employee still passes the geofence above; only the face check is skipped.
+  // the employee holds the database-backed `attendance_face_waiver` Hidden Role (granted
+  // by a Super Admin in /admin/security-roles). A waived employee still passes the
+  // geofence above; only the face check is skipped.
   const faceGate = evaluateFaceGate({
-    waived: me.faceVerificationWaived,
+    waived: await hasSecurityRole(me, "attendance_face_waiver"),
     faceDistance,
   });
   if (!faceGate.ok) {

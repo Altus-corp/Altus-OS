@@ -59,6 +59,7 @@ import {
 } from "@/lib/queries/leave";
 import { withRetry } from "@/lib/db/with-timeout";
 import { formatTimeInTz, localDateString, formatDate } from "@/lib/format";
+import { hasSecurityRole } from "@/lib/auth/security-roles";
 
 export const dynamic = "force-dynamic";
 
@@ -302,6 +303,9 @@ export default async function AttendancePage({ searchParams }: PageProps) {
     : null;
 
   // ── Column pieces — arranged differently for super-admins vs everyone else ──
+  // Hidden Role `attendance_face_waiver`: GPS-only punching, no face check (UI hint only;
+  // the punch action enforces it).
+  const faceVerificationWaived = await hasSecurityRole(me, "attendance_face_waiver");
   const punchCard = (
     <PunchCard
       todayLabel={labelForDate(today)}
@@ -322,7 +326,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       radiusM={settings.attendanceRadiusM}
       lastPunchLabel={lastPunchLabel}
       profilePhotoUrl={me.avatarUrl}
-      faceVerificationWaived={me.faceVerificationWaived}
+      faceVerificationWaived={faceVerificationWaived}
     />
   );
 

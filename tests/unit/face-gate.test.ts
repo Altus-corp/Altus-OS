@@ -5,7 +5,7 @@ import { evaluateFaceGate, FACE_MATCH_THRESHOLD } from "@/lib/attendance/face-ga
  * The face gate for web punches. Synthetic values only.
  *
  * Not waived (the default): a matching face is required, exactly as before.
- * Waived (admin-set, migration 0274): the face check is skipped; the punch is GPS only.
+ * Waived (holder of the attendance_face_waiver Hidden Role): the face check is skipped; the punch is GPS only.
  */
 describe("evaluateFaceGate", () => {
   it("keeps the threshold at 0.52", () => {
