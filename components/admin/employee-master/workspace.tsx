@@ -145,6 +145,7 @@ interface Draft {
   // once the admin actually changes it, so opening Other and closing it again
   // sends nothing.
   attendanceApplicable?: boolean;
+  faceVerificationWaived?: boolean;
   sat1Working?: boolean;
   sat2Working?: boolean;
   sat3Working?: boolean;
@@ -830,6 +831,7 @@ function Section(props: {
         return (v(key, w.saturdayWorking[n - 1]) ?? true) as boolean;
       };
       const applicable = v("attendanceApplicable", w.attendanceApplicable) ?? true;
+      const faceWaived = v("faceVerificationWaived", w.faceVerificationWaived) ?? false;
 
       return (
         <Stack>
@@ -840,11 +842,21 @@ function Section(props: {
                 value={applicable}
                 onChange={(x) => set("attendanceApplicable", x, w.attendanceApplicable)}
               />
+              <Toggle
+                label="Skip Face Verification"
+                value={faceWaived}
+                onChange={(x) => set("faceVerificationWaived", x, w.faceVerificationWaived)}
+              />
             </Rows>
             <Note>
               <b>No</b> means this person is not required to punch. Their missing punches stop being
               graded as absence, so nothing here can reach an attendance or salary deduction. It is
               not a smaller week — their weekly target is unchanged.
+            </Note>
+            <Note>
+              <b>Skip Face Verification</b> lets this person punch with GPS only (location still
+              applies). Use it for phones that cannot run the face check. Punches are recorded as
+              GPS-only.
             </Note>
           </Pane>
 

@@ -322,6 +322,7 @@ export default async function AttendancePage({ searchParams }: PageProps) {
       radiusM={settings.attendanceRadiusM}
       lastPunchLabel={lastPunchLabel}
       profilePhotoUrl={me.avatarUrl}
+      faceVerificationWaived={me.faceVerificationWaived}
     />
   );
 

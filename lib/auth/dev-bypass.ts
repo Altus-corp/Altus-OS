@@ -110,6 +110,7 @@ export const DEV_BYPASS_EMPLOYEE: Employee = {
   // with a plausible value, so downstream code reading a new field gets the
   // same answer a real employee row would.
   attendanceApplicable: true,
+  faceVerificationWaived: false,
   sat1Working: true,
   sat2Working: true,
   sat3Working: true,

@@ -67,6 +67,7 @@ export function PunchCard({
   radiusM,
   lastPunchLabel,
   profilePhotoUrl,
+  faceVerificationWaived = false,
 }: {
   todayLabel: string;
   inLabel: string | null;
@@ -83,6 +84,12 @@ export function PunchCard({
   lastPunchLabel?: string | null;
   /** Avatar / profile photo URL for face verification */
   profilePhotoUrl?: string | null;
+  /**
+   * Admin waiver: punch with GPS only and skip the face check. The server enforces
+   * this too (lib/attendance/face-gate.ts); this prop only avoids showing a modal
+   * that would never be needed.
+   */
+  faceVerificationWaived?: boolean;
 }) {
   const router = useRouter();
   const [note, setNote] = React.useState("");
@@ -211,15 +218,20 @@ export function PunchCard({
 
   function initiatePunch(kind: "in" | "out") {
     if (isSubmittingRef.current || pending) return;
+    if (faceVerificationWaived) {
+      // Waived: no face check. Punch straight away with GPS only.
+      executeVerifiedPunch(undefined, undefined, kind);
+      return;
+    }
     setPendingPunchKind(kind);
     setFaceModalOpen(true);
   }
 
-  function executeVerifiedPunch(evidenceBase64: string, distance: number) {
+  function executeVerifiedPunch(evidenceBase64?: string, distance?: number, kindOverride?: "in" | "out") {
     setFaceModalOpen(false);
     if (isSubmittingRef.current || pending) return;
     isSubmittingRef.current = true;
-    const kind = pendingPunchKind;
+    const kind = kindOverride ?? pendingPunchKind;
 
     startTransition(async () => {
       try {

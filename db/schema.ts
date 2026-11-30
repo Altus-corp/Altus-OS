@@ -706,6 +706,11 @@ export const employees = pgTable(
     attendanceApplicable: boolean("attendance_applicable")
       .notNull()
       .default(true),
+    // TRUE = this person punches without the in-app face check (GPS only). Set by an
+    // admin in the Employee Master. The punch server action honours it; see 0274.
+    faceVerificationWaived: boolean("face_verification_waived")
+      .notNull()
+      .default(false),
     // Which Saturdays of the month this person works. Five independent flags
     // because the brief asks for five controls; `saturdayOrdinal()` maps a date
     // to 1–5 by counting Saturdays from the start of the calendar month.

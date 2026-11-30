@@ -529,6 +529,8 @@ export interface EmployeeMasterDetail {
        booleans is what stops the form having to invent a third option for a
        Yes/No question.                                                     */
     attendanceApplicable: boolean;
+    /** Yes = punches with GPS only, no face check. */
+    faceVerificationWaived: boolean;
     saturdayWorking: [boolean, boolean, boolean, boolean, boolean];
     /** Null means "same as Monday–Friday", not "no Saturday". */
     satOfficialStart: string | null;
@@ -607,6 +609,7 @@ export async function loadEmployeeMasterDetail(
       // employee row itself failed to load — so a detail panel that renders
       // without a row shows the defaults rather than blank toggles.
       attendanceApplicable: emp?.attendanceApplicable ?? true,
+      faceVerificationWaived: emp?.faceVerificationWaived ?? false,
       saturdayWorking: [
         emp?.sat1Working ?? true,
         emp?.sat2Working ?? true,

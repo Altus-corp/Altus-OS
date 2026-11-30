@@ -229,6 +229,9 @@ export const EditEmployeeSchema = z
     /** No = not required to punch; absence never reaches a deduction. */
     attendanceApplicable: z.boolean().optional(),
 
+    /** Yes = punches with GPS only, no face check (admin-only; see migration 0274). */
+    faceVerificationWaived: z.boolean().optional(),
+
     /** Which Saturdays of the month this person works. */
     sat1Working: z.boolean().optional(),
     sat2Working: z.boolean().optional(),

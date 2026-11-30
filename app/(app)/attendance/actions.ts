@@ -61,6 +61,7 @@ import { recordAttendanceAudit } from "@/lib/security/attendance-audit";
 import { auditLog } from "@/lib/logs/audit";
 import { selfCorrectionWindow } from "@/lib/security/attendance-time-rules";
 import { isSystemAutoPunchOut } from "@/lib/attendance/auto-punch-out";
+import { evaluateFaceGate } from "@/lib/attendance/face-gate";
 
 type ActionResult<T = unknown> =
   | ({ ok: true } & T)
@@ -311,22 +312,23 @@ export async function punchAttendance(input: {
     }
   }
 
-  // Face recognition verification gate (web punches must pass facial verification)
-  if (faceDistance === undefined || faceDistance >= 0.52) {
-    return {
-      ok: false,
-      error: "Facial verification failed. Face does not match registered profile photo.",
-    };
+  // Face recognition verification gate. Web punches must pass the face check, unless
+  // an admin has waived it for this employee (face_verification_waived, migration 0274).
+  // A waived employee still passes the geofence above; only the face check is skipped.
+  const faceGate = evaluateFaceGate({
+    waived: me.faceVerificationWaived,
+    faceDistance,
+  });
+  if (!faceGate.ok) {
+    return { ok: false, error: faceGate.error };
   }
 
   // Insert via the shared core (today-only; one punch per kind per day).
-  // verifyMethod "biometric" when face verified, fallback to gps_only
   const isOvernightShift = await mayWorkOvernightShift(me);
-  const isBiometricVerified = faceDistance < 0.52;
   const inserted = await insertPunchRow(
     { id: me.id, timezone: tz },
     { kind, note, location, distanceM: geo.distanceM, isOvernightShift, evidencePath },
-    { verifyMethod: isBiometricVerified ? "biometric" : "gps_only", source: "self" },
+    { verifyMethod: faceGate.verifyMethod, source: "self" },
   );
   if (!inserted.ok) return inserted;
 
