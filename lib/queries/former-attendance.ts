@@ -205,6 +205,9 @@ async function priceFormerMonth(
     // Hourly: rate from the whole month's target (see fullMonthTargetHours).
     rowPayroll.monthlyTargetHours = await fullMonthTargetHours();
   }
+  // This panel already prices from its own whole-month figure above; keep it
+  // the only divisor so a former employee's figures are unchanged.
+  delete rowPayroll.fullMonthRateTargetHours;
   const row = await buildMonthInputRow(profile, monthKey, {
     payableDays: summary.payableDays,
     workedMinutes: summary.totalWorkedMinutes,

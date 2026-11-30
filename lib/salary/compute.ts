@@ -77,6 +77,15 @@ export interface HourlySalaryInput {
    * deduction; holidays remain excluded and therefore do raise the rate. */
   unpaidLeaveDays?: number;
   /**
+   * The WHOLE month's eligible target, unpaid leave already added back
+   * (`payroll.fullMonthRateTargetMinutes / 60`). When present it is the RATE's
+   * divisor, so the hourly rate is FIXED for the month instead of falling every
+   * working day as `eligibleTargetHours` (the month SO FAR) grows. The surplus
+   * split still measures against `eligibleTargetHours`. A closed month gives
+   * the same figure either way, so final pay is unchanged.
+   */
+  fullMonthRateTargetHours?: number | null;
+  /**
    * Fallback surplus threshold when `eligibleTargetHours` is absent — the
    * elapsed "required hours" the Attendance page shows. Only the surplus split
    * reads it; the rate then divides by the calendar target.
@@ -208,7 +217,17 @@ export function computeHourlySalary(i: HourlySalaryInput): SalaryBreakdown {
       ? i.eligibleTargetHours
       : null;
   const unpaidLeaveHours = Math.max(0, i.unpaidLeaveDays ?? 0) * Math.max(0, i.workingHoursPerDay ?? 0);
-  const rateTargetHours = eligible != null ? eligible + unpaidLeaveHours : calendarTarget;
+  // FIXED FOR THE MONTH: prefer the whole month's target (same guard against
+  // a degenerate figure). Falls back to the month-so-far target, then the
+  // calendar target, for callers that do not supply it.
+  const fullMonth =
+    i.fullMonthRateTargetHours != null &&
+    i.fullMonthRateTargetHours > 0 &&
+    i.fullMonthRateTargetHours >= calendarTarget * 0.5
+      ? i.fullMonthRateTargetHours
+      : null;
+  const rateTargetHours =
+    fullMonth ?? (eligible != null ? eligible + unpaidLeaveHours : calendarTarget);
   const salaryRate = deriveSalaryRate({
     monthlySalary: i.monthlyPayAtTarget,
     daysInMonth: i.daysInMonth,

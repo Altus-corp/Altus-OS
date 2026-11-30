@@ -90,6 +90,13 @@ export interface EmployeePayrollMonth extends PayableHoursResult {
    *  excluded) — the self-view's requiredElapsedHours. Overtime is worked beyond
    *  this, so My Salary and the Attendance page report one overtime figure. */
   requiredElapsedMinutes: number;
+  /**
+   * The WHOLE month's eligible target (upcoming days included, approved unpaid
+   * leave added back) — the fixed divisor of an hourly shift's rate, so the
+   * rate does not change from one day to the next. Equals `targetMinutes` +
+   * unpaid-leave minutes once the month has closed.
+   */
+  fullMonthRateTargetMinutes: number;
   /** Actual half-days charged at 50% under the half-day attendance policy. */
   chargeableHalfDays: number;
   /** Additional half-day deductions from late marks in short full-time weeks. */
@@ -185,7 +192,7 @@ export function payrollMonthFor(
   // charge a late mark again here.
   const octoberFullTimePolicy =
     month >= "2026-10" && (cfg.dailyTargetMinutes === 9 * 60 || cfg.dailyTargetMinutes === 510);
-  const graded: GradedDayInput[] = joined.map((d) => ({
+  const toGraded = (d: PayrollDayInput): GradedDayInput => ({
     date: d.logDate,
     weekKey: weekKeyOf(d.logDate),
     code: d.code,
@@ -193,7 +200,8 @@ export function payrollMonthFor(
     workedMinutes: d.workedMinutes,
     late: d.late,
     leftEarly: d.leftEarly,
-  }));
+  });
+  const graded: GradedDayInput[] = joined.map(toGraded);
 
   // `refTodayISO` bounds the reconciliation to the month SO FAR (spec §3): a
   // future working day has no punches, grades "A", and would otherwise owe a
@@ -235,6 +243,29 @@ export function payrollMonthFor(
       return true;
     }).length * cfg.dailyTargetMinutes;
 
+  // THE WHOLE MONTH'S target, for pricing one hour of an hourly shift / intern.
+  //
+  // `hours.targetMinutes` stops at today, and the hourly engine used to divide
+  // the monthly pay by it — so the rate FELL every working day (Rs. 8,000 ÷ 75h
+  // = 106.67 one day, ÷ 80h = 100 the next) and a mid-month salary preview
+  // overstated pay. The rate must be fixed for the month: reconcile EVERY day
+  // of it (an upcoming working day grades "A" and owes its hours; upcoming
+  // holidays, weekly offs and booked leave keep their own codes), by the same
+  // rules the month-end payroll applies, so the figure equals the one the
+  // closed month will produce. Approved unpaid leave is added back for the
+  // same reason `computeHourlySalary` adds it: leaving the target must not
+  // raise the price of every other hour.
+  const wholeGraded = days.filter((d) => d.code !== NOT_JOINED).map(toGraded);
+  const wholeRecon = reconcileMonth(wholeGraded, {
+    month,
+    weeklyTargetMinutes: cfg.weeklyTargetMinutes,
+    waiverThresholdMinutes: cfg.waiverThresholdMinutes,
+    workingDaysPerWeek: cfg.workingDaysPerWeek,
+  });
+  const wholeHours = payableHoursForMonth(wholeGraded, wholeRecon, cfg.dailyTargetMinutes);
+  const fullMonthRateTargetMinutes =
+    wholeHours.targetMinutes + wholeHours.unpaidLeaveDays * cfg.dailyTargetMinutes;
+
   return {
     month,
     graded,
@@ -244,6 +275,7 @@ export function payrollMonthFor(
       ...hours,
       dailyTargetMinutes: cfg.dailyTargetMinutes,
       requiredElapsedMinutes,
+      fullMonthRateTargetMinutes,
       chargeableHalfDays: octoberFullTimePolicy ? 0 : recon.chargeableHalfDays,
       latePenaltyHalfDays: octoberFullTimePolicy ? 0 : recon.latePenaltyHalfDays,
       unpaidLeaveDays: hours.unpaidLeaveDays,
