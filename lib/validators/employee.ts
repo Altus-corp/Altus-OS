@@ -228,7 +228,6 @@ export const EditEmployeeSchema = z
 
     /** No = not required to punch; absence never reaches a deduction. */
     attendanceApplicable: z.boolean().optional(),
-
     /** Which Saturdays of the month this person works. */
     sat1Working: z.boolean().optional(),
     sat2Working: z.boolean().optional(),

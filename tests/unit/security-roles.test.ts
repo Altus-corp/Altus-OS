@@ -44,6 +44,12 @@ describe("the role catalogue", () => {
     expect(SECURITY_ROLE_DEFS.attendance_manage.enforced).toBe(true);
   });
 
+  it("defines the face-verification waiver as an enforced attendance role", () => {
+    expect(isSecurityRole("attendance_face_waiver")).toBe(true);
+    expect(SECURITY_ROLE_DEFS.attendance_face_waiver.enforced).toBe(true);
+    expect(SECURITY_ROLE_DEFS.attendance_face_waiver.category).toBe("Attendance");
+  });
+
   it("is client-safe, so the screen and the guard read one definition", () => {
     const src = readFileSync("lib/auth/security-roles-catalog.ts", "utf8");
     expect(src).not.toContain("server-only");
