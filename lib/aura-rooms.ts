@@ -48,7 +48,7 @@ export interface AuraRoom {
  * top-bar list: their routes and permission checks are unchanged, so a direct
  * link still works for anyone who has access.
  */
-const HIDDEN_FROM_MENU_BAR: readonly WorkspaceId[] = ["incentive"];
+export const HIDDEN_FROM_MENU_BAR: readonly WorkspaceId[] = ["incentive"];
 
 export function roomsFor(allowed: WorkspaceId[]): AuraRoom[] {
   return allowed.filter((id) => !HIDDEN_FROM_MENU_BAR.includes(id)).map((id) => {
