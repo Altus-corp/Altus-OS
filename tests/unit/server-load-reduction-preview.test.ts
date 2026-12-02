@@ -33,7 +33,9 @@ describe("server-load reduction preview", () => {
       path: "/api/cron/weekly-goals?job=incomplete",
       schedule: "15 4 * * 0",
     });
-    expect(cfg.crons).toHaveLength(33);
+    // 33 before the daily salary recalculation (approved 2026-12-02, /api/cron/salary-recalc).
+    // Any other added cron must update this count deliberately.
+    expect(cfg.crons).toHaveLength(34);
   });
 
   it("keeps paused handlers available for rollback and manual runs", () => {
