@@ -97,7 +97,7 @@ export function resolvePunchGeofence(
   settings: OrgSettings,
   location: PunchLocation | undefined,
   bypass = false,
-  allowedLocation?: AllowedPunchLocation | null,
+  allowedLocations: AllowedPunchLocation[] = [],
 ): { ok: true; distanceM: number | null } | { ok: false; error: string } {
   if (bypass) {
     const distanceM = location && settings.officeLat != null && settings.officeLng != null
@@ -106,7 +106,9 @@ export function resolvePunchGeofence(
     return { ok: true, distanceM };
   }
   const officeFenced = settings.officeLat != null && settings.officeLng != null;
-  const secondaryFenced = allowedLocation != null && allowedLocation.lat != null && allowedLocation.lng != null;
+  // Any number of extra locations; a punch passes if it is inside any one of them.
+  const extraLocations = allowedLocations.filter((loc) => loc.lat != null && loc.lng != null);
+  const secondaryFenced = extraLocations.length > 0;
 
   if (!officeFenced && !secondaryFenced) {
     return { ok: true, distanceM: null };
@@ -134,17 +136,16 @@ export function resolvePunchGeofence(
     }
   }
 
-  // Check 2: Secondary allowed location (if configured)
-  if (secondaryFenced) {
-    const secDistanceM = distanceMeters(
-      location.lat,
-      location.lng,
-      allowedLocation.lat,
-      allowedLocation.lng,
-    );
-    const secVerdict = evaluateGeofence(secDistanceM, location.accuracyM, allowedLocation.radiusM);
+  // Check 2: Any extra allowed location (if configured). The first one that fits wins.
+  let nearestExtra: { distanceM: number; label?: string } | null = null;
+  for (const loc of extraLocations) {
+    const secDistanceM = distanceMeters(location.lat, location.lng, loc.lat, loc.lng);
+    const secVerdict = evaluateGeofence(secDistanceM, location.accuracyM, loc.radiusM);
     if (secVerdict.ok) {
       return { ok: true, distanceM: secDistanceM };
+    }
+    if (!nearestExtra || secDistanceM < nearestExtra.distanceM) {
+      nearestExtra = { distanceM: secDistanceM, label: loc.label };
     }
   }
 
@@ -156,17 +157,11 @@ export function resolvePunchGeofence(
     };
   }
 
-  if (secondaryFenced) {
-    const secDistanceM = distanceMeters(
-      location.lat,
-      location.lng,
-      allowedLocation.lat,
-      allowedLocation.lng,
-    );
-    const locName = allowedLocation.label || "allowed location";
+  if (secondaryFenced && nearestExtra) {
+    const locName = nearestExtra.label || "allowed location";
     return {
       ok: false,
-      error: `You're not at the office (~${Math.round(officeDistanceM ?? 0)}m away) or your ${locName} (~${Math.round(secDistanceM)}m away). Punches are only permitted at registered locations.`,
+      error: `You're not at the office (~${Math.round(officeDistanceM ?? 0)}m away) or at any of your registered locations (nearest: ${locName}, ~${Math.round(nearestExtra.distanceM)}m away). Punches are only permitted at registered locations.`,
     };
   }
 

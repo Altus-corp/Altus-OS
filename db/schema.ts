@@ -14658,10 +14658,8 @@ export const employeeAllowedLocations = pgTable(
       onDelete: "set null",
     }),
   },
-  (t) => [
-    uniqueIndex("employee_allowed_locations_employee_id_uniq").on(t.employeeId),
-    index("employee_allowed_locations_employee_idx").on(t.employeeId),
-  ],
+  // Many locations per employee (0275 dropped the one-per-person unique index).
+  (t) => [index("employee_allowed_locations_employee_idx").on(t.employeeId)],
 );
 export type EmployeeAllowedLocation = typeof employeeAllowedLocations.$inferSelect;
 

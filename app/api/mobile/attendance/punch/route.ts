@@ -4,7 +4,7 @@ import { rateLimitOrError } from "@/lib/rate-limit";
 import { getOrgSettings } from "@/lib/queries/org-settings";
 import { resolvePunchGeofence, insertPunchRow } from "@/lib/attendance/record-punch";
 import { mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
-import { getEmployeeAllowedLocation } from "@/lib/attendance/allowed-locations";
+import { getEmployeeAllowedLocations } from "@/lib/attendance/allowed-locations";
 import { resolveMobileDevice } from "@/lib/attendance/mobile-devices";
 
 import { attendanceIntegrityMode } from "@/lib/attendance/integrity-mode";
@@ -91,8 +91,8 @@ export async function POST(req: Request) {
   // ── Gate 1: geofence (office or allowed secondary location; shared with web) ──
   const settings = await getOrgSettings();
   const mayPunchAnywhere = await mayPunchAttendanceAnywhere(me);
-  const allowedLocation = await getEmployeeAllowedLocation(me.id);
-  const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocation);
+  const allowedLocations = await getEmployeeAllowedLocations(me.id);
+  const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocations);
   if (!geo.ok) return err(400, geo.error);
 
 

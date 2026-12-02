@@ -26,7 +26,7 @@ describe("Geofence allowance: Office OR Secondary Location", () => {
       lng: 72.85005,
       accuracyM: 15,
     };
-    const res = resolvePunchGeofence(officeSettings, punchNearOffice, false, homeLocation);
+    const res = resolvePunchGeofence(officeSettings, punchNearOffice, false, [homeLocation]);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.distanceM).toBeLessThan(100);
@@ -40,7 +40,7 @@ describe("Geofence allowance: Office OR Secondary Location", () => {
       lng: 72.9001,
       accuracyM: 15,
     };
-    const res = resolvePunchGeofence(officeSettings, punchNearHome, false, homeLocation);
+    const res = resolvePunchGeofence(officeSettings, punchNearHome, false, [homeLocation]);
     expect(res.ok).toBe(true);
     if (res.ok) {
       expect(res.distanceM).toBeLessThan(150);
@@ -54,7 +54,7 @@ describe("Geofence allowance: Office OR Secondary Location", () => {
       lng: 73.0000,
       accuracyM: 15,
     };
-    const res = resolvePunchGeofence(officeSettings, punchElsewhere, false, homeLocation);
+    const res = resolvePunchGeofence(officeSettings, punchElsewhere, false, [homeLocation]);
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.error).toContain("You're not at the office");
@@ -68,8 +68,8 @@ describe("Geofence allowance: Office OR Secondary Location", () => {
       lng: 72.9001,
       accuracyM: 15,
     };
-    // No allowedLocation provided
-    const res = resolvePunchGeofence(officeSettings, punchNearHome, false, null);
+    // No extra locations provided
+    const res = resolvePunchGeofence(officeSettings, punchNearHome, false, []);
     expect(res.ok).toBe(false);
     if (!res.ok) {
       expect(res.error).toContain("punches register only within 100m");
@@ -82,8 +82,26 @@ describe("Geofence allowance: Office OR Secondary Location", () => {
       lng: 77.2090,
       accuracyM: 20,
     };
-    const res = resolvePunchGeofence(officeSettings, punchAnywhere, true, null);
+    const res = resolvePunchGeofence(officeSettings, punchAnywhere, true, []);
     expect(res.ok).toBe(true);
+  });
+
+  it("permits a punch at any one of several allowed locations (no count limit)", () => {
+    // Synthetic second location, far enough from the first extra location to be a separate place.
+    const secondLocation = { lat: 19.3000, lng: 72.9500, radiusM: 150, label: "Client Site" };
+    const punchNearSecond = { lat: 19.30005, lng: 72.95005, accuracyM: 15 };
+    const res = resolvePunchGeofence(officeSettings, punchNearSecond, false, [homeLocation, secondLocation]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("rejects a punch outside every allowed location and names the nearest one", () => {
+    const secondLocation = { lat: 19.3000, lng: 72.9500, radiusM: 150, label: "Client Site" };
+    const punchElsewhere = { lat: 19.3500, lng: 73.0000, accuracyM: 15 };
+    const res = resolvePunchGeofence(officeSettings, punchElsewhere, false, [homeLocation, secondLocation]);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error).toContain("any of your registered locations");
+    }
   });
 });
 

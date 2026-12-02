@@ -33,7 +33,7 @@ describe("Punch From Anywhere", () => {
     const mobile = readFileSync("app/api/mobile/attendance/punch/route.ts", "utf8");
     for (const source of [web, mobile]) {
       expect(source).toContain("mayPunchAttendanceAnywhere(me)");
-      expect(source).toContain("resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocation)");
+      expect(source).toContain("resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocations)");
     }
     expect(web).toContain("mayPunchAnywhere");
     expect(web).toContain("evaluateOfficeIp");
