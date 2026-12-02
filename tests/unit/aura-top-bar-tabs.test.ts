@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { TAB_ROOMS, roomsFor, tabsAndMore } from "@/lib/aura-rooms";
+import { HIDDEN_FROM_MENU_BAR, TAB_ROOMS, roomsFor, tabsAndMore } from "@/lib/aura-rooms";
 import { MODULE_ORDER } from "@/lib/module-theme";
 import type { WorkspaceId } from "@/lib/workspaces";
 
@@ -16,7 +16,10 @@ describe("the top bar's three tabs", () => {
   it("gives WMS, Goals and Project a tab, and puts every other room under More", () => {
     const { tabs, more } = tabsAndMore(everyone);
     expect(ids(tabs)).toEqual(["wms", "goals", "project-plan"]);
-    expect(ids(more)).toEqual(MODULE_ORDER.filter((id) => !TAB_ROOMS.includes(id)));
+    // Rooms hidden from the menu bar (HIDDEN_FROM_MENU_BAR) are not in the list at all.
+    expect(ids(more)).toEqual(
+      MODULE_ORDER.filter((id) => !TAB_ROOMS.includes(id) && !HIDDEN_FROM_MENU_BAR.includes(id)),
+    );
   });
 
   it("keeps the three in that order whatever order the rooms come in", () => {

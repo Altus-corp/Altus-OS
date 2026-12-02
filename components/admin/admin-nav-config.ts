@@ -45,7 +45,6 @@ export const ADMIN_GROUPS: readonly AdminNavGroup[] = [
     items: [
       { href: "/admin/employees" as Route, label: "Employees", Icon: Users },
       { href: "/admin/employee-master" as Route, label: "Employee Master", Icon: IdCard },
-      { href: "/admin/approvals" as Route, label: "Approvals", Icon: ShieldCheck },
       // The org chart as a Kanban board. Sits directly under Employees because
       // it edits the same relationship the employee editor's Manager field does
       // — one write path (setReportingManager), two doors onto it.
