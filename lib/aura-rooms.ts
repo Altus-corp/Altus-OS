@@ -43,8 +43,15 @@ export interface AuraRoom {
   shortcut: string | null;
 }
 
+/**
+ * Rooms that are switched off in the menu bar. This only removes them from the
+ * top-bar list: their routes and permission checks are unchanged, so a direct
+ * link still works for anyone who has access.
+ */
+const HIDDEN_FROM_MENU_BAR: readonly WorkspaceId[] = ["incentive"];
+
 export function roomsFor(allowed: WorkspaceId[]): AuraRoom[] {
-  return allowed.map((id) => {
+  return allowed.filter((id) => !HIDDEN_FROM_MENU_BAR.includes(id)).map((id) => {
     const m = MODULE_THEME[id];
     return {
       id,
