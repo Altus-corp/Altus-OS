@@ -1,8 +1,8 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { employeeAllowedLocations, type EmployeeAllowedLocation } from "@/db/schema";
+import { employeeAllowedLocations } from "@/db/schema";
 import { parseMapsLink } from "@/lib/attendance/maps-link";
 
 export type AllowedLocationRow = {
@@ -14,12 +14,15 @@ export type AllowedLocationRow = {
   radiusM: number;
 };
 
-/** Get the single allowed secondary location for an employee, or null if none. */
-export async function getEmployeeAllowedLocation(
+/**
+ * All extra punch locations for an employee (any number). The office geofence is
+ * separate; a punch passes if it is inside the office radius or any of these.
+ */
+export async function getEmployeeAllowedLocations(
   employeeId: string,
-): Promise<AllowedLocationRow | null> {
+): Promise<AllowedLocationRow[]> {
   try {
-    const [row] = await db
+    return await db
       .select({
         id: employeeAllowedLocations.id,
         employeeId: employeeAllowedLocations.employeeId,
@@ -30,19 +33,15 @@ export async function getEmployeeAllowedLocation(
       })
       .from(employeeAllowedLocations)
       .where(eq(employeeAllowedLocations.employeeId, employeeId))
-      .limit(1);
-
-    return row ?? null;
+      .orderBy(employeeAllowedLocations.createdAt);
   } catch (err) {
-    console.error("[allowed-locations] failed to fetch allowed location", err);
-    return null;
+    console.error("[allowed-locations] failed to fetch allowed locations", err);
+    return [];
   }
 }
 
-/** List all allowed secondary locations with employee details (for Admin view). */
-export async function listAllEmployeeAllowedLocations(): Promise<
-  Array<AllowedLocationRow & { updatedAt: Date }>
-> {
+/** List all extra punch locations for every employee (Admin view). */
+export async function listAllEmployeeAllowedLocations(): Promise<AllowedLocationRow[]> {
   try {
     return await db
       .select({
@@ -52,16 +51,16 @@ export async function listAllEmployeeAllowedLocations(): Promise<
         lat: employeeAllowedLocations.lat,
         lng: employeeAllowedLocations.lng,
         radiusM: employeeAllowedLocations.radiusM,
-        updatedAt: employeeAllowedLocations.updatedAt,
       })
-      .from(employeeAllowedLocations);
+      .from(employeeAllowedLocations)
+      .orderBy(employeeAllowedLocations.createdAt);
   } catch (err) {
     console.error("[allowed-locations] failed to list allowed locations", err);
     return [];
   }
 }
 
-export type SaveAllowedLocationInput = {
+export type AddAllowedLocationInput = {
   employeeId: string;
   label?: string;
   /** Direct coordinates or a pasted Google Maps URL */
@@ -70,9 +69,9 @@ export type SaveAllowedLocationInput = {
   actorId: string;
 };
 
-/** Set or update an employee's secondary allowed location. */
-export async function setEmployeeAllowedLocation(
-  input: SaveAllowedLocationInput,
+/** Add one more extra punch location for an employee. There is no count limit. */
+export async function addEmployeeAllowedLocation(
+  input: AddAllowedLocationInput,
 ): Promise<{ ok: true; location: AllowedLocationRow } | { ok: false; error: string }> {
   const employeeId = input.employeeId.trim();
   if (!employeeId) return { ok: false, error: "Employee is required." };
@@ -89,7 +88,7 @@ export async function setEmployeeAllowedLocation(
   const radiusM = input.radiusM && input.radiusM >= 10 && input.radiusM <= 50000
     ? Math.round(input.radiusM)
     : 100;
-  const label = (input.label ?? "").trim() || "Secondary Location";
+  const label = (input.label ?? "").trim() || "Allowed Location";
 
   try {
     const [saved] = await db
@@ -103,17 +102,6 @@ export async function setEmployeeAllowedLocation(
         createdById: input.actorId,
         updatedAt: new Date(),
       })
-      .onConflictDoUpdate({
-        target: employeeAllowedLocations.employeeId,
-        set: {
-          label,
-          lat: parsed.lat,
-          lng: parsed.lng,
-          radiusM,
-          updatedAt: new Date(),
-          createdById: input.actorId,
-        },
-      })
       .returning({
         id: employeeAllowedLocations.id,
         employeeId: employeeAllowedLocations.employeeId,
@@ -125,19 +113,23 @@ export async function setEmployeeAllowedLocation(
 
     return { ok: true, location: saved! };
   } catch (err) {
-    console.error("[allowed-locations] failed to save location", err);
+    console.error("[allowed-locations] failed to add location", err);
     return { ok: false, error: "Could not save allowed location." };
   }
 }
 
-/** Remove an employee's secondary allowed location. */
+/** Remove one extra punch location, scoped to its employee so ids cannot cross people. */
 export async function removeEmployeeAllowedLocation(
+  locationId: string,
   employeeId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     await db
       .delete(employeeAllowedLocations)
-      .where(eq(employeeAllowedLocations.employeeId, employeeId));
+      .where(and(
+        eq(employeeAllowedLocations.id, locationId),
+        eq(employeeAllowedLocations.employeeId, employeeId),
+      ));
     return { ok: true };
   } catch (err) {
     console.error("[allowed-locations] failed to remove location", err);

@@ -23,7 +23,7 @@ import { withRetry } from "@/lib/db/with-timeout";
 import { insertPunchRow, resolvePunchGeofence, shiftDateString } from "@/lib/attendance/record-punch";
 import { evaluateOfficeIp } from "@/lib/attendance/office-ip";
 import { hasSecurityRole, mayPunchAttendanceAnywhere, mayWorkOvernightShift } from "@/lib/auth/security-roles";
-import { getEmployeeAllowedLocation } from "@/lib/attendance/allowed-locations";
+import { getEmployeeAllowedLocations } from "@/lib/attendance/allowed-locations";
 
 
 import { isManagerWithReports, isMondayIST, managerMondayGoalState } from "@/lib/manager-gates";
@@ -171,8 +171,8 @@ export async function punchAttendance(input: {
   // When office coordinates are configured the punch must carry a GPS fix
   // inside the radius or within the employee's secondary allowed location (if assigned).
   // When no coordinates are set the punch is accepted from anywhere.
-  const allowedLocation = await getEmployeeAllowedLocation(me.id);
-  const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocation);
+  const allowedLocations = await getEmployeeAllowedLocations(me.id);
+  const geo = resolvePunchGeofence(settings, location, mayPunchAnywhere, allowedLocations);
   if (!geo.ok) return { ok: false, error: geo.error };
 
   // ── Office-network gate bypassed: attendance relies on facial recognition ──

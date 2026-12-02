@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { Search, ShieldCheck, UserPlus, X, MapPin, Trash2, Edit3 } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Search, ShieldCheck, UserPlus, X, MapPin, Trash2 } from "lucide-react";
 import { fireToast } from "@/lib/toast";
 
 import {
@@ -38,7 +39,9 @@ export function SecurityRolesPanel({
 }) {
   const [role, setRole] = React.useState<SecurityRole>(SECURITY_ROLE_LIST[0]!.key);
   const [assignments, setAssignments] = React.useState(initial);
-  const [locations, setLocations] = React.useState<AllowedLocation[]>(initialLocations);
+  const router = useRouter();
+  // The server list is the source of truth; every change calls router.refresh() to reload it.
+  const locations = initialLocations;
   const [query, setQuery] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
   const [mounted, setMounted] = React.useState(false);
@@ -60,10 +63,11 @@ export function SecurityRolesPanel({
     `${person.name} ${person.email}`.toLowerCase().includes(query.toLowerCase()),
   );
 
-  const locByEmp = React.useMemo(() => {
-    const map = new Map<string, AllowedLocation>();
+  // Any number of extra locations per person, grouped by employee.
+  const locsByEmp = React.useMemo(() => {
+    const map = new Map<string, AllowedLocation[]>();
     for (const loc of locations) {
-      map.set(loc.employeeId, loc);
+      map.set(loc.employeeId, [...(map.get(loc.employeeId) ?? []), loc]);
     }
     return map;
   }, [locations]);
@@ -92,11 +96,10 @@ export function SecurityRolesPanel({
   }
 
   function openLocationModal(person: Person) {
-    const existing = locByEmp.get(person.id);
     setEditingPerson(person);
-    setLocLabel(existing?.label ?? "Home");
-    setLocCoords(existing ? `${existing.lat}, ${existing.lng}` : "");
-    setLocRadius(existing?.radiusM ?? 100);
+    setLocLabel("Allowed Location");
+    setLocCoords("");
+    setLocRadius(100);
   }
 
   async function handleSaveLocation(e: React.FormEvent) {
@@ -112,42 +115,26 @@ export function SecurityRolesPanel({
       });
       if (!result.ok) return fireToast({ message: result.error, type: "error" });
       fireToast({
-        message: `Saved allowed secondary location for ${editingPerson.name}.`,
+        message: `Added allowed location for ${editingPerson.name}.`,
         type: "success",
       });
-      // Parse coordinates to display
-      const [latStr, lngStr] = locCoords.split(",").map((s) => s.trim());
-      const parsedLat = parseFloat(latStr ?? "0");
-      const parsedLng = parseFloat(lngStr ?? "0");
-      setLocations((current) => {
-        const filtered = current.filter((item) => item.employeeId !== editingPerson.id);
-        return [
-          ...filtered,
-          {
-            id: `temp-${Date.now()}`,
-            employeeId: editingPerson.id,
-            label: locLabel,
-            lat: parsedLat,
-            lng: parsedLng,
-            radiusM: locRadius,
-          },
-        ];
-      });
-      setEditingPerson(null);
+      // Reload the server data so the new row has its real id (needed to remove it later).
+      router.refresh();
+      setLocCoords("");
     } finally {
       setBusy(null);
     }
   }
 
-  async function handleRemoveLocation(person: Person) {
+  async function handleRemoveLocation(person: Person, loc: AllowedLocation) {
     if (busy) return;
-    setBusy(`remove-loc-${person.id}`);
+    setBusy(`remove-loc-${loc.id}`);
     try {
-      const result = await removeAllowedLocationAction({ employeeId: person.id });
+      const result = await removeAllowedLocationAction({ employeeId: person.id, locationId: loc.id });
       if (!result.ok) return fireToast({ message: result.error, type: "error" });
-      setLocations((current) => current.filter((item) => item.employeeId !== person.id));
+      router.refresh();
       fireToast({
-        message: `Removed secondary location for ${person.name}.`,
+        message: `Removed allowed location "${loc.label}" for ${person.name}.`,
         type: "success",
       });
     } finally {
@@ -231,7 +218,7 @@ export function SecurityRolesPanel({
         <div className="mt-3 divide-y divide-hairline rounded-xl border border-hairline">
           {visible.map((person) => {
             const assigned = holderIds.has(person.id);
-            const loc = locByEmp.get(person.id);
+            const personLocs = locsByEmp.get(person.id) ?? [];
             return (
               <div
                 key={person.id}
@@ -240,40 +227,29 @@ export function SecurityRolesPanel({
                 <div>
                   <p className="text-[13px] font-bold text-ink-strong">{person.name}</p>
                   <p className="text-[11px] text-ink-muted">{person.email}</p>
-                  {loc && (
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-700">
+                  {personLocs.map((item) => (
+                    <div key={item.id} className="mt-1 flex items-center gap-1.5 text-[11px] text-emerald-700">
                       <MapPin size={12} />
-                      <span className="font-semibold">{loc.label}:</span>
+                      <span className="font-semibold">{item.label}:</span>
                       <span>
-                        {loc.lat.toFixed(4)}, {loc.lng.toFixed(4)} (±{loc.radiusM}m)
+                        {item.lat.toFixed(4)}, {item.lng.toFixed(4)} (±{item.radiusM}m)
                       </span>
                     </div>
-                  )}
+                  ))}
                 </div>
 
                 <div className="flex items-center gap-2">
-                  {/* Secondary geofence allowance button */}
-                  {loc ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openLocationModal(person)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-surface-soft px-2.5 py-1.5 text-[11px] font-semibold text-ink-strong hover:bg-surface-raised"
-                        title="Edit allowed secondary location"
-                      >
-                        <Edit3 size={13} />
-                        Edit Location
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={() => handleRemoveLocation(person)}
-                        className="rounded-lg border border-hairline p-1.5 text-ink-muted hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
-                        title="Remove allowed secondary location"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    </div>
+                  {/* Extra punch locations: open the modal to add or remove (no count limit) */}
+                  {personLocs.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => openLocationModal(person)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-hairline bg-surface-soft px-2.5 py-1.5 text-[11px] font-semibold text-ink-strong hover:bg-surface-raised"
+                      title="Manage allowed locations"
+                    >
+                      <MapPin size={13} />
+                      Locations ({personLocs.length})
+                    </button>
                   ) : (
                     <button
                       type="button"
@@ -324,7 +300,7 @@ export function SecurityRolesPanel({
             <div className="flex items-center justify-between border-b border-hairline pb-3">
               <div>
                 <h3 className="text-base font-bold text-ink-strong">
-                  Secondary Geofence Allowance
+                  Allowed Punch Locations
                 </h3>
                 <p className="text-xs text-ink-muted">{editingPerson.name}</p>
               </div>
@@ -337,7 +313,34 @@ export function SecurityRolesPanel({
               </button>
             </div>
 
-            <form onSubmit={handleSaveLocation} className="mt-4 space-y-4">
+            <div className="mt-4 space-y-2">
+              <p className="text-xs font-bold text-ink-strong">
+                Current locations ({(locsByEmp.get(editingPerson.id) ?? []).length})
+              </p>
+              {(locsByEmp.get(editingPerson.id) ?? []).length === 0 && (
+                <p className="text-[11px] text-ink-muted">No extra locations yet. The office is always allowed.</p>
+              )}
+              {(locsByEmp.get(editingPerson.id) ?? []).map((item) => (
+                <div key={item.id} className="flex items-center justify-between gap-2 rounded-xl border border-hairline px-3 py-2">
+                  <div className="text-[11px] text-ink-strong">
+                    <span className="font-semibold">{item.label}</span>
+                    <span className="text-ink-muted"> · {item.lat.toFixed(4)}, {item.lng.toFixed(4)} · ±{item.radiusM}m</span>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => handleRemoveLocation(editingPerson, item)}
+                    className="rounded-lg border border-hairline p-1.5 text-ink-muted hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                    title="Remove this location"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <p className="mt-4 text-xs font-bold text-ink-strong">Add a location</p>
+            <form onSubmit={handleSaveLocation} className="mt-2 space-y-4">
               <div>
                 <label className="block text-xs font-bold text-ink-strong">Location Label</label>
                 <input

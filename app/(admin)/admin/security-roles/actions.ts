@@ -10,7 +10,7 @@ import { grantSecurityRole, revokeSecurityRole } from "@/lib/auth/security-roles
 import { isSecurityRole } from "@/lib/auth/security-roles-catalog";
 import { rateLimitOrError } from "@/lib/rate-limit";
 import {
-  setEmployeeAllowedLocation,
+  addEmployeeAllowedLocation,
   removeEmployeeAllowedLocation,
 } from "@/lib/attendance/allowed-locations";
 
@@ -60,7 +60,7 @@ export async function saveAllowedLocationAction(input: {
   if (!auth.ok) return auth;
   const employeeId = String(input.employeeId ?? "").trim();
   if (!employeeId) return { ok: false, error: "Employee is required." };
-  const res = await setEmployeeAllowedLocation({
+  const res = await addEmployeeAllowedLocation({
     employeeId,
     label: input.label,
     coordsOrUrl: input.coordsOrUrl,
@@ -74,12 +74,14 @@ export async function saveAllowedLocationAction(input: {
 
 export async function removeAllowedLocationAction(input: {
   employeeId: string;
+  locationId: string;
 }): Promise<Result> {
   const auth = await authorize();
   if (!auth.ok) return auth;
   const employeeId = String(input.employeeId ?? "").trim();
-  if (!employeeId) return { ok: false, error: "Employee is required." };
-  const res = await removeEmployeeAllowedLocation(employeeId);
+  const locationId = String(input.locationId ?? "").trim();
+  if (!employeeId || !locationId) return { ok: false, error: "Employee and location are required." };
+  const res = await removeEmployeeAllowedLocation(locationId, employeeId);
   if (!res.ok) return res;
   revalidatePath(PATH);
   return { ok: true };
