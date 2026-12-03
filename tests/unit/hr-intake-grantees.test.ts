@@ -60,14 +60,11 @@ describe("HR intake grantees", () => {
     }
   });
 
-  it("documents the one person who holds BOTH grants", () => {
-    // Rohan was granted HR intake first and became a super-admin afterwards
-    // (see the 2026-09-04 note in lib/auth/super-admin.ts). The overlap is
-    // redundant rather than dangerous — a super-admin already has everything
-    // this list grants — but it IS an overlap, and it is pinned here so that it
-    // stays a recorded decision rather than a thing nobody noticed.
+  it("keeps the HR intake grant for the person removed from super-admin on 2026-12-03", () => {
+    // The HR intake grant is its own right. Removing super-admin status (code
+    // allow-list, 2026-12-03) must not remove it.
     expect(isHrIntakeGrantee("rohanchoudhary.altuscorp@gmail.com")).toBe(true);
-    expect(isSuperAdmin("rohanchoudhary.altuscorp@gmail.com")).toBe(true);
+    expect(isSuperAdmin("rohanchoudhary.altuscorp@gmail.com")).toBe(false);
   });
 
   it("is a grant in its OWN right, never inherited from super-admin", () => {
