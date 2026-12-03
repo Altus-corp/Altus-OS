@@ -7,7 +7,7 @@ import {
   canManageDevices,
 } from "@/lib/security/capabilities";
 import { isMasterAdmin } from "@/lib/security/capability-grants";
-import { isSuperAdmin } from "@/lib/auth/super-admin";
+import { isSuperAdmin, SUPER_ADMIN_EMAILS } from "@/lib/auth/super-admin";
 
 vi.mock("@/lib/security/capability-grants", () => ({
   isMasterAdmin: async (email: string | null | undefined) =>
@@ -64,8 +64,10 @@ describe("deleting an entity is Manan's alone", () => {
   });
 
   it("being a super-admin is not enough", () => {
-    expect(isSuperAdmin(ROHAN)).toBe(true);
-    expect(canDeleteBillingEntity(ROHAN)).toBe(false);
+    // Use a remaining super-admin from the list (Rohan was removed 2026-12-03).
+    const superAdmin = SUPER_ADMIN_EMAILS[0]!;
+    expect(isSuperAdmin(superAdmin)).toBe(true);
+    expect(canDeleteBillingEntity(superAdmin)).toBe(false);
   });
 
   it("holding every other capability is not enough", () => {

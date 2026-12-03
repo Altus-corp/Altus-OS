@@ -7,7 +7,7 @@ import {
   hasCapability,
   canManageDevices,
 } from "@/lib/security/capabilities";
-import { isSuperAdmin } from "@/lib/auth/super-admin";
+import { isSuperAdmin, SUPER_ADMIN_EMAILS } from "@/lib/auth/super-admin";
 import { canReviewIncentives } from "@/lib/auth/incentive-permissions";
 import {
   allPermissionNodes,
@@ -82,8 +82,10 @@ describe("changing eligibility is Manan's alone", () => {
   it("being a master admin or a super-admin is not enough", () => {
     // Rohan is the most privileged person who is not Manan.
     expect(hasCapability(ROHAN, "master_admin.manage")).toBe(true);
-    expect(isSuperAdmin(ROHAN)).toBe(true);
-    expect(canManageIncentiveEligibility(ROHAN)).toBe(false);
+    // A remaining super-admin from the list (Rohan was removed 2026-12-03).
+    const superAdmin = SUPER_ADMIN_EMAILS[0]!;
+    expect(isSuperAdmin(superAdmin)).toBe(true);
+    expect(canManageIncentiveEligibility(superAdmin)).toBe(false);
   });
 
   it("holding every other capability is not enough", () => {
