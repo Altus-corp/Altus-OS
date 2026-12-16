@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import type { Route } from "next";
 import { requireUser, getDelegation } from "@/lib/auth/current";
 import { exportableModules } from "@/lib/modules/backup/access";
 import { BACKUP_MODULE_IDS } from "@/lib/modules/backup/registry";
@@ -33,7 +34,7 @@ import { listedModules } from "@/lib/module-theme";
 import { visibleModules } from "@/lib/permissions/visible-modules";
 import { IdleTimerClient } from "@/components/auth/idle-timer-client";
 import { ActivityTracker } from "@/components/logs/activity-tracker";
-import { workspaceForPath, canAccessWorkspace } from "@/lib/workspaces";
+import { workspaceForPath, canAccessWorkspace, WORKSPACE_LANDING } from "@/lib/workspaces";
 import { managerDailyTaskGate, isManagerWithReports } from "@/lib/manager-gates";
 import { ManagerDailyTaskGate } from "@/components/manager-gates/manager-daily-task-gate";
 import { BroadcastPopup } from "@/components/ecos/broadcast-popup";
@@ -62,6 +63,11 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // is bounced to the hub before the page renders — covers deep links too.
   if (ws && !canAccessWorkspace(ws, access)) {
     redirect("/hub");
+  }
+  // SOLE ACCESS: every path outside the one allowed room goes there, including
+  // paths that belong to no room (`ws` is null for those).
+  if (access.soleAccessRoom && ws !== access.soleAccessRoom) {
+    redirect(WORKSPACE_LANDING[access.soleAccessRoom] as Route);
   }
 
   // ── THE PERMISSION MATRIX, ENFORCED FOR EVERY ROUTE IN THE ROOM ──────────

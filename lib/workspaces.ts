@@ -169,12 +169,17 @@ export interface WorkspaceAccessInput {
   isAdmin: boolean;
   isSuperAdmin: boolean;
   canControlPanel?: boolean;
+  /** Sole access (lib/auth/sole-access.ts): the only room this person may enter. */
+  soleAccessRoom?: WorkspaceId;
 }
 
 export function canAccessWorkspace(
   ws: WorkspaceId,
   user: WorkspaceAccessInput,
 ): boolean {
+  // SOLE ACCESS: one room only, ahead of every other rule, including Super Admin.
+  if (user.soleAccessRoom) return ws === user.soleAccessRoom;
+
   // ── THE CONTROL PANEL IS CHECKED FIRST, BEFORE THE SUPER-ADMIN BYPASS ────
   //
   // It is the ONE room the permission matrix may close to everybody, and the
