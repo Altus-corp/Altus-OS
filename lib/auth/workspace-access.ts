@@ -9,6 +9,7 @@ import { employeeDepartmentNames } from "@/lib/queries/departments";
 import { canAccessWorkspace, type WorkspaceId, type WorkspaceAccessInput } from "@/lib/workspaces";
 import { canShowModule } from "@/lib/permissions/resolve";
 import { DUMMY_MODE } from "@/lib/db/dummy-dir";
+import { isSoleAccessEmployee, SOLE_ACCESS_ROOM } from "@/lib/auth/sole-access";
 
 /**
  * The permission node that governs the Control Panel MODULE — not one of its
@@ -31,6 +32,16 @@ export const CONTROL_PANEL_NODE = "control-panel";
  * not the heavy dashboard path.
  */
 export const accessFor = cache(async (me: Employee): Promise<WorkspaceAccessInput> => {
+  // SOLE ACCESS: no admin, Super Admin, department or matrix rights — one room only.
+  if (isSoleAccessEmployee(me.id)) {
+    return {
+      departments: [],
+      isAdmin: false,
+      isSuperAdmin: false,
+      canControlPanel: false,
+      soleAccessRoom: SOLE_ACCESS_ROOM,
+    };
+  }
   const structured = await employeeDepartmentNames(me.id).catch(() => [] as string[]);
   const departments = me.department ? [...structured, me.department] : structured;
   // DEV_ALL_WORKSPACES reopens every room on a dev machine when the local

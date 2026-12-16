@@ -1,7 +1,10 @@
 import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import type { Route } from "next";
 import { requireUser, getDelegation } from "@/lib/auth/current";
+import { isSoleAccessEmployee, SOLE_ACCESS_ROOM } from "@/lib/auth/sole-access";
+import { WORKSPACE_LANDING } from "@/lib/workspaces";
 import { canManageTaskRosters } from "@/lib/security/capabilities";
 import { isRosterOnlyPath } from "@/components/admin/roster-nav";
 import { isSuperAdmin } from "@/lib/auth/super-admin";
@@ -21,6 +24,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   // else is bounced cleanly to the hub instead of hitting a throwing 403
   // boundary that leaves them stuck with no way out.
   const me = await requireUser();
+  // SOLE ACCESS: the admin area is outside the one allowed room.
+  if (isSoleAccessEmployee(me.id)) redirect(WORKSPACE_LANDING[SOLE_ACCESS_ROOM] as Route);
   const rosterManager = canManageTaskRosters(me.email);
   const path = (await headers()).get("x-pathname") ?? "";
   const hierarchyPath = path === "/admin/hierarchy" || path.startsWith("/admin/hierarchy/");

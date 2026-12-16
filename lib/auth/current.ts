@@ -15,6 +15,7 @@ import { canManageDevices } from "@/lib/security/capabilities";
 import { resolveDelegation, type DelegationContext } from "@/lib/auth/delegated-access";
 import { FORBIDDEN_DIGEST as FORBIDDEN_DIGEST_VALUE } from "./forbidden";
 import { DUMMY_MODE } from "@/lib/db/dummy-dir";
+import { soleAccessBlocksSignIn } from "@/lib/auth/sole-access";
 
 /** The seeded account DUMMY MODE signs in as. Mirrors scripts/dummy-db-seed.ts;
  *  duplicated as a plain string so this module never pulls in a script. */
@@ -69,6 +70,8 @@ export const getSignedInEmployee = cache(async (): Promise<Employee | null> => {
   const row = await db.query.employees.findFirst({
     where: eq(employees.firebaseUid, claims.uid),
   });
+  // SOLE ACCESS: anyone not on the list is treated as signed out (lib/auth/sole-access.ts).
+  if (row && soleAccessBlocksSignIn(row.id)) return null;
   return row ?? null;
 });
 
